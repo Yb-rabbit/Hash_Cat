@@ -17,6 +17,7 @@ func _initialize() -> void:
 	_test_box_skip()
 	_test_item_limits()
 	_test_item_carry_and_reset()
+	_test_ai_turn_termination()
 	_test_ai_budget()
 	_test_tell()
 	_test_auto_play()
@@ -277,6 +278,62 @@ func _test_item_carry_and_reset() -> void:
 	match_flow.score = [2, 0]
 	match_flow.over = true
 	_check(match_flow.next_round() == false, "比分到 2 后不再开新局")
+
+# ---------------------------------------------------------------- AI 连动终止（回归：第 5 发后界面卡死）
+
+func _test_ai_turn_termination() -> void:
+	print("[AI 连动终止]")
+
+	# 1) 规则层：虚弹哈自己 → 行动权仍归 AI
+	var b := _new_battle(72)
+	b.items = [[], []]
+	_pin_chamber(b, [0, 1, 0, 0, 0, 0])
+	b.current = Rules.AI
+	b.request_shoot(Rules.Target.SELF)
+	_check(b.state == Rules.State.ACTION_SELECT and b.current == Rules.AI,
+		"虚弹哈自己后行动权仍归 AI（外层必须继续决策）")
+
+	# 2) 按 main.gd 的循环形状推进：只要还是 AI 的回合就继续决策，直到交出行动权
+	var steps := 0
+	while b.state == Rules.State.ACTION_SELECT and b.current == Rules.AI:
+		steps += 1
+		if steps > 400:
+			break
+		var d := _ai_decision(b, steps)
+		if d.action == "item":
+			b.use_item(d.item)
+		else:
+			b.request_shoot(d.target)
+	_check(b.state != Rules.State.ACTION_SELECT or b.current != Rules.AI,
+		"AI 连动最终一定交出行动权（不会停在 AI 回合空转）")
+
+	# 3) 200 次随机开局：双方轮转推进，验证不会出现「无法推进的停顿」
+	var stuck := false
+	for i in 200:
+		var game := _new_battle(1000 + i)
+		var spins := 0
+		while game.state != Rules.State.ROUND_OVER:
+			spins += 1
+			if spins > 400:
+				stuck = true
+				break
+			var res: Dictionary
+			if game.current == Rules.AI:
+				var act := _ai_decision(game, spins + i)
+				if act.action == "item":
+					res = game.use_item(act.item)
+					if res.ok:
+						continue          # 用道具不消耗行动权，继续决策
+				else:
+					res = game.request_shoot(act.target)
+			else:
+				res = game.request_shoot(Rules.Target.ENEMY)
+			if not res.ok:
+				stuck = true
+				break
+		if stuck:
+			break
+	_check(not stuck, "200 局自动轮转不出现无法推进的停顿")
 
 # ---------------------------------------------------------------- AI 预算表
 

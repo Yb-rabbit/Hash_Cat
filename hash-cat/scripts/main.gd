@@ -105,8 +105,14 @@ func _on_item(id: String) -> void:
 func _ai_turn_loop() -> void:
 	_busy = true
 	var b := match_flow.battle
+	var guard := 0
 
 	while b.state == Rules.State.ACTION_SELECT and b.current == Rules.AI:
+		guard += 1
+		if guard > 60:
+			# 兜底：AI 决策异常时不要静默卡死，直接报错并交还控制权
+			push_error("AI 回合循环超过 60 次，已强制中断")
+			break
 		var decision := Ai.next_decision(b, match_flow.rng)
 
 		if decision.action == "item":
@@ -133,7 +139,10 @@ func _ai_turn_loop() -> void:
 		ui.show_notice(_shot_text(actor, decision.target, suit))
 		_refresh()
 		await _pause(PAUSE_READ)
-		break
+
+		# 哈自己出虚弹 → 行动权仍归 AI，必须继续决策，否则界面会静默卡死
+		if b.state != Rules.State.ACTION_SELECT or b.current != Rules.AI:
+			break
 
 	_busy = false
 	if b.state == Rules.State.ROUND_OVER:
@@ -213,7 +222,7 @@ func _autoplay_step() -> void:
 		if b == null or b.state != Rules.State.ACTION_SELECT or _busy:
 			continue
 		if b.current == Rules.AI:
-			_ai_turn_loop()
+			_ai_turn_loop()      # 兜底：正常情况下 AI 回合由 _on_shoot 内部连动推进
 			continue
 		var picked := ""
 		if _auto_rng.randf() < 0.45:
