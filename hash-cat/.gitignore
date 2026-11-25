@@ -1,3 +1,9 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+
+# 本地测试输出
+/test_out.txt
+/run_out.txt
+/win_out.txt
+/ver.txt
