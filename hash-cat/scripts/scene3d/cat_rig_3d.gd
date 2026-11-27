@@ -4,17 +4,17 @@ extends Node3D
 ## 与 2D 的 CatView 保持同一套表情 key（cold / pretend / alert / tsundere / edge），
 ## 后续把 BattleUI 的猫换成 3D 时，调用方不需要改。
 
-const ORANGE := "#E8944A"
-const CREAM := "#F3DFC0"
+const ORANGE := "#C87433"
+const CREAM := "#E2CDA8"
 const DARK := "#5A3418"
 
 ## 表情参数：耳朵压平 / 尾巴摆幅 / 尾巴频率 / 身体压低 / 炸毛缩放 / 歪头 / 瞳孔竖细 / 视线偏航
 const EMOTION_PARAMS := {
-	"cold":     {"ear": 0.00, "tail_amp": 14.0, "tail_speed": 1.10, "lower": 0.00, "fur": 1.00, "tilt": 0.0, "pupil": 1.00, "yaw": 0.0},
-	"pretend":  {"ear": 0.22, "tail_amp": 10.0, "tail_speed": 0.85, "lower": 0.00, "fur": 1.00, "tilt": 7.0, "pupil": 1.00, "yaw": 0.0},
-	"alert":    {"ear": -0.20, "tail_amp": 3.0, "tail_speed": 5.20, "lower": 0.05, "fur": 1.00, "tilt": 0.0, "pupil": 0.60, "yaw": 0.0},
-	"tsundere": {"ear": 0.55, "tail_amp": 17.0, "tail_speed": 1.60, "lower": 0.00, "fur": 1.00, "tilt": -6.0, "pupil": 1.00, "yaw": 16.0},
-	"edge":     {"ear": 0.85, "tail_amp": 2.0, "tail_speed": 6.50, "lower": 0.04, "fur": 1.07, "tilt": 6.0, "pupil": 0.45, "yaw": 0.0},
+	"cold":     {"ear": 0.00, "tail_amp": 14.0, "tail_speed": 1.10, "lower": 0.00, "fur": 1.00, "tilt": 0.0, "pupil": 1.00, "yaw": 0.0, "brow": 15.0},
+	"pretend":  {"ear": 0.22, "tail_amp": 10.0, "tail_speed": 0.85, "lower": 0.00, "fur": 1.00, "tilt": 7.0, "pupil": 1.00, "yaw": 0.0, "brow": 6.0},
+	"alert":    {"ear": -0.20, "tail_amp": 3.0, "tail_speed": 5.20, "lower": 0.05, "fur": 1.00, "tilt": 0.0, "pupil": 0.60, "yaw": 0.0, "brow": 20.0},
+	"tsundere": {"ear": 0.55, "tail_amp": 17.0, "tail_speed": 1.60, "lower": 0.00, "fur": 1.00, "tilt": -6.0, "pupil": 1.00, "yaw": 16.0, "brow": 9.0},
+	"edge":     {"ear": 0.85, "tail_amp": 2.0, "tail_speed": 6.50, "lower": 0.04, "fur": 1.07, "tilt": 6.0, "pupil": 0.45, "yaw": 0.0, "brow": 25.0},
 }
 
 const HEAD_LOCAL := Vector3(0.0, 1.08, 0.22)
@@ -26,6 +26,8 @@ var ear_l: MeshInstance3D
 var ear_r: MeshInstance3D
 var pupil_l: MeshInstance3D
 var pupil_r: MeshInstance3D
+var brow_l: MeshInstance3D
+var brow_r: MeshInstance3D
 var tail_pivot: Node3D
 var tail_tip: MeshInstance3D
 var look_enabled := true
@@ -81,8 +83,8 @@ func _build() -> void:
 	chest_mesh.height = 0.26
 	chest.mesh = chest_mesh
 	chest.material_override = _cream_mat
-	chest.position = Vector3(0.0, 0.80, 0.10)
-	chest.scale = Vector3(1.0, 0.9, 0.75)
+	chest.position = Vector3(0.0, 0.78, 0.10)
+	chest.scale = Vector3(0.88, 0.8, 0.6)
 	add_child(chest)
 
 	head_pivot = Node3D.new()
@@ -104,25 +106,26 @@ func _build() -> void:
 	ear_l = _make_ear("EarL", Vector3(-0.085, 0.20, 0.0), 11.0)
 	ear_r = _make_ear("EarR", Vector3(0.085, 0.20, 0.0), -11.0)
 
-	var muzzle := MeshInstance3D.new()
-	muzzle.name = "Muzzle"
-	var muzzle_mesh := SphereMesh.new()
-	muzzle_mesh.radius = 0.058
-	muzzle_mesh.height = 0.10
-	muzzle.mesh = muzzle_mesh
-	muzzle.material_override = _cream_mat
-	muzzle.position = Vector3(0.0, -0.052, 0.148)
-	head_pivot.add_child(muzzle)
-
+	# 不做浅色口鼻块：一块奶白色的球会在半球头上读出"鸭嘴"。鼻子和嘴直接贴在头的球面上。
 	var nose := MeshInstance3D.new()
 	nose.name = "Nose"
 	var nose_mesh := SphereMesh.new()
-	nose_mesh.radius = 0.014
-	nose_mesh.height = 0.02
+	nose_mesh.radius = 0.013
+	nose_mesh.height = 0.019
 	nose.mesh = nose_mesh
-	nose.material_override = _mat("#D9737A", 0.6)
-	nose.position = Vector3(0.0, -0.022, 0.204)
+	nose.material_override = _mat("#A85A5E", 0.7)
+	nose.position = Vector3(0.0, -0.018, 0.166)
 	head_pivot.add_child(nose)
+
+	# 闭着的嘴：一条横线。没有嘴的脸只有"可爱"和"空"两种读法，加一条线就是"没在笑"。
+	var mouth := MeshInstance3D.new()
+	mouth.name = "Mouth"
+	var mouth_mesh := BoxMesh.new()
+	mouth_mesh.size = Vector3(0.046, 0.005, 0.004)
+	mouth.mesh = mouth_mesh
+	mouth.material_override = _dark_mat
+	mouth.position = Vector3(0.0, -0.062, 0.150)
+	head_pivot.add_child(mouth)
 
 	_make_eye(-1.0)
 	_make_eye(1.0)
@@ -159,22 +162,39 @@ func _make_eye(side: float) -> void:
 	eye.mesh = mesh
 	eye.material_override = _eye_mat
 	eye.position = Vector3(0.062 * side, 0.032, 0.142)
+	# 眼白压扁一点：圆眼 = 萌，窄眼 = 在盯人。
+	eye.scale = Vector3(1.0, 0.74, 1.0)
 	head_pivot.add_child(eye)
 
 	var pupil := MeshInstance3D.new()
 	pupil.name = "Pupil%s" % ("L" if side < 0.0 else "R")
 	var pupil_mesh := SphereMesh.new()
-	pupil_mesh.radius = 0.014
-	pupil_mesh.height = 0.028
+	pupil_mesh.radius = 0.0095
+	pupil_mesh.height = 0.050
 	pupil.mesh = pupil_mesh
 	pupil.material_override = _dark_mat
-	pupil.position = Vector3(0.062 * side, 0.032, 0.168)
+	pupil.position = Vector3(0.062 * side, 0.032, 0.166)
 	pupil.set_meta("base", pupil.position)
 	head_pivot.add_child(pupil)
 	if side < 0.0:
 		pupil_l = pupil
+		brow_l = _make_brow(side)
 	else:
 		pupil_r = pupil
+		brow_r = _make_brow(side)
+
+## 眉骨：内端压低的两道深色横条。这是"不高兴"最关键的一笔（没有它，圆头 + 大眼必然是萌的）。
+func _make_brow(side: float) -> MeshInstance3D:
+	var brow := MeshInstance3D.new()
+	brow.name = "Brow%s" % ("L" if side < 0.0 else "R")
+	var box := BoxMesh.new()
+	box.size = Vector3(0.062, 0.011, 0.008)
+	brow.mesh = box
+	brow.material_override = _dark_mat
+	brow.position = Vector3(0.064 * side, 0.078, 0.146)
+	brow.rotation_degrees = Vector3(0.0, 0.0, 15.0 if side > 0.0 else -15.0)
+	head_pivot.add_child(brow)
+	return brow
 
 func _make_whiskers() -> void:
 	for side in [-1.0, 1.0]:
@@ -182,7 +202,7 @@ func _make_whiskers() -> void:
 			var whisker := MeshInstance3D.new()
 			whisker.name = "Whisker"
 			var box := BoxMesh.new()
-			box.size = Vector3(0.17, 0.0035, 0.0035)
+			box.size = Vector3(0.13, 0.0030, 0.0030)
 			whisker.mesh = box
 			whisker.material_override = _cream_mat
 			whisker.position = Vector3(0.13 * side, -0.045 - float(i) * 0.028, 0.145)
@@ -239,6 +259,7 @@ func set_emotion(key: String, immediate := false) -> void:
 	_emotion_pitch = 0.0
 
 	var ear_l_x := deg_to_rad(78.0 * _ear_flat)
+	_apply_brow(float(p.get("brow", 15.0)))
 	if immediate:
 		ear_l.rotation.x = ear_l_x
 		ear_r.rotation.x = ear_l_x
@@ -253,6 +274,16 @@ func set_emotion(key: String, immediate := false) -> void:
 		t.tween_property(self, "position:y", -_body_lower, 0.20)
 		for pupil in [pupil_l, pupil_r]:
 			t.tween_property(pupil, "scale", Vector3(1.0, _pupil_ratio, 1.0), 0.20)
+
+## 眉毛角度 = 情绪：内端越压低越凶（15° 是"不笑"，25° 是"要咬人"）。
+func _apply_brow(deg: float) -> void:
+	if brow_l == null or brow_r == null:
+		return
+	brow_l.rotation_degrees.z = -deg
+	brow_r.rotation_degrees.z = deg
+	var drop := 0.0018 * clampf(deg / 25.0, 0.0, 1.0)
+	brow_l.position.y = 0.078 - drop
+	brow_r.position.y = 0.078 - drop
 
 func _apply_body_state() -> void:
 	scale = Vector3.ONE * _fur

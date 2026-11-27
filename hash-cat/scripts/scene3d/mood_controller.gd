@@ -8,10 +8,10 @@ const DURATION := 0.55
 
 const MOODS := {
 	"default": {
-		"main_energy": 0.45, "main_color": "#FFB26B",
+		"main_energy": 0.62, "main_color": "#FFB26B",
 		"pot_energy": 0.35, "pot_color": "#FF6B35", "flicker_amp": 0.22, "flicker_speed": 0.90,
-		"cat_energy": 1.80, "cat_color": "#A9C8FF",
-		"ambient": 0.12, "fog": 0.035,
+		"cat_energy": 1.55, "cat_color": "#A9C8FF",
+		"ambient": 0.06, "fog": 0.035,
 		"steam_alpha": 0.12, "steam_speed": 1.00,
 		"neon_energy": 0.45, "neon_flicker": false,
 		"lantern_energy": 0.22, "lantern_glow": 0.90, "neon_alpha": 1.00, "card_alpha": 1.00,
@@ -22,7 +22,7 @@ const MOODS := {
 		"main_energy": 0.30, "main_color": "#FF9A5A",
 		"pot_energy": 0.30, "pot_color": "#4CFF7A", "flicker_amp": 0.35, "flicker_speed": 3.20,
 		"cat_energy": 2.00, "cat_color": "#FFFFFF",
-		"ambient": 0.05, "fog": 0.075,
+		"ambient": 0.03, "fog": 0.075,
 		"steam_alpha": 0.06, "steam_speed": 0.70,
 		"neon_energy": 0.25, "neon_flicker": true,
 		"lantern_energy": 0.06, "lantern_glow": 0.12, "neon_alpha": 1.00, "card_alpha": 1.00,

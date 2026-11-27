@@ -12,7 +12,7 @@ extends Node3D
 ## 演出是一条串行队列（见 play），同一时刻只有一处在动。
 
 const RING := Tray3D.SLOTS
-const SEAL_Y := 0.098     ## 胶带横盖在菜团顶上，任何角度都看得见
+const SEAL_Y := 0.0845    ## 封条压在菜团顶（菜面 0.0855），两头再斜着落到盘沿
 const BOWL_Y := 0.020
 const TOKEN_Y := 0.052    ## 筹码搁在盘子近侧边上
 
@@ -25,7 +25,7 @@ const BEAT_STACK := 0.40
 const BEAT_ADVANCE := 0.35
 const BEAT_TURN := 0.30
 
-const HEX_SEAL := "#141210"
+const HEX_SEAL := "#26221B"
 const HEX_TAPE := "#E7C13A"
 const HEX_SPICY := "#FF2B1F"
 const HEX_WATER := "#8FFFC4"
@@ -78,24 +78,32 @@ func _build_marks() -> void:
 		bowls.append(_make_bowl(root))
 		know_tokens.append(_make_know_token(root))
 
-## 黑黄封条：一条黑胶带 + 两条黄条，横在盘面上。盖了条 = 一定动过手。
+## 黑黄封条：一条压在菜团上的胶带——中间一段平贴菜面，两头斜着压到盘沿。
+## 三段拼起来才像"缠过去"，一整块平板悬在菜上方会被看成一块牌子。
 func _make_seal(parent: Node3D) -> Node3D:
 	var seal := Node3D.new()
 	seal.name = "Seal"
 	seal.position = Vector3(0.0, SEAL_Y, 0.0)
-	seal.rotation_degrees = Vector3(0.0, 28.0, 0.0)
 	seal.visible = false
 	parent.add_child(seal)
-
-	var band_mesh := BoxMesh.new()
-	band_mesh.size = Vector3(0.148, 0.014, 0.044)
-	seal.add_child(_mesh_node(band_mesh, Vector3.ZERO, _flat(HEX_SEAL)))
-
-	for z in [-0.013, 0.013]:
-		var tape := BoxMesh.new()
-		tape.size = Vector3(0.154, 0.015, 0.010)
-		seal.add_child(_mesh_node(tape, Vector3(0.0, 0.001, float(z)), _flat(HEX_TAPE)))
+	_tape_segment(seal, 0.034, Vector3(0.0, 0.0, 0.0), 0.0)
+	_tape_segment(seal, 0.066, Vector3(0.037, -0.023, 0.0), -40.0)
+	_tape_segment(seal, 0.066, Vector3(-0.037, -0.023, 0.0), 40.0)
 	return seal
+
+## 一段胶带：深色带子 + 中间一小块黄（黄黑相间 = 危险条纹的缩略）。
+## 只有深色带子的话，暗场里什么都不剩。
+func _tape_segment(parent: Node3D, length: float, pos: Vector3, rot_z_deg: float) -> void:
+	var seg := Node3D.new()
+	seg.position = pos
+	seg.rotation_degrees = Vector3(0.0, 0.0, rot_z_deg)
+	parent.add_child(seg)
+	var band := BoxMesh.new()
+	band.size = Vector3(length, 0.010, 0.040)
+	seg.add_child(_mesh_node(band, Vector3.ZERO, _flat(HEX_SEAL)))
+	var dash := BoxMesh.new()
+	dash.size = Vector3(length * 0.62, 0.011, 0.038)
+	seg.add_child(_mesh_node(dash, Vector3(0.0, 0.001, 0.0), _flat(HEX_TAPE)))
 
 ## 扣碗：一只真的碗倒扣在盘子上。未知盘就长这样，没有问号。
 func _make_bowl(parent: Node3D) -> Node3D:
@@ -258,7 +266,35 @@ func _drain() -> void:
 		var e: String = _queue[0]
 		_queue.remove_at(0)
 		await _beat(e)
+	# 一串节拍播完：镜头回主视角，别把它留在某个盘子上。
+	_cut_back(0.45)
 	_draining = false
+
+# ---------------------------------------------------------------- 镜头
+
+## Presenter 不直接摸相机，所有机位/转向都走 CameraRig（唯一导演）。
+func _cam():
+	return dio.camera_rig if dio != null else null
+
+func _aim(world_pos: Vector3, weight := 0.38, dur := 0.30) -> void:
+	var rig = _cam()
+	if rig != null:
+		rig.look_at_world(world_pos, dur, weight)
+
+func _cut(kind: String) -> void:
+	var rig = _cam()
+	if rig != null:
+		rig.insert(kind)
+
+func _cut_back(dur := 0.34) -> void:
+	var rig = _cam()
+	if rig != null:
+		rig.restore(dur)
+
+func _shake(amount := 0.012) -> void:
+	var rig = _cam()
+	if rig != null:
+		rig.shake(amount)
 
 func _beat(e: String) -> void:
 	if e.begins_with("seasoned:"):
@@ -281,13 +317,16 @@ func _beat(e: String) -> void:
 	elif e.begins_with("water_self:") or e.begins_with("water_opponent:") or e.begins_with("hit:"):
 		await _wait(BEAT_REACT * 0.5)
 
-## 上菜：封条压上去（从大缩到原位，像被手按了一下）。
+## 下料：封条压上去（从大缩到原位，像被手按了一下）。镜头往这一盘偏一下。
 func _beat_season() -> void:
+	_aim(dio.plate_world_pos(0))
 	pop_seal(0)
 	await _wait(BEAT_HOVER)
 
 ## 揭晓：扣碗先抬起来，盘子亮色 + 冒汽；这就是「起菜」那一下。
+## 镜头跟着这一盘走；辣的那一下镜头震一下（"手心出汗"而不是"哈哈哈"）。
 func _beat_reveal(spicy: bool) -> void:
+	_aim(dio.plate_world_pos(0))
 	var bowl: Node3D = bowls[0] if not bowls.is_empty() else null
 	if bowl != null and bowl.visible:
 		var tw := create_tween()
@@ -299,6 +338,8 @@ func _beat_reveal(spicy: bool) -> void:
 	else:
 		await _wait(BEAT_REVEAL * 0.4)
 	dio.reveal_plate(0, spicy)
+	if spicy:
+		_shake(0.014)
 	await _wait(BEAT_REACT)
 
 ## 吃掉的盘：从槽位飞到那一边的空盘叠上，落定才算数。
@@ -307,6 +348,7 @@ func _beat_eaten(e: String) -> void:
 	var side := int(parts[1]) if parts.size() >= 2 else 0
 	var spicy := parts.size() >= 3 and parts[2] == Effects.content_text(Effects.SPICY)
 	var from: Vector3 = dio.plate_world_pos(0)
+	_aim(dio.served_anchor(side))
 	var node := _make_live_plate(spicy)
 	add_child(node)
 	node.global_position = from
@@ -340,8 +382,9 @@ func _beat_discard() -> void:
 	tw.chain().tween_callback(node.queue_free)
 	await _wait(BEAT_ADVANCE * 1.2)
 
-## 加菜：罐盖跳一下，一只扣碗落进队尾槽位。
+## 加菜：罐盖跳一下，一只扣碗落进队尾槽位。硬切到罐口——这是"开了一罐"，值得一个特写。
 func _beat_jar() -> void:
+	_cut("jar")
 	if dio.props != null and not dio.props.jar_lids.is_empty():
 		var lid: Node3D = dio.props.jar_lids[0]
 		var tw := create_tween()
@@ -354,6 +397,7 @@ func _beat_jar() -> void:
 		var tw2 := create_tween()
 		tw2.tween_property(bowl, "position:y", BOWL_Y, 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	await _wait(BEAT_ADVANCE)
+	_cut_back(0.26)
 
 ## 回锅：一只已吃的盘从空盘叠飞回队尾槽位（内容公开，所以飞的时候就是亮的）。
 func _beat_recycle() -> void:
@@ -368,12 +412,27 @@ func _beat_recycle() -> void:
 	tw.chain().tween_callback(node.queue_free)
 	await _wait(BEAT_STACK)
 
-## 上火 / 降火：对应那侧的光压一下，比数字更早被看到。
+## 上火 / 降火：对应那侧的光压一下，比数字更早被看到。镜头先看向那一碟炭。
 func _beat_heat(e: String) -> void:
 	var parts := e.split(":")
 	if parts.size() >= 2:
-		pop_heat(int(parts[1]))
+		var side := int(parts[1])
+		pop_heat(side)
+		var spot := _heat_pos(side)
+		if spot != Vector3.ZERO:
+			_aim(spot)
 	await _wait(BEAT_REACT)
+
+## 那一侧上火碟的世界坐标（碟子里第一颗炭珠）。拿不到就返回 ZERO。
+func _heat_pos(side: int) -> Vector3:
+	if dio == null or dio.props == null:
+		return Vector3.ZERO
+	var beads: Array = dio.props.heat_beads
+	var idx := clampi(side, 0, beads.size() - 1)
+	if beads.is_empty() or beads[idx].is_empty():
+		return Vector3.ZERO
+	var bead = beads[idx][0]
+	return bead.global_position if bead is Node3D else Vector3.ZERO
 
 func _wait(seconds: float) -> void:
 	if seconds <= 0.0:

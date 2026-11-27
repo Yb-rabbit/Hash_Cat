@@ -39,6 +39,12 @@ func _run() -> void:
 	await process_frame
 	_check(applied["ok"], "加辣可用")
 	_check(g.presenter.seals[0].visible, "封条出现在当前盘")
+	# 封条必须压在盘心上：位置一偏，暗场里就会被读成"桌上躺着一根筷子"。
+	var seal: Node3D = g.presenter.seals[0]
+	var plate: Node3D = g.dio.plate_root(0)
+	var seal_off := seal.global_position - plate.global_position
+	_check(Vector2(seal_off.x, seal_off.z).length() < 0.012, "封条落在盘心正上方")
+	_check(seal_off.y > 0.05 and seal_off.y < 0.11, "封条压在菜上（不高不低）")
 	_check(g.presenter.know_tokens[0].visible and g.presenter.know_tokens[0].get_node("Chili").visible, "私知筹码：盘沿立着一根小辣椒")
 	_check(g.battle.current_seasoned(), "规则层也认这条封条")
 

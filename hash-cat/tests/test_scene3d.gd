@@ -27,11 +27,14 @@ func _run() -> void:
 	_check(env.fog_mode == Environment.FOG_MODE_EXPONENTIAL, "指数雾")
 	_check(env.background_color.b > env.background_color.r, "夜色偏蓝")
 
-	# ---------------- 尺度
+	# ---------------- 尺度 / 构图（机位由 CameraRig 定死）
 	var cam: Camera3D = d.player_cam
-	_check(is_equal_approx(cam.position.y, 1.40), "相机高度 1.40")
-	_check(is_equal_approx(cam.fov, 58.0), "FOV 58（能同时收进整条托盘和猫）")
-	_check(absf(cam.rotation_degrees.x + 28.0) < 0.01, "下俯 28°")
+	_check(d.camera_rig != null, "镜头导演已挂载")
+	_check(cam.position.distance_to(CameraRig.BASE_POS) < 0.01, "机位 = CameraRig.BASE_POS（含呼吸位移容差）")
+	_check(is_equal_approx(cam.fov, CameraRig.BASE_FOV), "FOV = 62（整条托盘 + 猫头能同时收进画面，格子不被裁）")
+	_check(absf(cam.rotation_degrees.x - CameraRig.BASE_PITCH) < 0.5, "下俯 27°")
+	_check(absf(cam.rotation_degrees.y - CameraRig.BASE_YAW) < 0.5, "机位不对准正中心（偏轴构图）")
+	_check(cam.position.x < -0.02, "相机偏左一点：托盘形成斜向引导线")
 
 	var table = d.get_node("TableTop")
 	var top_mesh := table.mesh as CylinderMesh
@@ -97,7 +100,10 @@ func _run() -> void:
 	d.set_mood("default", true)
 	var main_e: float = d.main_light.light_energy
 	var fog0: float = env.fog_density
-	_check(is_equal_approx(main_e, 0.45), "默认主光 0.45")
+	_check(is_equal_approx(main_e, 0.62), "默认主光 0.62（侧上方打，不是平光）")
+	_check(env.ambient_light_energy < 0.1, "环境光压到 0.06：暗部留得住")
+	_check(d.main_light.position.x < -0.3 and d.main_light.position.z > 0.3, "主光在你这一侧斜上方")
+	_check(d.cat_light.position.z < -1.2, "冷光在猫身后：脸只吃锅内暖光（鬼光）")
 
 	d.set_mood("debt", true)
 	_check(d.main_light.light_energy < main_e, "疯批：主光压暗")
@@ -120,7 +126,23 @@ func _run() -> void:
 	_check(d.lantern_material.emission_energy_multiplier < 0.05, "焦点态：灯笼熄灭")
 	_check(d.card_labels[0].modulate.a < 0.2, "焦点态：卡牌文字压暗")
 	d.set_mood("default", true)
-	_check(is_equal_approx(d.main_light.light_energy, 0.45), "默认可恢复")
+	_check(is_equal_approx(d.main_light.light_energy, 0.62), "默认可恢复")
+
+	# ---------------- 镜头导演：主视角 / 注意力 / 特写
+	d.camera_rig.enabled = true
+	d.camera_rig.insert("slot")
+	_check(d.camera_rig.is_inserted(), "特写可插入（当前盘）")
+	_check(cam.fov < 45.0, "特写收窄焦段")
+	d.camera_rig.base()
+	_check(not d.camera_rig.is_inserted(), "base() 收回主视角")
+	_check(cam.position.distance_to(CameraRig.BASE_POS) < 0.01, "收回后机位回到主视角")
+	_check(d.tray.attention != null and d.tray.attention.visible, "当前盘头顶那束光在")
+	var x0: float = d.tray.attention.position.x
+	d.tray.set_current(4)
+	await create_timer(0.4).timeout
+	_check(absf(d.tray.attention.position.x - d.tray.slot_local(4).x) < 0.01, "换盘时那束光跟着金环走")
+	_check(absf(d.tray.attention.position.x - x0) > 0.3, "确实挪了位置")
+	d.tray.set_current(0)
 
 	# ---------------- 账本事件链路
 	var got := [""]
