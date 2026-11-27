@@ -7,3 +7,9 @@
 /run_out.txt
 /win_out.txt
 /ver.txt
+/tmp_*
+
+# 3D 灰盒截图 / 本地运行日志
+/shots/
+/tmp_*.log
+

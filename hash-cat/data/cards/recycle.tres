@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="CardSpec" format=3]
+
+[ext_resource type="Script" path="res://scripts/game3d/card_spec.gd" id="1_672d4"]
+
+[resource]
+script = ExtResource("1_672d4")
+id = "recycle"
+label = "回锅"
+targets = ["tail"]
+effects = [{
+"op": "insert_plate",
+"source": "eaten"
+}]
+anim_key = "recycle"
+note = "挑一张已吃盘放回队尾：辣/水对双方公开，数量守恒"

@@ -1,0 +1,9 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/Table3D.tscn" id="1_table"]
+[ext_resource type="Script" path="res://scripts/game3d/table3d_game.gd" id="2_game"]
+
+[node name="Table3DGame" type="Node3D"]
+script = ExtResource("2_game")
+
+[node name="Table3D" parent="." instance=ExtResource("1_table")]

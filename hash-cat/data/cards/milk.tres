@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="CardSpec" format=3]
+
+[ext_resource type="Script" path="res://scripts/game3d/card_spec.gd" id="1_yqxfa"]
+
+[resource]
+script = ExtResource("1_yqxfa")
+id = "milk"
+label = "冰奶"
+category = "body"
+targets = ["self"]
+effects = [{
+"delta": -1,
+"op": "heat",
+"who": "self"
+}]
+anim_key = "milk"
+note = "自己上火 −1；满格不能用"
