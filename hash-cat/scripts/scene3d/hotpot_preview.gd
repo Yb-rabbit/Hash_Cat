@@ -22,49 +22,12 @@ extends Node3D
 const ROOM: PackedScene = preload("res://assets/hotpot/HashCat_Hotpot_v5.glb")
 const ANIM := "CAM_PlayerAction"
 
-# ---------------------------------------------------------------- 观感（对齐 Blender 的 AgX）
-## Blender 世界是 linear(0.03, 0.03, 0.036) + AgX，这里用等价底色 + 环境光近似。
-## 环境光负责“墙面 / 顶棚的基础亮度”：参考图后墙整面均匀 70 级左右、地板只有 11 级，
-## 这正是“均匀低强度环境光 + 高反照率白墙 / 低反照率黑砖”的结果。之前把环境色设成夜色
-## #2E2E33，能量给到 0.45 墙面也才 11 级，所以环境色单独用一个偏亮的暖灰。
-## EXPOSURE 0.68 与 AgX 一起压住高光；主光 / 洗墙只做局部层次。
-const HEX_NIGHT := "#2E2E33"           # 背景（视野里看不到，走廊尽头之外就是它）
-const HEX_AMBIENT := "#8C8779"
-const AMBIENT_ENERGY := 0.45
-const EXPOSURE := 0.68
-
-## 顶棚球光（挂在吊灯灯泡的位置）。投影给柔化 + 留一点通透，
-## 否则单一光源打出来的桌子投影是一块死黑的硬边方块。
-## 主光（朝下的聚光，挂在吊灯灯泡位置）。Blender 那边灯是往下打的，所以墙面越往上越暗、
-## 地板最亮；用 omni 的话整面墙会均匀发白，完全不像参考图。
-const ROOM_LIGHT_COLOR := "#FFE9C8"
-const ROOM_LIGHT_ENERGY := 3.2
-const ROOM_LIGHT_RANGE := 14.0
-const ROOM_LIGHT_ANGLE := 55.0          # 锥角（度）：盖住地面和墙脚，但别把整面墙顶都直射亮
-const ROOM_LIGHT_ANGLE_ATTEN := 0.35    # >0 让锥体边缘软下来，别出现光圈硬边
-
-## 补光：Blender 那边是 16 盏灯（渲染分镜用），实时预览只留一盏吊灯的话，地砖反照率只有
-## 0.077（墙裙是 0.8，差十倍），地板会黑成一片。这里加一盏不投影、朝下的柔光补亮地面和前景。
-## 用聚光而不是 omni：omni 会把上方顶棚整个照亮（参考图顶棚是暗的，只剩 52 级亮度）。
-const FILL_ENERGY := 0.8
-const FILL_RANGE := 9.0
-const FILL_ANGLE := 75.0
-const FILL_HEIGHT := 2.5                       # 绝对高度（天花板在 3.2 m，灯在 2.35 m）
-const FILL_OFFSET := Vector3(0.0, 0.0, 1.4)    # 相对吊灯的水平偏移，往相机这一侧挪
-
-## 洗墙光：参考图（Preview_v5_Main.png）最显眼的就是后墙上方两团自上而下的柔光斑，
-## 墙裙被照出一段亮带、墙顶反而留暗。只用吊灯一盏聚光做不出这个形状，所以补两盏窄聚光
-## 贴天花板打向后墙，不投影（省性能，也不会在墙上留下桌子的硬影）。
-const WALL_WASH_COLOR := "#FFF3E0"
-const WALL_WASH_ENERGY := 14.0
-const WALL_WASH_RANGE := 6.0
-const WALL_WASH_ANGLE := 20.0           # 锥角（度）：光斑直径约 1.1 m，别摊成整面墙
-const WALL_WASH_ATTEN := 0.4            # <1 让锥体中心到边缘衰减更缓、边缘更柔，别出现光柱硬边
-const WALL_WASH_X := 1.15               # 两盏相对房间中线的横向偏移（对齐参考图光斑在 x≈±1.1）
-const WALL_WASH_INSET := 1.2            # 离后墙的进深（别靠近吊灯：太近会把灯罩照成大白球）
-const WALL_WASH_DROP := 0.03            # 几乎贴住天花板：锥体向上的那半边照不到顶棚，顶棚才不发光
-## 斜向下的方向：约 33°，光斑落在墙上部并往墙裙方向渐隐，和参考图的光斑位置对齐
-const WALL_WASH_DIR := Vector3(0.0, -0.54, -0.84)
+# ---------------------------------------------------------------- 灯光配置（独立资源）
+## 灯光 / 环境光 / 曝光 / 后处理的数值全都不在这个脚本里，统一放在
+##   res://scripts/scene3d/hotpot_lighting.tres
+## 调光步骤：在 Godot 里双击那个 .tres → 检查器里逐项改 → Ctrl+S → 重跑本场景。
+## 本脚本只负责把配置套到节点上，不存任何灯光数值。
+var LIGHT: HotpotLighting = preload("res://scripts/scene3d/hotpot_lighting.tres") as HotpotLighting
 
 const FLY_SPEED := 2.0
 const RUN_MULT := 3.2
@@ -153,19 +116,19 @@ func _add_room_light() -> void:
 
 	_room_light = SpotLight3D.new()
 	_room_light.name = "RoomLight"
-	_room_light.light_color = Color(ROOM_LIGHT_COLOR)
-	_room_light.light_energy = ROOM_LIGHT_ENERGY
-	_room_light.spot_range = ROOM_LIGHT_RANGE
-	_room_light.spot_angle = ROOM_LIGHT_ANGLE
-	_room_light.spot_angle_attenuation = ROOM_LIGHT_ANGLE_ATTEN
+	_room_light.light_color = LIGHT.room_light_color
+	_room_light.light_energy = LIGHT.room_light_energy
+	_room_light.spot_range = LIGHT.room_light_range
+	_room_light.spot_angle = LIGHT.room_light_angle
+	_room_light.spot_angle_attenuation = LIGHT.room_light_angle_atten
 	_room_light.spot_attenuation = 1.0         # 1.0 = 物理平方反比，越远越暗
-	_room_light.shadow_enabled = true
+	_room_light.shadow_enabled = LIGHT.room_light_shadow
 	_room_light.shadow_bias = 0.05
 	_room_light.shadow_normal_bias = 1.0
-	_room_light.shadow_blur = 3.0               # 单一光源，投影要软，不然是硬边黑块
+	_room_light.shadow_blur = LIGHT.room_light_shadow_blur
 	## 4.3+ 才有 shadow_opacity：让投影别做到全黑，桌下还能看出地砖
 	if "shadow_opacity" in _room_light:
-		_room_light.set("shadow_opacity", 0.75)
+		_room_light.set("shadow_opacity", LIGHT.room_light_shadow_opacity)
 	add_child(_room_light)
 	_room_light.global_position = pos
 	## SpotLight3D 默认朝 -Z，要转成朝下（-Y）
@@ -176,45 +139,52 @@ func _add_room_light() -> void:
 
 ## 洗墙：后墙（z 最小那一面）上方左右各一盏，斜下打。天花板底面由 CEILING 的包围盒推出来。
 func _add_wall_washers(main_pos: Vector3) -> void:
-	var top := FILL_HEIGHT + 0.7
+	if not LIGHT.wash_enabled:
+		print("[light] 洗墙已关闭（hotpot_lighting.tres）")
+		return
+	var top := LIGHT.fill_height + 0.7
 	var back_z := -1.75
 	var ceiling := room.get_node_or_null("CEILING") as MeshInstance3D
 	if ceiling != null and ceiling.mesh != null:
 		var box: AABB = ceiling.global_transform * ceiling.get_aabb()
-		top = box.position.y - WALL_WASH_DROP
-		back_z = box.position.z + WALL_WASH_INSET
+		top = box.position.y - LIGHT.wash_drop
+		back_z = box.position.z + LIGHT.wash_inset
 	## 房间左右以吊灯为中线（吊灯挂着的位置就是 Blender 那边房间的中轴）
 	for sx in [-1.0, 1.0]:
 		var w := SpotLight3D.new()
 		w.name = "WallWash%s" % ("L" if sx < 0.0 else "R")
-		w.light_color = Color(WALL_WASH_COLOR)
-		w.light_energy = WALL_WASH_ENERGY
-		w.spot_range = WALL_WASH_RANGE
-		w.spot_angle = WALL_WASH_ANGLE
-		w.spot_angle_attenuation = WALL_WASH_ATTEN
+		w.light_color = LIGHT.wash_color
+		w.light_energy = LIGHT.wash_energy
+		w.spot_range = LIGHT.wash_range
+		w.spot_angle = LIGHT.wash_angle
+		w.spot_angle_attenuation = LIGHT.wash_angle_atten
 		w.spot_attenuation = 1.0
 		w.shadow_enabled = false
 		add_child(w)
-		w.global_position = Vector3(main_pos.x + WALL_WASH_X * sx, top, back_z)
+		w.global_position = Vector3(main_pos.x + LIGHT.wash_x * sx, top, back_z)
 		## SpotLight3D 朝 -Z，looking_at 正好把 -Z 对准目标方向
-		w.global_basis = Basis.looking_at(WALL_WASH_DIR.normalized(), Vector3.UP)
+		w.global_basis = Basis.looking_at(LIGHT.wash_dir.normalized(), Vector3.UP)
 		_washers.append(w)
 		print("[light] %s @ %s" % [w.name, w.global_position])
 
 ## 补光：主光那一盏在吊灯灯泡处（房间正中、2.35 m），地砖反照率低，地面几乎收不到光。
 ## 补光放在同一水平高度、往相机这一侧偏 1.4 m，不投影，只负责把地砖和桌下抬起来。
 func _add_fill_light(main_pos: Vector3) -> void:
+	if not LIGHT.fill_enabled:
+		print("[light] 补光已关闭（hotpot_lighting.tres）")
+		return
 	_fill_light = SpotLight3D.new()
 	_fill_light.name = "FillLight"
-	_fill_light.light_color = Color(ROOM_LIGHT_COLOR)
-	_fill_light.light_energy = FILL_ENERGY
-	_fill_light.spot_range = FILL_RANGE
-	_fill_light.spot_angle = FILL_ANGLE
-	_fill_light.spot_angle_attenuation = 0.5
+	_fill_light.light_color = LIGHT.room_light_color
+	_fill_light.light_energy = LIGHT.fill_energy
+	_fill_light.spot_range = LIGHT.fill_range
+	_fill_light.spot_angle = LIGHT.fill_angle
+	_fill_light.spot_angle_attenuation = LIGHT.fill_angle_atten
 	_fill_light.spot_attenuation = 1.0
 	_fill_light.shadow_enabled = false            # 补光不投影，免得桌下多一层硬黑边
 	add_child(_fill_light)
-	_fill_light.global_position = Vector3(main_pos.x + FILL_OFFSET.x, FILL_HEIGHT, main_pos.z + FILL_OFFSET.z)
+	_fill_light.global_position = Vector3(
+		main_pos.x + LIGHT.fill_offset.x, LIGHT.fill_height, main_pos.z + LIGHT.fill_offset.z)
 	_fill_light.global_basis = Basis.looking_at(Vector3.DOWN, Vector3.FORWARD)
 	print("[light] FillLight @ %s" % _fill_light.global_position)
 
@@ -251,25 +221,25 @@ func _build_environment() -> void:
 	we.name = "WorldEnvironment"
 	_env = Environment.new()
 	_env.background_mode = Environment.BG_COLOR
-	_env.background_color = Color(HEX_NIGHT)
+	_env.background_color = LIGHT.background_color
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_env.ambient_light_color = Color(HEX_AMBIENT)
-	_env.ambient_light_energy = AMBIENT_ENERGY
+	_env.ambient_light_color = LIGHT.ambient_color
+	_env.ambient_light_energy = LIGHT.ambient_energy
 	_env.tonemap_mode = Environment.TONE_MAPPER_AGX      # Blender 那边也是 AgX
-	_env.tonemap_exposure = EXPOSURE
-	_env.ssao_enabled = true
-	_env.ssao_radius = 0.9
-	_env.ssao_intensity = 1.6
+	_env.tonemap_exposure = LIGHT.exposure
+	_env.ssao_enabled = LIGHT.ssao_enabled
+	_env.ssao_radius = LIGHT.ssao_radius
+	_env.ssao_intensity = LIGHT.ssao_intensity
 	## 只有一盏灯之后，高光不会再满天飞，辉光只留一点点提暖，别糊成雾
-	_env.glow_enabled = true
-	_env.glow_intensity = 0.15
+	_env.glow_enabled = LIGHT.glow_enabled
+	_env.glow_intensity = LIGHT.glow_intensity
 	_env.glow_bloom = 0.0
-	_env.glow_hdr_threshold = 1.3
+	_env.glow_hdr_threshold = LIGHT.glow_hdr_threshold
 	## 房间只有 6×5 m，能见度本来就好；雾只用来压一点远处走廊
-	_env.fog_enabled = true
+	_env.fog_enabled = LIGHT.fog_enabled
 	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	_env.fog_light_color = Color("#1A1A22")
-	_env.fog_density = 0.005
+	_env.fog_light_color = LIGHT.fog_color
+	_env.fog_density = LIGHT.fog_density
 	_env.fog_sky_affect = 0.0
 	we.environment = _env
 	add_child(we)

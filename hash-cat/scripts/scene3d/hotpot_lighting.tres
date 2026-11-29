@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="HotpotLighting" format=3 uid="uid://dqanvennlyriu"]
+
+[ext_resource type="Script" uid="uid://dyw6g6oakcg4x" path="res://scripts/scene3d/hotpot_lighting.gd" id="1_lighting"]
+
+[resource]
+script = ExtResource("1_lighting")
+background_color = Color(0.180392, 0.180392, 0.2, 1)
+ambient_color = Color(0.54902, 0.529412, 0.47451, 1)
+room_light_color = Color(1, 0.913725, 0.784314, 1)
+room_light_range = 16.2
+room_light_angle = 84.0
+room_light_angle_atten = 0.5
+room_light_shadow_opacity = 0.85
+wash_enabled = false
+wash_color = Color(1, 0.952941, 0.878431, 1)
+fog_color = Color(0.101961, 0.101961, 0.133333, 1)
