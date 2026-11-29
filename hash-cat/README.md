@@ -34,6 +34,41 @@ Godot 4.7 纯脚本实现的双猫俄罗斯轮盘：一把 6 发装 2 发实弹�
 运行时按键：`1` 默认 / `2` 疯批（同时触发 `account_recorded`）/ `3` 乖巧 / `4` 只留锅光 /
 `C` 猫特写 / `空格` 辣菜揭晓 / `X` 水菜揭晓。
 
+## Blender 场景预览（独立场景，美术验收用）
+
+把 Blender 里那间火锅店（`HashCat_Hotpot_Scene_v5.blend`：西墙开窗 + 米黄墙面）整体导成
+`assets/hotpot/HashCat_Hotpot_v5.glb`，在 Godot 里实时走一遍看比例和颜色。
+**只读美术数据，不参与任何玩法逻辑**；场景里的 4 台相机和那条 5.2 s 运镜都来自 Blender 原文件。
+
+材质是**烘焙贴图**：Blender 里 8 个材质的反照率是噪波 / 砖墙节点驱动的，glTF 带不走节点图，
+所以导出脚本（Blender 项目里的 `HashCat_Hotpot_v5_bake_export_glb.py`）把它们各烘成一张图集，
+Godot 侧直接用 glb 自带的材质，不再补平色。灯光相反：glb **不带灯**，脚本在这里放**一盏球光**
+（吊灯灯泡的位置），投影柔化，四角自然压暗。
+
+```powershell
+# 打开预览场景（F6）
+& $env:GODOT_PATH --path . res://scenes/HotpotPreview.tscn
+
+# 截三张验收图后自动退出（窗口必须是正常大小，最小化窗口不渲染、截不出图）
+& $env:GODOT_PATH --path . res://scenes/HotpotPreview.tscn -- --shot=./shots/hotpot_main.png --still --cam=player
+& $env:GODOT_PATH --path . res://scenes/HotpotPreview.tscn -- --shot=./shots/hotpot_window.png --still --cam=window
+```
+
+运行时按键：`右键拖动` 转头 / `WASD` 平移 / `Q E` 升降 / `Shift` 加速 / `滚轮` 变焦 /
+`C` 飞行↔步行切换（步行有碰撞，撞墙会被挡住） /
+`1` 主构图 `2` 门口 `3` 俯瞰 `4` 西窗 `5` 运镜起点 / `F` 播放 Blender 里的相机运镜 / `H` 提示条。
+
+CLI：`--cam=player|entry|overview|window`、`--frame=N`（取运镜第 N 帧的机位）、
+`--energy=` `--ambient=` `--exposure=`（现场调光，默认值见 `hotpot_preview.gd` 顶部常量）。
+
+> 三个坑已经踩平了，改之前先看注释：
+> ① glTF 只能带贴图或平色，程序化材质必须烘（`HashCat_Hotpot_v5_bake_export_glb.py`）；
+> ② Godot 4.7 读不了 Blender 存的 JPEG，烘焙图一律存 **PNG**；
+> ③ 那盏球光**不能放在天花板**——正上方就是吊灯灯罩（`LAMP_SHADE` 半径 0.36 m），会被整个挡住，
+> 所以取 `LAMP_BULB` 的位置 `(0, 2.355, 0)`。另外 `CAM_Player` 的静止位姿是运镜起点（走廊），
+> 主构图要 `seek(59/24)` 取。
+> 详细参数对照见 Blender 项目里的 `HashCat_Hotpot_BlenderToGodot_参数对照表.md` §11。
+
 ## 3D 玩法层：恶猫转盘（P0 逻辑）
 
 与上面的 2D 轮盘是两套玩法，共用同一张桌子；P0 只落**纯逻辑**（`scripts/game3d/`，零节点引用）。
@@ -130,6 +165,8 @@ theme/cat_theme.tres       # SystemFont 中文字体
 scenes/Main.tscn           # 2D 主场景（独立），根节点挂 main.gd
 scenes/Table3D.tscn        # 3D 灰盒场景（独立），根节点挂 diorama.gd
 scenes/Table3DGame.tscn    # 3D 可玩场景（run/main_scene）= Table3D + HUD
+scenes/HotpotPreview.tscn  # Blender 火锅店 v5 的实时预览（独立，只读美术数据）
+assets/hotpot/             # HashCat_Hotpot_v5.glb（152 节点 / 16 灯 / 4 相机 / 1 条运镜）
 scripts/
   rules.gd                 # 常量 / 枚举 / 随机源（纯静态，无节点）
   loader.gd                # 弹匣生成、道具抽取与超限丢弃
@@ -147,6 +184,7 @@ scripts/
   scene3d/pot_flicker.gd   # 锅光噪声闪烁
   scene3d/steam_emitter.gd # 代码生成柔边贴图的蒸汽
   scene3d/plate_stack.gd   # 空盘叠（公开证据）
+  scene3d/hotpot_preview.gd # Blender v5 场景预览：环境 / 材质修正 / 自由飞行 / 运镜回放
   ui/cat_view.gd           # 几何猫 + 5 种表情
   ui/battle_ui.gd          # 血条 / 弹匣 / 道具 2×3 / 遮罩
   game3d/effects.gd        # 效果算子表（set_content / mark_seasoned / insert_plate …）

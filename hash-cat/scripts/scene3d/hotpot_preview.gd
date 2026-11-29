@@ -1,0 +1,512 @@
+extends Node3D
+## 火锅店 · Blender v5 场景的 Godot 预览（静态观感验收用，不含规则）
+##
+## 数据：Blender `HashCat_Hotpot_Scene_v5.blend`（西墙开窗 + 米黄墙面）
+##   → assets/hotpot/HashCat_Hotpot_v5.glb（由 Blender 侧 HashCat_Hotpot_v5_bake_export_glb.py 导出）
+##
+## 贴图：Blender 里 8 个材质的反照率是噪波 / 砖墙节点驱动的，glTF 带不了节点图。
+##   导出脚本把这 8 个材质各烘成一张图集（同材质的物体联合打包成一张 UV），Base Color 换成
+##   那张图 —— 所以这里的材质一律用 glb 自带的，不再在 Godot 里补平色 / 三平面贴图。
+##
+## 灯光：glb 不带灯（export_lights=False）。这里吊灯处一盏朝下的聚光（投影，主光）+
+##   前上方一盏朝下的柔光补光 + 后墙两盏洗墙光。Blender 的 16 盏灯是为了渲染分镜，实时预览不需要。
+##
+## 打开 scenes/HotpotPreview.tscn 按 F6 就能看。操作：
+##   右键拖动 = 转头    W/A/S/D = 平移    Q/E = 降/升    Shift = 加速    滚轮 = 变焦
+##   1 = 主构图（第 59 帧）  2 = 门口  3 = 俯瞰  4 = 西窗特写  5 = 运镜起点
+##   F = 播放自带运镜（CAM_PlayerAction，5.2 秒）    C = 飞行 / 步行切换    H = 开关提示条
+##
+## 截图（独立场景，不进游戏主流程）：
+##   godot --path . res://scenes/HotpotPreview.tscn -- --shot=d:/x.png [--cam=window] [--t=1.0] [--still]
+
+const ROOM: PackedScene = preload("res://assets/hotpot/HashCat_Hotpot_v5.glb")
+const ANIM := "CAM_PlayerAction"
+
+# ---------------------------------------------------------------- 观感（对齐 Blender 的 AgX）
+## Blender 世界是 linear(0.03, 0.03, 0.036) + AgX，这里用等价底色 + 环境光近似。
+## 环境光负责“墙面 / 顶棚的基础亮度”：参考图后墙整面均匀 70 级左右、地板只有 11 级，
+## 这正是“均匀低强度环境光 + 高反照率白墙 / 低反照率黑砖”的结果。之前把环境色设成夜色
+## #2E2E33，能量给到 0.45 墙面也才 11 级，所以环境色单独用一个偏亮的暖灰。
+## EXPOSURE 0.68 与 AgX 一起压住高光；主光 / 洗墙只做局部层次。
+const HEX_NIGHT := "#2E2E33"           # 背景（视野里看不到，走廊尽头之外就是它）
+const HEX_AMBIENT := "#8C8779"
+const AMBIENT_ENERGY := 0.45
+const EXPOSURE := 0.68
+
+## 顶棚球光（挂在吊灯灯泡的位置）。投影给柔化 + 留一点通透，
+## 否则单一光源打出来的桌子投影是一块死黑的硬边方块。
+## 主光（朝下的聚光，挂在吊灯灯泡位置）。Blender 那边灯是往下打的，所以墙面越往上越暗、
+## 地板最亮；用 omni 的话整面墙会均匀发白，完全不像参考图。
+const ROOM_LIGHT_COLOR := "#FFE9C8"
+const ROOM_LIGHT_ENERGY := 3.2
+const ROOM_LIGHT_RANGE := 14.0
+const ROOM_LIGHT_ANGLE := 55.0          # 锥角（度）：盖住地面和墙脚，但别把整面墙顶都直射亮
+const ROOM_LIGHT_ANGLE_ATTEN := 0.35    # >0 让锥体边缘软下来，别出现光圈硬边
+
+## 补光：Blender 那边是 16 盏灯（渲染分镜用），实时预览只留一盏吊灯的话，地砖反照率只有
+## 0.077（墙裙是 0.8，差十倍），地板会黑成一片。这里加一盏不投影、朝下的柔光补亮地面和前景。
+## 用聚光而不是 omni：omni 会把上方顶棚整个照亮（参考图顶棚是暗的，只剩 52 级亮度）。
+const FILL_ENERGY := 0.8
+const FILL_RANGE := 9.0
+const FILL_ANGLE := 75.0
+const FILL_HEIGHT := 2.5                       # 绝对高度（天花板在 3.2 m，灯在 2.35 m）
+const FILL_OFFSET := Vector3(0.0, 0.0, 1.4)    # 相对吊灯的水平偏移，往相机这一侧挪
+
+## 洗墙光：参考图（Preview_v5_Main.png）最显眼的就是后墙上方两团自上而下的柔光斑，
+## 墙裙被照出一段亮带、墙顶反而留暗。只用吊灯一盏聚光做不出这个形状，所以补两盏窄聚光
+## 贴天花板打向后墙，不投影（省性能，也不会在墙上留下桌子的硬影）。
+const WALL_WASH_COLOR := "#FFF3E0"
+const WALL_WASH_ENERGY := 14.0
+const WALL_WASH_RANGE := 6.0
+const WALL_WASH_ANGLE := 20.0           # 锥角（度）：光斑直径约 1.1 m，别摊成整面墙
+const WALL_WASH_ATTEN := 0.4            # <1 让锥体中心到边缘衰减更缓、边缘更柔，别出现光柱硬边
+const WALL_WASH_X := 1.15               # 两盏相对房间中线的横向偏移（对齐参考图光斑在 x≈±1.1）
+const WALL_WASH_INSET := 1.2            # 离后墙的进深（别靠近吊灯：太近会把灯罩照成大白球）
+const WALL_WASH_DROP := 0.03            # 几乎贴住天花板：锥体向上的那半边照不到顶棚，顶棚才不发光
+## 斜向下的方向：约 33°，光斑落在墙上部并往墙裙方向渐隐，和参考图的光斑位置对齐
+const WALL_WASH_DIR := Vector3(0.0, -0.54, -0.84)
+
+const FLY_SPEED := 2.0
+const RUN_MULT := 3.2
+const MOUSE_SENS := 0.0022
+const WALK_SPEED := 1.6                # 步行（C 键切换）时的速度，1.6 m/s ≈ 正常走路
+const EYE_HEIGHT := 1.62               # 步行时相机离地高
+const GRAVITY := 9.8
+## 运镜是按 24 fps 导出的；开机取第 59 帧的机位（= Blender 预览的主构图）
+const ANIM_FPS := 24.0
+
+var room: Node3D
+var cam: Camera3D
+var anim: AnimationPlayer
+var hud: Label
+
+var _yaw := 0.0
+var _pitch := 0.0
+var _spawn := Transform3D()
+var _playing := false
+var _still := false
+var _env: Environment
+var _start_frame := 59.0
+var _room_light: SpotLight3D
+var _fill_light: SpotLight3D
+var _washers: Array[SpotLight3D] = []
+
+## 步行模式：一个贴着地面的 CharacterBody3D 当脚，相机跟着它走
+var _walking := false
+var _body: CharacterBody3D
+
+# ---------------------------------------------------------------- 启动
+
+func _ready() -> void:
+	room = ROOM.instantiate()
+	room.name = "Room"
+	add_child(room)
+
+	_add_room_light()
+	_build_collision()
+	_build_environment()
+	_build_hud()
+
+	cam = room.get_node_or_null("CAM_Player") as Camera3D
+	if cam == null:
+		push_error("glb 里没有 CAM_Player")
+		return
+	cam.current = true
+	cam.near = 0.03
+	_spawn = cam.global_transform
+	_sync_look()
+
+	anim = room.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	for raw in _args():
+		if raw.begins_with("--frame="):
+			_start_frame = float(raw.substr(8))
+	if anim != null:
+		anim.animation_finished.connect(_on_anim_finished)
+		# glTF 里 CAM_Player 的静置位姿是运镜起点（走廊），不是 Blender 的“主构图”。
+		# 先取第 59 帧的位姿当出生点，开机就是 Preview_v5_Main.png 同一个构图。
+		_goto_frame(_start_frame)
+		_spawn = cam.global_transform
+
+	_apply_cmdline()
+
+# ---------------------------------------------------------------- 主光：吊灯处朝下的聚光
+## 位置取 LAMP_BULB（吊灯灯泡）的世界包围盒中心 —— 房间不在原点、天花板中央还挂着一个
+## 半径 0.36 m 的灯罩，把灯放在「顶棚」高度会被灯罩整个挡住，只有天花板亮、屋里全黑。
+## 同时把灯具自身设成不投射阴影，否则灯罩又会在灯泡外面加一层遮罩。
+func _add_room_light() -> void:
+	var pos := Vector3.ZERO
+	var ceiling := room.get_node_or_null("CEILING") as MeshInstance3D
+	if ceiling != null and ceiling.mesh != null:
+		var box: AABB = ceiling.global_transform * ceiling.get_aabb()
+		pos = box.get_center()
+		pos.y = box.position.y - 0.85          # 没找到灯泡时的兜底高度
+		print("[light] CEILING box=%s" % box)
+	var bulb := room.get_node_or_null("LAMP_BULB") as MeshInstance3D
+	if bulb != null and bulb.mesh != null:
+		var bb: AABB = bulb.global_transform * bulb.get_aabb()
+		pos = bb.get_center()
+		print("[light] LAMP_BULB box=%s" % bb)
+	for n in ["LAMP_BULB", "LAMP_SHADE", "LAMP_SHADE_IN", "LAMP_RIM", "LAMP_CAP", "LAMP_CORD"]:
+		var mi := room.get_node_or_null(n) as MeshInstance3D
+		if mi != null:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	_room_light = SpotLight3D.new()
+	_room_light.name = "RoomLight"
+	_room_light.light_color = Color(ROOM_LIGHT_COLOR)
+	_room_light.light_energy = ROOM_LIGHT_ENERGY
+	_room_light.spot_range = ROOM_LIGHT_RANGE
+	_room_light.spot_angle = ROOM_LIGHT_ANGLE
+	_room_light.spot_angle_attenuation = ROOM_LIGHT_ANGLE_ATTEN
+	_room_light.spot_attenuation = 1.0         # 1.0 = 物理平方反比，越远越暗
+	_room_light.shadow_enabled = true
+	_room_light.shadow_bias = 0.05
+	_room_light.shadow_normal_bias = 1.0
+	_room_light.shadow_blur = 3.0               # 单一光源，投影要软，不然是硬边黑块
+	## 4.3+ 才有 shadow_opacity：让投影别做到全黑，桌下还能看出地砖
+	if "shadow_opacity" in _room_light:
+		_room_light.set("shadow_opacity", 0.75)
+	add_child(_room_light)
+	_room_light.global_position = pos
+	## SpotLight3D 默认朝 -Z，要转成朝下（-Y）
+	_room_light.global_basis = Basis.looking_at(Vector3.DOWN, Vector3.FORWARD)
+	print("[light] RoomLight @ %s" % _room_light.global_position)
+	_add_fill_light(pos)
+	_add_wall_washers(pos)
+
+## 洗墙：后墙（z 最小那一面）上方左右各一盏，斜下打。天花板底面由 CEILING 的包围盒推出来。
+func _add_wall_washers(main_pos: Vector3) -> void:
+	var top := FILL_HEIGHT + 0.7
+	var back_z := -1.75
+	var ceiling := room.get_node_or_null("CEILING") as MeshInstance3D
+	if ceiling != null and ceiling.mesh != null:
+		var box: AABB = ceiling.global_transform * ceiling.get_aabb()
+		top = box.position.y - WALL_WASH_DROP
+		back_z = box.position.z + WALL_WASH_INSET
+	## 房间左右以吊灯为中线（吊灯挂着的位置就是 Blender 那边房间的中轴）
+	for sx in [-1.0, 1.0]:
+		var w := SpotLight3D.new()
+		w.name = "WallWash%s" % ("L" if sx < 0.0 else "R")
+		w.light_color = Color(WALL_WASH_COLOR)
+		w.light_energy = WALL_WASH_ENERGY
+		w.spot_range = WALL_WASH_RANGE
+		w.spot_angle = WALL_WASH_ANGLE
+		w.spot_angle_attenuation = WALL_WASH_ATTEN
+		w.spot_attenuation = 1.0
+		w.shadow_enabled = false
+		add_child(w)
+		w.global_position = Vector3(main_pos.x + WALL_WASH_X * sx, top, back_z)
+		## SpotLight3D 朝 -Z，looking_at 正好把 -Z 对准目标方向
+		w.global_basis = Basis.looking_at(WALL_WASH_DIR.normalized(), Vector3.UP)
+		_washers.append(w)
+		print("[light] %s @ %s" % [w.name, w.global_position])
+
+## 补光：主光那一盏在吊灯灯泡处（房间正中、2.35 m），地砖反照率低，地面几乎收不到光。
+## 补光放在同一水平高度、往相机这一侧偏 1.4 m，不投影，只负责把地砖和桌下抬起来。
+func _add_fill_light(main_pos: Vector3) -> void:
+	_fill_light = SpotLight3D.new()
+	_fill_light.name = "FillLight"
+	_fill_light.light_color = Color(ROOM_LIGHT_COLOR)
+	_fill_light.light_energy = FILL_ENERGY
+	_fill_light.spot_range = FILL_RANGE
+	_fill_light.spot_angle = FILL_ANGLE
+	_fill_light.spot_angle_attenuation = 0.5
+	_fill_light.spot_attenuation = 1.0
+	_fill_light.shadow_enabled = false            # 补光不投影，免得桌下多一层硬黑边
+	add_child(_fill_light)
+	_fill_light.global_position = Vector3(main_pos.x + FILL_OFFSET.x, FILL_HEIGHT, main_pos.z + FILL_OFFSET.z)
+	_fill_light.global_basis = Basis.looking_at(Vector3.DOWN, Vector3.FORWARD)
+	print("[light] FillLight @ %s" % _fill_light.global_position)
+
+
+# ---------------------------------------------------------------- 碰撞
+## 每个 MeshInstance3D 生成一份三角网格碰撞，挂在一个 StaticBody3D 下。
+## 131 个 mesh 一次建完大约几毫秒，步行模式（C）撞墙靠它。
+func _build_collision() -> void:
+	var body := StaticBody3D.new()
+	body.name = "RoomCollision"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	add_child(body)
+	var inv := body.global_transform.affine_inverse()
+	var count := 0
+	for node in room.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var shape := mi.mesh.create_trimesh_shape()
+		if shape == null:
+			continue
+		var cs := CollisionShape3D.new()
+		cs.name = "CS_" + mi.name
+		cs.shape = shape
+		cs.transform = inv * mi.global_transform
+		body.add_child(cs)
+		count += 1
+	print("[collision] %d 个三角网格碰撞体" % count)
+
+# ---------------------------------------------------------------- 环境
+func _build_environment() -> void:
+	var we := WorldEnvironment.new()
+	we.name = "WorldEnvironment"
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_COLOR
+	_env.background_color = Color(HEX_NIGHT)
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color(HEX_AMBIENT)
+	_env.ambient_light_energy = AMBIENT_ENERGY
+	_env.tonemap_mode = Environment.TONE_MAPPER_AGX      # Blender 那边也是 AgX
+	_env.tonemap_exposure = EXPOSURE
+	_env.ssao_enabled = true
+	_env.ssao_radius = 0.9
+	_env.ssao_intensity = 1.6
+	## 只有一盏灯之后，高光不会再满天飞，辉光只留一点点提暖，别糊成雾
+	_env.glow_enabled = true
+	_env.glow_intensity = 0.15
+	_env.glow_bloom = 0.0
+	_env.glow_hdr_threshold = 1.3
+	## 房间只有 6×5 m，能见度本来就好；雾只用来压一点远处走廊
+	_env.fog_enabled = true
+	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	_env.fog_light_color = Color("#1A1A22")
+	_env.fog_density = 0.005
+	_env.fog_sky_affect = 0.0
+	we.environment = _env
+	add_child(we)
+
+# ---------------------------------------------------------------- 输入
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT):
+		_yaw -= event.relative.x * MOUSE_SENS
+		_pitch = clampf(_pitch - event.relative.y * MOUSE_SENS, -1.45, 1.45)
+		return
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam.fov = maxf(15.0, cam.fov - 3.0)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam.fov = minf(90.0, cam.fov + 3.0)
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_1: _respawn()
+			KEY_2: _goto("CAM_Entry")
+			KEY_3: _goto("CAM_Overview")
+			KEY_4: _goto("CAM_Window")
+			KEY_5: _goto_frame(0.0)
+			KEY_F: _play_action()
+			KEY_C: _toggle_walk()
+			KEY_H: hud.visible = not hud.visible
+
+## 飞行（默认）：相机自由平移。步行（C）：贴地走，撞墙会被挡住。
+func _process(delta: float) -> void:
+	if _still or _playing or cam == null or _walking:
+		return
+	var dir := Vector3.ZERO
+	var basis := cam.global_basis
+	if Input.is_physical_key_pressed(KEY_W): dir -= basis.z
+	if Input.is_physical_key_pressed(KEY_S): dir += basis.z
+	if Input.is_physical_key_pressed(KEY_A): dir -= basis.x
+	if Input.is_physical_key_pressed(KEY_D): dir += basis.x
+	if Input.is_physical_key_pressed(KEY_E): dir += Vector3.UP
+	if Input.is_physical_key_pressed(KEY_Q): dir -= Vector3.UP
+	if dir != Vector3.ZERO:
+		var speed := FLY_SPEED * (RUN_MULT if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0)
+		cam.global_position += dir.normalized() * speed * delta
+	cam.global_basis = Basis.from_euler(Vector3(_pitch, _yaw, 0.0))
+
+## 步行用的是 CharacterBody3D + move_and_slide，重力走 -Y，相机钉在 eye height。
+func _physics_process(delta: float) -> void:
+	if not _walking or _body == null or cam == null:
+		return
+	var b := Basis(Vector3.UP, _yaw)
+	var dir := Vector3.ZERO
+	if Input.is_physical_key_pressed(KEY_W): dir -= b.z
+	if Input.is_physical_key_pressed(KEY_S): dir += b.z
+	if Input.is_physical_key_pressed(KEY_A): dir -= b.x
+	if Input.is_physical_key_pressed(KEY_D): dir += b.x
+	dir.y = 0.0
+	var speed := WALK_SPEED * (RUN_MULT if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0)
+	var flat := Vector3.ZERO
+	if dir.length() > 0.001:
+		flat = dir.normalized() * speed
+
+	var vel := _body.velocity
+	vel.x = flat.x
+	vel.z = flat.z
+	if _body.is_on_floor():
+		vel.y = -0.1                      # 轻微下压，避免在台阶边缘飘
+	else:
+		vel.y -= GRAVITY * delta
+	_body.velocity = vel
+	_body.move_and_slide()
+
+	cam.global_position = _body.global_position + Vector3.UP * EYE_HEIGHT
+	cam.global_basis = Basis.from_euler(Vector3(_pitch, _yaw, 0.0))
+
+
+func _toggle_walk() -> void:
+	if cam == null:
+		return
+	_walking = not _walking
+	if _walking:
+		_stop_action()
+		if _body == null:
+			_body = CharacterBody3D.new()
+			_body.name = "Walker"
+			var col := CollisionShape3D.new()
+			var cap := CapsuleShape3D.new()
+			cap.radius = 0.3
+			cap.height = 1.7
+			col.shape = cap
+			col.position = Vector3(0, 0.85, 0)     # 胶囊中心离脚 0.85 m
+			_body.add_child(col)
+			_body.collision_layer = 2
+			_body.collision_mask = 1               # 只和房间（layer 1）碰
+			add_child(_body)
+		_body.global_position = Vector3(cam.global_position.x,
+			cam.global_position.y - EYE_HEIGHT, cam.global_position.z)
+		_body.velocity = Vector3.ZERO
+		cam.global_position = _body.global_position + Vector3.UP * EYE_HEIGHT
+	_sync_look()
+	hud.text = _hud_text()
+	print("[walk] %s" % ("步行" if _walking else "飞行"))
+
+## 换机位 / 播运镜前先退出步行，否则脚会把相机拽回去
+func _leave_walk() -> void:
+	if _walking:
+		_walking = false
+		hud.text = _hud_text()
+
+# ---------------------------------------------------------------- 机位 / 运镜
+
+func _sync_look() -> void:
+	var e := cam.global_basis.get_euler()
+	_pitch = e.x
+	_yaw = e.y
+
+## 把 glb 里另一台相机的位姿搬到玩家相机上（这样 WASD 始终对同一个相机生效）。
+func _goto(cam_name: String) -> void:
+	var other := room.get_node_or_null(cam_name) as Camera3D
+	if other == null or other == cam:
+		return
+	_stop_action()
+	_leave_walk()
+	cam.global_transform = other.global_transform
+	_sync_look()
+
+## 取运镜第 frame 帧的机位（0 = 运镜起点，59 = Blender 里的主构图）。
+func _goto_frame(frame: float) -> void:
+	if anim == null or not anim.has_animation(ANIM):
+		return
+	_stop_action()
+	_leave_walk()
+	anim.play(ANIM)
+	anim.seek(frame / ANIM_FPS, true)
+	var t := cam.global_transform
+	anim.stop()
+	cam.global_transform = t
+	_sync_look()
+
+func _respawn() -> void:
+	_stop_action()
+	_leave_walk()
+	cam.global_transform = _spawn
+	_sync_look()
+
+## 播放 Blender 里那 125 帧的运镜（CAM_PlayerAction）。
+func _play_action() -> void:
+	if anim == null or not anim.has_animation(ANIM):
+		return
+	_leave_walk()
+	_playing = true
+	anim.play(ANIM)
+
+func _stop_action() -> void:
+	if _playing and anim != null:
+		anim.stop()
+		_playing = false
+
+func _on_anim_finished(_name: String) -> void:
+	_playing = false
+	_sync_look()
+
+# ---------------------------------------------------------------- HUD / 命令行
+
+func _hud_text() -> String:
+	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 主构图  2 门口  3 俯瞰  4 西窗  5 运镜起点  F=播放运镜  H=隐藏" % (
+		"切到步行" if not _walking else "切到飞行")
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "HUD"
+	add_child(layer)
+	hud = Label.new()
+	hud.name = "Hint"
+	hud.position = Vector2(18, 14)
+	hud.add_theme_color_override("font_color", Color(1, 1, 1, 0.82))
+	hud.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	hud.add_theme_constant_override("shadow_offset_x", 1)
+	hud.add_theme_constant_override("shadow_offset_y", 1)
+	hud.text = _hud_text()
+	layer.add_child(hud)
+
+func _args() -> PackedStringArray:
+	var args := OS.get_cmdline_user_args()
+	if args.is_empty():
+		args = OS.get_cmdline_args()
+	return args
+
+func _apply_cmdline() -> void:
+	var args := _args()
+	if args.has("--still"):
+		_still = true
+		hud.visible = false
+	var which := ""
+	var shot := ""
+	var delay := 0.35
+	for raw in args:
+		if raw.begins_with("--cam="):
+			which = raw.substr(6)
+		elif raw.begins_with("--shot="):
+			shot = raw.substr(7)
+		elif raw.begins_with("--t="):
+			delay = float(raw.substr(4))
+		elif raw.begins_with("--energy="):
+			_room_light.light_energy = float(raw.substr(9))
+		elif raw.begins_with("--fill="):
+			_fill_light.light_energy = float(raw.substr(7))
+		elif raw.begins_with("--ambient="):
+			_env.ambient_light_energy = float(raw.substr(10))
+		elif raw.begins_with("--wash="):
+			for w in _washers:
+				w.light_energy = float(raw.substr(7))
+		elif raw.begins_with("--exposure="):
+			_env.tonemap_exposure = float(raw.substr(11))
+	match which:
+		"entry": _goto("CAM_Entry")
+		"overview": _goto("CAM_Overview")
+		"window": _goto("CAM_Window")
+		"player": _goto("CAM_Player")
+	if shot != "":
+		_take_shot(shot, delay)
+
+func _take_shot(path: String, delay: float) -> void:
+	if DisplayServer.get_name() == "headless":
+		push_warning("headless 模式无法截图，跳过：%s" % path)
+		return
+	await get_tree().create_timer(delay).timeout
+	var abs_path := path
+	if not abs_path.is_absolute_path():
+		abs_path = ProjectSettings.globalize_path("res://").path_join(abs_path)
+	for i in 12:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	var dir := abs_path.get_base_dir()
+	if dir != "":
+		DirAccess.make_dir_recursive_absolute(dir)
+	var err := img.save_png(abs_path)
+	print("[shot] %s -> %s" % [abs_path, error_string(err)])
+	get_tree().quit(0 if err == OK else 1)
+
