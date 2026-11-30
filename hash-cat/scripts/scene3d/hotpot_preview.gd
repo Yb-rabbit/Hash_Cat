@@ -22,12 +22,19 @@ extends Node3D
 const ROOM: PackedScene = preload("res://assets/hotpot/HashCat_Hotpot_v5.glb")
 const ANIM := "CAM_PlayerAction"
 
-# ---------------------------------------------------------------- 灯光配置（独立资源）
-## 灯光 / 环境光 / 曝光 / 后处理的数值全都不在这个脚本里，统一放在
-##   res://scripts/scene3d/hotpot_lighting.tres
-## 调光步骤：在 Godot 里双击那个 .tres → 检查器里逐项改 → Ctrl+S → 重跑本场景。
-## 本脚本只负责把配置套到节点上，不存任何灯光数值。
-var LIGHT: HotpotLighting = preload("res://scripts/scene3d/hotpot_lighting.tres") as HotpotLighting
+# ---------------------------------------------------------------- 灯光预设（独立资源）
+## 一个时刻 = presets/ 下的一个 .tres，文件名就是预设名（night.tres → "night"）。
+##   · 启动用 DEFAULT_PRESET（default）
+##   · 命令行指定：--preset=night
+##   · 运行时按 P 循环切换，HUD 会显示当前预设名
+## 加新时刻：复制一份 .tres 改数值、起个新文件名即可，不用改任何代码。
+## 本脚本只负责把预设套到节点上，不存任何灯光数值。
+const PRESET_DIR := "res://scripts/scene3d/presets/"
+const DEFAULT_PRESET := "default"
+
+var LIGHT: HotpotLighting = null
+var _preset := ""
+var _preset_names: PackedStringArray = []
 
 const FLY_SPEED := 2.0
 const RUN_MULT := 3.2
@@ -61,6 +68,10 @@ var _body: CharacterBody3D
 # ---------------------------------------------------------------- 启动
 
 func _ready() -> void:
+	## 先定预设：下面的 _add_room_light() / _build_environment() 都要读 LIGHT
+	_gather_presets()
+	_load_preset(DEFAULT_PRESET)
+
 	room = ROOM.instantiate()
 	room.name = "Room"
 	add_child(room)
@@ -91,6 +102,62 @@ func _ready() -> void:
 		_spawn = cam.global_transform
 
 	_apply_cmdline()
+
+# ---------------------------------------------------------------- 灯光预设
+
+## 扫 presets/ 目录，把所有 .tres 的文件名（去扩展名）当预设名收集起来。
+func _gather_presets() -> void:
+	_preset_names.clear()
+	var dir := DirAccess.open(PRESET_DIR)
+	if dir == null:
+		push_error("找不到预设目录：%s" % PRESET_DIR)
+		return
+	for f in dir.get_files():
+		if f.ends_with(".tres"):
+			_preset_names.append(f.get_basename())
+	_preset_names.sort()
+	print("[light] 可用预设：%s" % ", ".join(_preset_names))
+
+## 换一套灯光预设：读资源 → 刷环境 → 重建灯光节点。场景几何不动。
+func _load_preset(name: String) -> void:
+	var path := PRESET_DIR + name + ".tres"
+	if not ResourceLoader.exists(path):
+		push_warning("没有这个预设：%s（可用：%s）" % [name, ", ".join(_preset_names)])
+		return
+	var res := load(path) as HotpotLighting
+	if res == null:
+		push_error("预设不是 HotpotLighting：%s" % path)
+		return
+	LIGHT = res
+	_preset = name
+	if _env != null:
+		_apply_environment()      # 环境已建好：只刷字段
+	if _room_light != null:
+		_rebuild_lights()         # 灯光已建好：拆了重建
+	print("[light] 预设 = %s" % name)
+
+## P 键：按文件名顺序切下一套预设。
+func _cycle_preset() -> void:
+	if _preset_names.is_empty():
+		return
+	var i := _preset_names.find(_preset)
+	_load_preset(_preset_names[(i + 1) % _preset_names.size()])
+	if hud != null:
+		hud.text = _hud_text()
+
+## 拆掉旧的灯光节点再按新预设重建。用 free() 立即释放，否则同名节点会变成 RoomLight@2。
+func _rebuild_lights() -> void:
+	if is_instance_valid(_room_light):
+		_room_light.free()
+	_room_light = null
+	if is_instance_valid(_fill_light):
+		_fill_light.free()
+	_fill_light = null
+	for w in _washers:
+		if is_instance_valid(w):
+			w.free()
+	_washers.clear()
+	_add_room_light()
 
 # ---------------------------------------------------------------- 主光：吊灯处朝下的聚光
 ## 位置取 LAMP_BULB（吊灯灯泡）的世界包围盒中心 —— 房间不在原点、天花板中央还挂着一个
@@ -140,7 +207,7 @@ func _add_room_light() -> void:
 ## 洗墙：后墙（z 最小那一面）上方左右各一盏，斜下打。天花板底面由 CEILING 的包围盒推出来。
 func _add_wall_washers(main_pos: Vector3) -> void:
 	if not LIGHT.wash_enabled:
-		print("[light] 洗墙已关闭（hotpot_lighting.tres）")
+		print("[light] 洗墙已关闭（预设 %s）" % _preset)
 		return
 	var top := LIGHT.fill_height + 0.7
 	var back_z := -1.75
@@ -171,7 +238,7 @@ func _add_wall_washers(main_pos: Vector3) -> void:
 ## 补光放在同一水平高度、往相机这一侧偏 1.4 m，不投影，只负责把地砖和桌下抬起来。
 func _add_fill_light(main_pos: Vector3) -> void:
 	if not LIGHT.fill_enabled:
-		print("[light] 补光已关闭（hotpot_lighting.tres）")
+		print("[light] 补光已关闭（预设 %s）" % _preset)
 		return
 	_fill_light = SpotLight3D.new()
 	_fill_light.name = "FillLight"
@@ -220,6 +287,12 @@ func _build_environment() -> void:
 	var we := WorldEnvironment.new()
 	we.name = "WorldEnvironment"
 	_env = Environment.new()
+	we.environment = _env
+	add_child(we)
+	_apply_environment()
+
+## 把当前预设的环境 / 曝光 / 后处理数值刷进 _env。切预设时也走这里，所以节点不用重建。
+func _apply_environment() -> void:
 	_env.background_mode = Environment.BG_COLOR
 	_env.background_color = LIGHT.background_color
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -241,8 +314,6 @@ func _build_environment() -> void:
 	_env.fog_light_color = LIGHT.fog_color
 	_env.fog_density = LIGHT.fog_density
 	_env.fog_sky_affect = 0.0
-	we.environment = _env
-	add_child(we)
 
 # ---------------------------------------------------------------- 输入
 
@@ -267,6 +338,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F: _play_action()
 			KEY_C: _toggle_walk()
 			KEY_H: hud.visible = not hud.visible
+			KEY_P: _cycle_preset()
 
 ## 飞行（默认）：相机自由平移。步行（C）：贴地走，撞墙会被挡住。
 func _process(delta: float) -> void:
@@ -404,8 +476,8 @@ func _on_anim_finished(_name: String) -> void:
 # ---------------------------------------------------------------- HUD / 命令行
 
 func _hud_text() -> String:
-	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 主构图  2 门口  3 俯瞰  4 西窗  5 运镜起点  F=播放运镜  H=隐藏" % (
-		"切到步行" if not _walking else "切到飞行")
+	var who := "切到步行" if not _walking else "切到飞行"
+	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 主构图  2 门口  3 俯瞰  4 西窗  5 运镜起点  F=播放运镜  H=隐藏\nP=切换灯光预设（当前 %s）" % [who, _preset]
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -435,6 +507,10 @@ func _apply_cmdline() -> void:
 	var which := ""
 	var shot := ""
 	var delay := 0.35
+	## 预设优先：先换预设（会重建灯光），后面的 --energy= 之类临时覆盖才叠得上
+	for pre in args:
+		if pre.begins_with("--preset="):
+			_load_preset(pre.substr(9))
 	for raw in args:
 		if raw.begins_with("--cam="):
 			which = raw.substr(6)

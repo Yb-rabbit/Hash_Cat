@@ -3,11 +3,13 @@ extends Resource
 ##
 ## 调光不用碰任何代码：
 ##   1. 在 Godot 的资源管理器里双击
-##      res://scripts/scene3d/hotpot_lighting.tres
+##      res://scripts/scene3d/presets/night.tres
 ##   2. 检查器里逐项改（颜色点色块，角度单位是「度」，距离单位是米）
 ##   3. Ctrl+S 保存，重新运行 HotpotPreview.tscn 就能看到
 ##
 ## 脚本 scripts/scene3d/hotpot_preview.gd 只读取这份配置，不存任何灯光数值。
+## 一个时刻 = presets/ 下的一份 .tres（default 游戏正常样式 / night 暗色时刻）；
+## 换时刻：命令行 --preset=名字，或运行时按 P 循环切换。
 ##
 ## 参考图（HashCat_Hotpot_Preview_v5_Main.png）的目标亮度：
 ##   后墙上部 ≈ 62、墙面中段 ≈ 34、墙裙 ≈ 84、桌面 ≈ 103、地板 ≈ 11（0-255）
