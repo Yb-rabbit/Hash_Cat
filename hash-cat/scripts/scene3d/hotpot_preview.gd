@@ -1,8 +1,11 @@
 extends Node3D
-## 火锅店 · Blender v5 场景的 Godot 预览（静态观感验收用，不含规则）
+## 火锅店 · v5 场景 + v7 新道具 的 Godot 预览（静态观感 / 机位验收用，不含规则）
 ##
-## 数据：Blender `HashCat_Hotpot_Scene_v5.blend`（西墙开窗 + 米黄墙面）
-##   → assets/hotpot/HashCat_Hotpot_v5.glb（由 Blender 侧 HashCat_Hotpot_v5_bake_export_glb.py 导出）
+## 数据：v5 场景本身不重新烘焙，只把 v7 新加的道具追加进去（GLB 二进制合并）：
+##   v5 基底 → assets/hotpot/HashCat_Hotpot_v5.glb
+##   新道具 → 计分器 CM_* / 坦克 TANK* / 弹药盒 AMMO_* / 古董 CURIO_* / CAM_Opponent / CAM_Ammo
+##   合并后 → assets/hotpot/HashCat_Hotpot_v7_merged.glb
+##   v5 的 11 张贴图在合并文件里逐字节不变（墙面 / 桌面的烘图仍是 v5 那份，md5 已核对）。
 ##
 ## 贴图：Blender 里 8 个材质的反照率是噪波 / 砖墙节点驱动的，glTF 带不了节点图。
 ##   导出脚本把这 8 个材质各烘成一张图集（同材质的物体联合打包成一张 UV），Base Color 换成
@@ -13,13 +16,15 @@ extends Node3D
 ##
 ## 打开 scenes/HotpotPreview.tscn 按 F6 就能看。操作：
 ##   右键拖动 = 转头    W/A/S/D = 平移    Q/E = 降/升    Shift = 加速    滚轮 = 变焦
-##   1 = 主构图（第 59 帧）  2 = 门口  3 = 俯瞰  4 = 西窗特写  5 = 运镜起点
+##   1 = 玩家机位（运镜末帧 126）  2 = 对面机位  3 = 俯瞰  4 = 弹药盒特写  5 = 运镜起点
+##   6 = 门口  7 = 西窗特写
 ##   F = 播放自带运镜（CAM_PlayerAction，5.2 秒）    C = 飞行 / 步行切换    H = 开关提示条
 ##
 ## 截图（独立场景，不进游戏主流程）：
-##   godot --path . res://scenes/HotpotPreview.tscn -- --shot=d:/x.png [--cam=window] [--t=1.0] [--still]
+##   godot --path . res://scenes/HotpotPreview.tscn -- --shot=d:/x.png [--cam=player] [--t=1.0] [--still]
+##   --cam= 可选：player / opponent / overview / ammo / entry / window
 
-const ROOM: PackedScene = preload("res://assets/hotpot/HashCat_Hotpot_v5.glb")
+const ROOM: PackedScene = preload("res://assets/hotpot/HashCat_Hotpot_v7_merged.glb")
 const ANIM := "CAM_PlayerAction"
 
 # ---------------------------------------------------------------- 灯光预设（独立资源）
@@ -42,7 +47,7 @@ const MOUSE_SENS := 0.0022
 const WALK_SPEED := 1.6                # 步行（C 键切换）时的速度，1.6 m/s ≈ 正常走路
 const EYE_HEIGHT := 1.62               # 步行时相机离地高
 const GRAVITY := 9.8
-## 运镜是按 24 fps 导出的；开机取第 59 帧的机位（= Blender 预览的主构图）
+## 运镜是按 24 fps 导出的；开机取第 126 帧（= 运镜末帧，Blender 里 K 好的玩家机位）
 const ANIM_FPS := 24.0
 
 var room: Node3D
@@ -56,7 +61,7 @@ var _spawn := Transform3D()
 var _playing := false
 var _still := false
 var _env: Environment
-var _start_frame := 59.0
+var _start_frame := 126.0
 var _room_light: SpotLight3D
 var _fill_light: SpotLight3D
 var _washers: Array[SpotLight3D] = []
@@ -97,7 +102,7 @@ func _ready() -> void:
 	if anim != null:
 		anim.animation_finished.connect(_on_anim_finished)
 		# glTF 里 CAM_Player 的静置位姿是运镜起点（走廊），不是 Blender 的“主构图”。
-		# 先取第 59 帧的位姿当出生点，开机就是 Preview_v5_Main.png 同一个构图。
+		# 先取第 126 帧（运镜末帧）的位姿当出生点 = Blender 里 K 好的玩家机位。
 		_goto_frame(_start_frame)
 		_spawn = cam.global_transform
 
@@ -331,10 +336,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_1: _respawn()
-			KEY_2: _goto("CAM_Entry")
+			KEY_2: _goto("CAM_Opponent")
 			KEY_3: _goto("CAM_Overview")
-			KEY_4: _goto("CAM_Window")
+			KEY_4: _goto("CAM_Ammo")
 			KEY_5: _goto_frame(0.0)
+			KEY_6: _goto("CAM_Entry")
+			KEY_7: _goto("CAM_Window")
 			KEY_F: _play_action()
 			KEY_C: _toggle_walk()
 			KEY_H: hud.visible = not hud.visible
@@ -437,7 +444,7 @@ func _goto(cam_name: String) -> void:
 	cam.global_transform = other.global_transform
 	_sync_look()
 
-## 取运镜第 frame 帧的机位（0 = 运镜起点，59 = Blender 里的主构图）。
+## 取运镜第 frame 帧的机位（0 = 运镜起点，126 = 运镜末帧 = Blender 里 K 好的玩家机位）。
 func _goto_frame(frame: float) -> void:
 	if anim == null or not anim.has_animation(ANIM):
 		return
@@ -477,7 +484,7 @@ func _on_anim_finished(_name: String) -> void:
 
 func _hud_text() -> String:
 	var who := "切到步行" if not _walking else "切到飞行"
-	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 主构图  2 门口  3 俯瞰  4 西窗  5 运镜起点  F=播放运镜  H=隐藏\nP=切换灯光预设（当前 %s）" % [who, _preset]
+	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 玩家  2 对面  3 俯瞰  4 弹药盒  5 运镜起点  6 门口  7 西窗\nF=播放运镜  H=隐藏  P=切换灯光预设（当前 %s）" % [who, _preset]
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -530,10 +537,12 @@ func _apply_cmdline() -> void:
 		elif raw.begins_with("--exposure="):
 			_env.tonemap_exposure = float(raw.substr(11))
 	match which:
-		"entry": _goto("CAM_Entry")
+		"player": _goto_frame(_start_frame)     # 运镜末帧 = Blender 里 K 好的玩家机位
+		"opponent": _goto("CAM_Opponent")
 		"overview": _goto("CAM_Overview")
+		"ammo": _goto("CAM_Ammo")
+		"entry": _goto("CAM_Entry")
 		"window": _goto("CAM_Window")
-		"player": _goto("CAM_Player")
 	if shot != "":
 		_take_shot(shot, delay)
 
