@@ -221,6 +221,10 @@ func use_item(id: String) -> Dictionary:
 			chamber_index += 1                              ## 弹出这一条（= 啤酒）
 			known_pos[0].erase(idx)
 			known_pos[1].erase(idx)
+			## 「当前」换了：两边都没看过新的这一条，旧结论必须作废
+			## （否则 UI 会把旧真假贴到新条上，AI 的 known_suit_of 也会拿到旧值去决策）
+			knows_current = [false, false]
+			known_suit = [-1, -1]
 			notice.emit("%s 举起大红叉：这一条被弹出，是%s。" % [
 				Rules.side_name(actor), Rules.suit_name(ejected),
 			])

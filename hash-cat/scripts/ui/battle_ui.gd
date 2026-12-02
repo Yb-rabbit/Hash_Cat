@@ -354,6 +354,16 @@ func _render_hp(battle: Battle) -> void:
 			cell.add_theme_stylebox_override("panel", _flat(bg, border, 2))
 		_hp_text[side].text = "%d / %d" % [hp, battle.hp_max]
 
+## 玩家对这一条「确实知道」的真假；-1 = 不知道。
+## 手套 / 火腿肠只对**当前这一条**有效，耳机只对**具体下标**有效 ——
+## 别把 knows_current 当成整排的钥匙（那会变成全局透视）。
+func _known_suit(battle: Battle, idx: int) -> int:
+	if idx == battle.chamber_index and bool(battle.knows_current[Rules.PLAYER]):
+		return int(battle.known_suit[Rules.PLAYER])
+	if battle.known_pos[Rules.PLAYER].has(idx):
+		return int(battle.known_pos[Rules.PLAYER][idx])
+	return -1
+
 func _render_dots(battle: Battle) -> void:
 	if _dot_count != battle.chamber.size():
 		_rebuild_dots(battle.chamber.size())
@@ -361,8 +371,9 @@ func _render_dots(battle: Battle) -> void:
 		var panel: Panel = _dots[i]
 		var is_current := i == battle.chamber_index
 		var fired := i < battle.chamber_index
-		var knows: bool = bool(battle.knows_current[Rules.PLAYER]) or battle.known_pos[Rules.PLAYER].has(i)
-		var expired := int(battle.chamber[i]) == Rules.Suit.EXPIRED
+		var known := _known_suit(battle, i)
+		var knows := known >= 0
+		var expired := (known if knows else int(battle.chamber[i])) == Rules.Suit.EXPIRED
 		var bg := Color(0.16, 0.16, 0.19)
 		var border := Color(0.36, 0.36, 0.42)
 		if fired or knows:

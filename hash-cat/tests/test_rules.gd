@@ -368,6 +368,19 @@ func _test_items() -> void:
 	_check(not b.item_usable(Rules.PLAYER, Rules.GLOVES).ok, "已知时手套禁用")
 	_check(b.known_suit_of(Rules.AI) == -1, "手套是私知，对手不知道")
 
+	# 手套 + 大红叉：弹出后「当前」换了一条，旧结论必须作废
+	# （否则旧真假会被贴到新条上：UI 显示错的颜色，AI 的 known_suit_of 也会拿旧值去决策）
+	b = _new_battle(44, 4)
+	_pin(b, [1, 1, 0])
+	b.items[Rules.PLAYER] = [Rules.GLOVES, Rules.RED_CROSS]
+	b.use_item(Rules.GLOVES)
+	_check(b.known_suit_of(Rules.PLAYER) == Rules.Suit.EXPIRED, "手套 + 大红叉：先确认当前是过期")
+	b.use_item(Rules.RED_CROSS)
+	_check(b.chamber_index == 1, "手套 + 大红叉：当前条被弹出，移到第 2 条")
+	_check(not b.knows_current[Rules.PLAYER] and b.known_suit_of(Rules.PLAYER) == -1,
+		"手套 + 大红叉：弹出后不再自称知道新的当前条")
+	_check(b.known_suit_of(Rules.AI) == -1, "手套 + 大红叉：对手同样不知道")
+
 	# 火腿肠：翻转当前状态
 	b = _new_battle(35, 4)
 	_pin(b, [0, 1, 0])

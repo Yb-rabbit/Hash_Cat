@@ -76,6 +76,32 @@ func _run() -> void:
 	_check(g.ui._log_lines.size() > 0, "开场就写入日志（面板收起也留痕）")
 	_check(g.ui._shoot_self.disabled == false, "轮到玩家时发射按钮可用")
 
+	# 私知只点亮「该亮的那几条」：手套 = 当前一条，耳机 = 报过的那条。
+	# 曾经的 bug：knows_current 被当成整排的钥匙 → 戴一次手套整排薄荷全透。
+	var unknown_bg := Color(0.16, 0.16, 0.19)
+	var cur := b.chamber_index
+	var dot_bg := func(idx: int) -> Color:
+		var sb := (g.ui._dots[idx] as Panel).get_theme_stylebox("panel") as StyleBoxFlat
+		return sb.bg_color
+	b.known_pos = [{}, {}]
+	b.knows_current[Rules.PLAYER] = true
+	b.known_suit[Rules.PLAYER] = int(b.chamber[cur])
+	g.ui.render(b, g.match_flow.score, g.match_flow.round_index, g.match_flow.rules.rounds)
+	_check(not dot_bg.call(cur).is_equal_approx(unknown_bg), "手套：当前这一条被点亮")
+	if cur + 1 < b.chamber.size():
+		_check(dot_bg.call(cur + 1).is_equal_approx(unknown_bg), "手套：下一条仍是未知色（不是整排透视）")
+
+	b.knows_current = [false, false]
+	b.known_suit = [-1, -1]
+	b.known_pos[Rules.PLAYER] = {cur + 1: int(b.chamber[cur + 1])}
+	g.ui.render(b, g.match_flow.score, g.match_flow.round_index, g.match_flow.rules.rounds)
+	_check(not dot_bg.call(cur + 1).is_equal_approx(unknown_bg), "耳机：只点亮报过的那一条")
+	_check(dot_bg.call(cur).is_equal_approx(unknown_bg), "耳机：没报过的当前条仍是未知色")
+
+	b.known_pos = [{}, {}]
+	g.ui.render(b, g.match_flow.score, g.match_flow.round_index, g.match_flow.rules.rounds)
+	_check(dot_bg.call(cur).is_equal_approx(unknown_bg), "私知清空后圆点回到未知色")
+
 	# 演出：headless 默认关，且只读战局状态
 	_check(g.ui.anim == false, "headless 下演出默认关闭（测试 / 冒烟不受影响）")
 	var chamber_before: Array = b.chamber.duplicate()
