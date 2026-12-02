@@ -9,7 +9,8 @@ extends RefCounted
 
 signal state_changed(state: int)
 signal told(text: String, emotion: String)      ## AI 演出（文案 + 表情 key）
-signal notice(text: String)                     ## 中立播报（装填 / 道具 / 跳过 / 扣血）
+signal notice(text: String)                     ## 中立播报（装填 / 道具 / 跳过 / 扣血）——只上画面中央那行大字
+signal logged(text: String)                     ## 战况流水：一行一条决策，只进日志面板，不上提示条
 signal fired(info: Dictionary)                  ## 开出一枪：{actor, target, suit, damage, hp}
 signal reloaded(info: Dictionary)               ## 装填完成：{chamber, fresh, expired, items}
 signal items_changed(side: int)                 ## 某侧道具数量变化
@@ -34,6 +35,7 @@ var sawed: Array = [false, false]               ## 纸巾（手锯）：下一�
 var knows_current: Array = [false, false]       ## 手套：是否已知当前这一条
 var known_suit: Array = [-1, -1]                ## 手套结果，-1 未知
 var known_pos: Array = [{}, {}]                 ## 耳机：{chamber 下标: suit} 私知
+var skipped: Array = []                         ## 上一次换人时被黄油跳过的人；main 取走演出
 
 func _init(p_rng: RandomNumberGenerator = null, p_hp_max := 0) -> void:
 	rng = p_rng if p_rng != null else Rules.make_rng()
@@ -101,6 +103,8 @@ func _load() -> void:
 	notice.emit("装填 %d 条薄荷：新鲜 %d · 过期 %d，顺序未知。" % [
 		chamber.size(), int(stage.fresh), int(stage.expired),
 	])
+	# 装填的流水不在这里发：_load() 发生在 Battle.start() 内部，那时 UI 还没接上
+	# logged 信号（首次装填必丢）。交给 main._play_load()，每次装填都会走一遍。
 	var results := Loader.refill(rng, items, item_pool(), draw_min(), draw_max())
 	for side in 2:
 		var res: Dictionary = results[side]
@@ -123,6 +127,7 @@ func _load() -> void:
 	})
 
 func _begin_turn() -> void:
+	skipped.clear()                 ## 跳过名单只算这一次换人的账
 	var guard := 0
 	while true:
 		state = Rules.State.TURN_START
@@ -130,7 +135,8 @@ func _begin_turn() -> void:
 		used_this_turn[current] = {}
 		if skip_next[current]:
 			skip_next[current] = false
-			notice.emit("%s 被黄油围住，整个回合作废。" % Rules.side_name(current))
+			skipped.append(current)
+			logged.emit("%s被黄油围住 · 跳过回合" % Rules.side_tag(current))
 			current = 1 - current
 			guard += 1
 			if guard < 4:
@@ -180,6 +186,15 @@ func request_shoot(target: int) -> Dictionary:
 		"extra_turn": extra_turn,
 		"hp": hp.duplicate(),
 	})
+	# 日志流水一行一件事：谁 → 谁、结果、还剩多少。空包不扣血所以不带括号。
+	var arrow := " 自射" if target == Rules.Target.SELF else " → %s" % Rules.side_tag(1 - actor)
+	if suit == Rules.Suit.EXPIRED:
+		logged.emit("%s%s · 过期 −%d（%s %d/%d）" % [
+			Rules.side_tag(actor), arrow, damage,
+			Rules.side_tag(victim), int(hp[victim]), hp_max,
+		])
+	else:
+		logged.emit("%s%s · 新鲜（空）" % [Rules.side_tag(actor), arrow])
 
 	state = Rules.State.CHECK
 	state_changed.emit(state)
@@ -202,16 +217,20 @@ func use_item(id: String) -> Dictionary:
 			notice.emit("%s 抽出纸巾把枪管擦亮：下一枪 %d 点伤害，打自己也一样。" % [
 				Rules.side_name(actor), Rules.DAMAGE + Rules.TISSUE_BONUS,
 			])
+			_log_item(actor, id, "· 下一枪 %d" % (Rules.DAMAGE + Rules.TISSUE_BONUS))
 		Rules.GUM:
 			hp[actor] = mini(hp_max, int(hp[actor]) + 1)
 			notice.emit("%s 嚼了风味口香糖，回 1 点生命（%d/%d）。" % [Rules.side_name(actor), int(hp[actor]), hp_max])
+			_log_item(actor, id, "· 回 1（%d/%d）" % [int(hp[actor]), hp_max])
 		Rules.BUTTER:
 			skip_next[1 - actor] = true
 			notice.emit("%s 抹开黄油：对方被围住，整个回合作废。" % Rules.side_name(actor))
+			_log_item(actor, id)                ## 跳过本身等下一回合的 logged 那行去记
 		Rules.GLOVES:
 			knows_current[actor] = true
 			known_suit[actor] = current_suit()
 			notice.emit(_private_text(actor, "戴上手套摸了一眼：这一条是%s。" % Rules.suit_name(known_suit[actor])))
+			_log_item(actor, id, "→ " + Rules.suit_name(known_suit[actor]))
 		Rules.SAUSAGE:
 			_flip_current(actor)
 		Rules.HEADPHONES:
@@ -229,6 +248,7 @@ func use_item(id: String) -> Dictionary:
 			notice.emit("%s 举起大红叉：这一条被弹出，是%s。" % [
 				Rules.side_name(actor), Rules.suit_name(ejected),
 			])
+			_log_item(actor, id, "· 弹出" + Rules.suit_name(ejected))
 			items_changed.emit(actor)
 			state = Rules.State.CHECK
 			state_changed.emit(state)
@@ -334,6 +354,7 @@ func stage_info() -> Dictionary:
 func _flip_current(actor: int) -> void:
 	var idx := chamber_index
 	if idx >= chamber.size():
+		_log_item(actor, Rules.SAUSAGE)     ## 牌已经用掉但没东西可翻，也留一笔，别静默消失
 		return
 	var flipped: int = Rules.Suit.FRESH if int(chamber[idx]) == Rules.Suit.EXPIRED else Rules.Suit.EXPIRED
 	chamber[idx] = flipped
@@ -344,17 +365,22 @@ func _flip_current(actor: int) -> void:
 	knows_current[actor] = true
 	known_suit[actor] = flipped
 	notice.emit(_private_text(actor, "火腿肠换了个味道：这一条变成%s。" % Rules.suit_name(flipped)))
+	_log_item(actor, Rules.SAUSAGE, "→ " + Rules.suit_name(flipped))
 
 ## 耳机：随机曝一条剩余薄荷（仅自己可见）。
 func _reveal_one(actor: int) -> void:
 	var candidates := _unknown_indices(actor)
 	if candidates.is_empty():
+		_log_item(actor, Rules.HEADPHONES)
 		return
 	var idx: int = int(candidates[rng.randi_range(0, candidates.size() - 1)])
 	known_pos[actor][idx] = int(chamber[idx])
 	notice.emit(_private_text(actor, "耳机里有人报了个数：从这一发往后第 %d 条是%s。" % [
 		idx - chamber_index + 1, Rules.suit_name(chamber[idx]),
 	]))
+	_log_item(actor, Rules.HEADPHONES, "· 第 %d 条=%s" % [
+		idx - chamber_index + 1, Rules.suit_name(chamber[idx]),
+	])
 
 ## 还没被这侧看过的下标（耳机候选）。
 func _unknown_indices(side: int) -> Array:
@@ -369,6 +395,21 @@ func _private_text(actor: int, text: String) -> String:
 	if actor == Rules.PLAYER:
 		return text
 	return "对面那只动了动耳朵，没让你看见。"
+
+## 私知牌：效果只有用的人自己知道，台词和日志都不能替它说出去。
+func _is_private_item(id: String) -> bool:
+	return id == Rules.GLOVES or id == Rules.SAUSAGE or id == Rules.HEADPHONES
+
+## 用牌写一行流水。detail 是「可公开的效果」——纸巾下一枪几点、口香糖回了多少、
+## 大红叉弹出什么，这些双方都看得见，照写。对面用私知牌时把 detail 整段换成
+## 「（你看不见）」：**出了哪张牌是公开的，看清楚什么不是**。
+func _log_item(actor: int, id: String, detail := "") -> void:
+	var tag := Rules.side_tag(actor)
+	var item := Rules.item_name(id)
+	if actor != Rules.PLAYER and _is_private_item(id):
+		logged.emit("%s用【%s】（你看不见）" % [tag, item])
+		return
+	logged.emit("%s用【%s】%s" % [tag, item, detail])
 
 func _reset_knowledge() -> void:
 	knows_current = [false, false]
@@ -392,7 +433,9 @@ func _after_check(next_actor: int) -> Dictionary:
 		_load()
 		current = _reload_first(next_actor)
 		_begin_turn()
-		return {"ok": true, "reloaded": true}
+		return {"ok": true, "reloaded": true, "skipped": skipped.duplicate()}
 	current = next_actor
 	_begin_turn()
-	return {"ok": true}
+	## skipped 交给 main 在开枪演出收尾后播：_begin_turn 自己发 notice 会被紧跟的
+	## 「开枪结果」当场覆盖，玩家一帧都看不到（黄油那次就是这么静音的）。
+	return {"ok": true, "skipped": skipped.duplicate()}

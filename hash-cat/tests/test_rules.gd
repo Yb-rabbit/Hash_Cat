@@ -51,6 +51,7 @@ func _pin(b: Battle, chamber: Array) -> void:
 	b.known_pos = [{}, {}]
 	b.used_this_turn = [{}, {}]
 	b.skip_next = [false, false]
+	b.skipped = []
 	b.sawed = [false, false]
 	b.hp = [b.hp_max, b.hp_max]
 	b.state = Rules.State.ACTION_SELECT
@@ -358,6 +359,25 @@ func _test_items() -> void:
 	b.request_shoot(Rules.Target.ENEMY)
 	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "黄油：对方整个回合被跳过")
 	_check(b.skip_next[Rules.AI] == false, "黄油标记被消耗")
+	_check(b.skipped == [Rules.AI], "黄油：被跳过的人记进 skipped，播报权交给 main")
+	b.request_shoot(Rules.Target.SELF)      ## 第 2 发没跳过谁，名单要清空
+	_check(b.skipped.is_empty(), "黄油：跳过名单不跨回合累积")
+
+	# 规则层不再自己播「被黄油围住」：这句原先在 request_shoot() 内部发出，
+	# 紧跟其后的「开枪结果」会当场覆盖，玩家一帧都看不到（现在由 main._after_skips 播）。
+	b = _new_battle(36, 4)
+	_pin(b, [0, 1, 0, 0])
+	b.items[Rules.PLAYER] = [Rules.BUTTER]
+	var heard: Array = []
+	b.notice.connect(func(t: String) -> void: heard.append(t))
+	b.use_item(Rules.BUTTER)
+	b.request_shoot(Rules.Target.ENEMY)
+	var leaked := ""
+	for t in heard:
+		if str(t).contains("黄油围住"):
+			leaked = str(t)
+	_check(leaked == "", "黄油：规则层不再抢 notice 说「被围住」")
+	_check(b.skipped == [Rules.AI], "黄油：跳过名单能交到 main 手里")
 
 	# 黄油不跨弹匣：围住后把这一弹匣打空，重装时必须解围
 	# （否则「围住 → 打空 → 重装」会让对方在新弹匣的第一回合又被跳一次，一张黄油收两回合）
@@ -371,6 +391,7 @@ func _test_items() -> void:
 	_check(bool(b.request_shoot(Rules.Target.SELF).get("reloaded", false)), "打空弹匣触发重装")
 	_check(b.skip_next[Rules.PLAYER] == false and b.skip_next[Rules.AI] == false, "黄油不跨弹匣：重装即解围")
 	_check(b.current == Rules.AI and b.state == Rules.State.ACTION_SELECT, "重装后的先手没有被残留标记跳掉")
+	_check(b.skipped.is_empty(), "黄油：重装解围不产生跳过名单")
 
 	# 手套：看当前这一条
 	b = _new_battle(34, 4)

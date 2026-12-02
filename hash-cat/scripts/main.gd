@@ -41,6 +41,7 @@ func _ready() -> void:
 		ui.toggle_log()
 
 	ui.show_notice("第 1 %s开始：双方 %d 点生命。按 H 看规则。" % [match_flow.round_word(), match_flow.hp_max()])
+	ui.push_log("第 1 %s · 双方 %d 点生命" % [match_flow.round_word(), match_flow.hp_max()])
 
 	# 截图：--shotslow 时先开拍（--shotdelay 从装填演出开始计时），否则等演出结束再拍
 	var shot_early := _has_arg("--shotslow") and _str_arg("--shot=") != ""
@@ -63,6 +64,7 @@ func _bind_battle() -> void:
 	if b == null:
 		return
 	b.notice.connect(func(text: String) -> void: ui.show_notice(text))
+	b.logged.connect(func(text: String) -> void: ui.push_log(text))
 	b.round_ended.connect(func(result: Dictionary) -> void: match_flow.on_round_ended(result))
 
 func _refresh() -> void:
@@ -72,14 +74,20 @@ func _refresh() -> void:
 
 ## 装填演出：把「公开配比 → 封存顺序」演一遍。headless / autoplay / 截图下瞬完。
 func _play_load() -> void:
+	var gen := _gen
 	var b := match_flow.battle
 	if b == null:
 		await get_tree().process_frame
 		return
 	var info := b.stage_info()
+	# 装填流水在这里记：Battle._load() 在 start() 内部就跑完了，那时 UI 还没接上 logged
+	# 信号（首次装填必丢）。每次装填都会走一遍 _play_load，这里是唯一不漏又不重的地方。
+	ui.push_log("装填 %d · 新鲜 %d / 过期 %d" % [int(info.total), int(info.fresh), int(info.expired)])
 	ui.set_busy(true, "装填中")
 	_refresh()                                   # 先按新枪膛重建圆点，演出一开始就藏起来
 	await ui.play_load(int(info.total), int(info.fresh), int(info.expired))
+	if gen != _gen:
+		return                                   # 被重开 / 换局打断：让新的一次自己收尾，别在这里抢 UI
 	ui.set_busy(false)
 	_refresh()
 
@@ -135,6 +143,9 @@ func _on_shoot(target: int) -> void:
 			return
 	ui.show_notice(_shot_text(actor, target, suit, dmg))
 	ui.set_busy(false)
+	await _after_skips(res)          # 黄油把谁的回合抹掉了：先化掉那块，再补一句
+	if gen != _gen:
+		return
 	_refresh()
 	await _pause(PAUSE_READ)
 	if gen != _gen:
@@ -289,6 +300,9 @@ func _ai_turn_loop() -> void:
 				return
 		ui.show_notice(_shot_text(actor, int(decision.target), suit, dmg))
 		ui.set_busy(false)
+		await _after_skips(shot)
+		if gen != _gen:
+			return
 		_refresh()
 		await _pause(PAUSE_READ)
 		if gen != _gen:
@@ -314,6 +328,22 @@ func _shot_text(actor: int, target: int, suit: int, damage: int) -> String:
 	if at_self:
 		return "新鲜。%s 自己嚼了，再来一次。" % who
 	return "新鲜。%s 的回合结束。" % who
+
+## 黄油把谁的回合整个抹掉了：先让耳朵上那块抖一下就化掉，再补一句「回合作废」。
+##
+## 规则层在 _after_check 里就把 skip_next 消费掉了（res.skipped 是那次的名单），
+## 可那时还在 request_shoot() 内部，紧跟其后的是开枪结果和 AI 的 tell —— notice 会被
+## 当场覆盖，玩家一帧都看不到（黄油原先就是这么静音的）。所以播报权收到这里。
+##
+## 调用点必须都在 _refresh() 之前：_sync_butter 一跑就把那块黄油同步删了，
+## 抢在它前面才演得到「抖两下再化掉」。
+func _after_skips(res: Dictionary) -> void:
+	var list: Array = res.get("skipped", [])
+	for raw in list:
+		var side := int(raw)
+		await ui.play_butter_melt(side)
+		ui.show_notice("%s 被黄油围住，这一回合没了。" % Rules.side_name(side))
+		await _pause(PAUSE_READ)
 
 func _show_round_overlay() -> void:
 	var b := match_flow.battle
@@ -354,6 +384,9 @@ func _show_round_overlay() -> void:
 			]
 
 	ui.show_overlay(title, body, button)
+	ui.push_log("第 %d %s %s" % [
+		match_flow.round_index, match_flow.round_word(), "你赢" if player_won else "猫赢",
+	])
 	print("[flow] 局结束：%s | 比分 %d:%d | 终局=%s" % [
 		title, int(match_flow.score[0]), int(match_flow.score[1]), str(match_flow.over),
 	])
@@ -365,6 +398,7 @@ func _on_overlay_pressed() -> void:
 	ui.set_busy(false)
 	ui.hide_overlay()
 	ui.clear_tell()
+	ui.clear_item_marks()                 # 换局：上一局身上的用牌记号别带到这一局
 	ui.set_player_emotion("cold")
 	ui.cat_ai.set_emotion("cold")
 	if match_flow.over:
@@ -381,6 +415,9 @@ func _on_overlay_pressed() -> void:
 	ui.show_notice("第 %d %s开始：双方 %d 点生命。" % [
 		match_flow.round_index, match_flow.round_word(), match_flow.hp_max(),
 	])
+	ui.push_log("第 %d %s · 双方 %d 点生命" % [
+		match_flow.round_index, match_flow.round_word(), match_flow.hp_max(),
+	])
 
 func _restart() -> void:
 	_gen += 1
@@ -388,6 +425,7 @@ func _restart() -> void:
 	_busy = true
 	ui.hide_overlay()
 	ui.clear_tell()
+	ui.clear_item_marks()                 # 重开：身上还贴着的用牌记号一起清掉
 	ui.clear_log()
 	match_flow.start_match()
 	_bind_battle()
@@ -396,6 +434,7 @@ func _restart() -> void:
 		return
 	_busy = false
 	ui.show_notice("重开：第 1 %s，双方 %d 点生命。" % [match_flow.round_word(), match_flow.hp_max()])
+	ui.push_log("重开 · 第 1 %s · 双方 %d 点生命" % [match_flow.round_word(), match_flow.hp_max()])
 
 # ---------------------------------------------------------------- 冒烟自动对战（--autoplay）
 

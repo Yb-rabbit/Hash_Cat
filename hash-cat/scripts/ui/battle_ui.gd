@@ -8,10 +8,11 @@ signal shoot_requested(target: int)
 signal item_requested(id: String)
 signal overlay_pressed
 
-const LOG_MAX := 9
+const LOG_MAX := 12                     ## 日志面板保留的流水行数（精简后一行一件事，12 行约 5 个回合）
 const CELL := Vector2(22, 22)
 const DOT := Vector2(22, 22)
 const SLOT := Vector2(76, 42)
+const LAYOUT_DY := 28.0      ## 整个场景内容统一下移多少（给顶部留口气；一行就能调）
 
 # 演出节拍（秒）。headless / --autoplay 下 anim = false，全部瞬时完成，只等一帧。
 const CHIP_POP := 0.045      ## 分堆时逐颗弹出的间隔
@@ -38,9 +39,15 @@ const MARK_IN := 0.14        ## 标识出现（滑入 / 升起 / 拍下）
 const MARK_HOLD := 0.18      ## 停在位，让人看清
 const MARK_OUT := 0.14       ## 一次性标识收走（手套）
 const MARK_SHAKE_T := 0.30   ## 口香糖：整只猫歪着头抖一下
-const BUTTER_FLY := 0.17     ## 黄油：抛物线的一程（升 / 落各一程）
+const MARK_ANT_T := 0.26     ## 耳机：顶球闪两下 + 波纹扩散
+const BUTTER_FLY := 0.42     ## 黄油：整段飞行（一条抛物线飞完全程，不再分两段直线）
+const BUTTER_ARC := 58.0     ## 黄油：弧顶比起飞点高多少（要高过圆点行那条线）
+const BUTTER_SPIN := 360.0   ## 黄油：整圈自转 —— 终点角 = 起点角，落地那一下才对得上贴纸的角度
+const BUTTER_SHRINK := 0.86  ## 黄油：落点收到多大，随后 settle 弹回 1.0
+const BUTTER_MELT := 0.52    ## 黄油化掉全程（抖两下 0.28 + 压扁淡出 0.24）
 
 
+var _root: Control               ## 所有内容（含演出临时节点）的共同父级，靠它整体下移
 var cat_player: CatView
 var cat_ai: CatView
 
@@ -54,6 +61,7 @@ var _tell_label: Label
 var _dot_row: HBoxContainer
 var _dots: Array = []
 var _dot_count := -1
+var _load_gen := 0               ## 装填演出代号：新的一次装填让上一轮作废（连按重开也不会越界）
 
 var _hp_rows: Array = []
 var _hp_cells: Array = [[], []]
@@ -84,7 +92,6 @@ var hold_sec := -1.0             ## <0 = 用常量默认值；>=0 = 覆盖两处
 var _busy_override := false      ## 演出期间锁住输入，pill 淡化（有环节名时换成环节名）
 var _busy_text := ""
 var _reticle: Control = null     ## 本回合的准星：瞄准时锁上目标，命中那一拍收走
-var _chips: Array = []           ## 装填时两堆薄荷的临时节点
 var _marks: Array = [[], []]     ## 身上的用牌标识（side → 常驻节点），开枪那一刻清账
 var _holding := false            ## 正停在「让人看清」的那一拍上
 var _skip := false               ## 这一拍被玩家按掉了
@@ -95,6 +102,15 @@ func _ready() -> void:
 	_build()
 
 func _build() -> void:
+	# 所有内容（含演出的临时节点）都挂到这个根上：挪它一个就等于整套布局平移，
+	# 猫的本地坐标、标识的本地坐标全都不变，测试与演出逻辑不用跟着改。
+	_root = Control.new()
+	_root.name = "Content"
+	_root.size = size
+	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE      # 只当坐标容器，别挡住按钮点击
+	_root.position = Vector2(0, LAYOUT_DY)
+	add_child(_root)
+
 	_round_label = _make_label(Vector2(24, 4), Vector2(320, 30), 18, HORIZONTAL_ALIGNMENT_LEFT)
 	_round_label.text = "第 1 / 3 局"
 
@@ -102,7 +118,7 @@ func _build() -> void:
 	_pill_panel.position = Vector2(560, 4)
 	_pill_panel.size = Vector2(160, 30)
 	_pill_panel.add_theme_stylebox_override("panel", _flat(Color(0.14, 0.15, 0.18), Color(0.92, 0.72, 0.30), 2))
-	add_child(_pill_panel)
+	_root.add_child(_pill_panel)
 	_pill_label = _make_label(Vector2.ZERO, Vector2(160, 30), 15, HORIZONTAL_ALIGNMENT_CENTER, _pill_panel)
 	_pill_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_pill_label.text = "你的回合"
@@ -110,12 +126,12 @@ func _build() -> void:
 	cat_player = CatView.new()
 	cat_player.position = Vector2(70, 84)
 	cat_player.setup("你", Color(0.96, 0.64, 0.30), Color(0.50, 0.26, 0.08))
-	add_child(cat_player)
+	_root.add_child(cat_player)
 
 	cat_ai = CatView.new()
 	cat_ai.position = Vector2(970, 84)
 	cat_ai.setup("对面那只", Color(0.55, 0.57, 0.62), Color(0.20, 0.21, 0.26))
-	add_child(cat_ai)
+	_root.add_child(cat_ai)
 
 	_build_hp_rows()
 	_build_dots()
@@ -129,7 +145,7 @@ func _build_hp_rows() -> void:
 	row_player.position = Vector2(78, 300)
 	row_player.size = Vector2(220, 26)
 	row_player.add_theme_constant_override("separation", 5)
-	add_child(row_player)
+	_root.add_child(row_player)
 	_hp_rows.append(row_player)
 
 	var row_ai := HBoxContainer.new()
@@ -137,7 +153,7 @@ func _build_hp_rows() -> void:
 	row_ai.size = Vector2(220, 26)
 	row_ai.alignment = BoxContainer.ALIGNMENT_END
 	row_ai.add_theme_constant_override("separation", 5)
-	add_child(row_ai)
+	_root.add_child(row_ai)
 	_hp_rows.append(row_ai)
 
 func _build_dots() -> void:
@@ -146,7 +162,7 @@ func _build_dots() -> void:
 	_dot_row.size = Vector2(480, 26)
 	_dot_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_dot_row.add_theme_constant_override("separation", 10)
-	add_child(_dot_row)
+	_root.add_child(_dot_row)
 
 	_ammo_label = _make_label(Vector2(400, 158), Vector2(480, 24), 16, HORIZONTAL_ALIGNMENT_CENTER)
 	_ammo_label.add_theme_color_override("font_color", Color(0.72, 0.72, 0.78))
@@ -177,7 +193,7 @@ func _build_items() -> void:
 			else:
 				button.disabled = true
 				button.add_theme_color_override("font_disabled_color", Color(0.62, 0.64, 0.70))
-			add_child(button)
+			_root.add_child(button)
 			_item_buttons[side].append(button)
 			_slot_ids[side].append("")
 
@@ -189,7 +205,7 @@ func _build_shoot_buttons() -> void:
 	_shoot_self.add_theme_font_size_override("font_size", 20)
 	_shoot_self.tooltip_text = "空格：过期会扣自己的血"
 	_shoot_self.pressed.connect(func() -> void: shoot_requested.emit(Rules.Target.SELF))
-	add_child(_shoot_self)
+	_root.add_child(_shoot_self)
 
 	_shoot_enemy = Button.new()
 	_shoot_enemy.text = "对敌人 1"
@@ -198,22 +214,22 @@ func _build_shoot_buttons() -> void:
 	_shoot_enemy.add_theme_font_size_override("font_size", 20)
 	_shoot_enemy.tooltip_text = "回车：过期就打掉对方 1 点（纸巾加成后 2 点）"
 	_shoot_enemy.pressed.connect(func() -> void: shoot_requested.emit(Rules.Target.ENEMY))
-	add_child(_shoot_enemy)
+	_root.add_child(_shoot_enemy)
 func _build_help() -> void:
 	_help_button = Button.new()
 	_help_button.text = "说明 · H"
-	_help_button.position = Vector2(1096, 2)
+	_help_button.position = Vector2(1096, 4)
 	_help_button.size = Vector2(160, 32)
 	_help_button.add_theme_font_size_override("font_size", 15)
 	_help_button.pressed.connect(toggle_help)
-	add_child(_help_button)
+	_root.add_child(_help_button)
 
 	_help_panel = Panel.new()
 	_help_panel.position = Vector2(180, 100)
 	_help_panel.size = Vector2(920, 470)
 	_help_panel.add_theme_stylebox_override("panel", _flat(Color(0.07, 0.08, 0.10, 0.98), Color(0.92, 0.72, 0.30), 2))
 	_help_panel.visible = false
-	add_child(_help_panel)
+	_root.add_child(_help_panel)
 
 	var title := _make_label(Vector2(0, 20), Vector2(920, 36), 24, HORIZONTAL_ALIGNMENT_CENTER, _help_panel)
 	title.text = "使用说明"
@@ -237,25 +253,25 @@ func _build_log() -> void:
 	_log_button.size = Vector2(150, 32)
 	_log_button.add_theme_font_size_override("font_size", 15)
 	_log_button.pressed.connect(toggle_log)
-	add_child(_log_button)
+	_root.add_child(_log_button)
 
 	_log_panel = Panel.new()
 	_log_panel.position = Vector2(330, 120)
-	_log_panel.size = Vector2(620, 280)
+	_log_panel.size = Vector2(620, 360)
 	_log_panel.add_theme_stylebox_override("panel", _flat(Color(0.06, 0.07, 0.09, 0.99), Color(0.45, 0.47, 0.55), 2))
 	_log_panel.visible = false
-	add_child(_log_panel)
+	_root.add_child(_log_panel)
 
 	var title := _make_label(Vector2(0, 12), Vector2(620, 28), 20, HORIZONTAL_ALIGNMENT_CENTER, _log_panel)
 	title.text = "日志"
-	_log_label = _make_label(Vector2(30, 46), Vector2(560, 176), 13, HORIZONTAL_ALIGNMENT_LEFT, _log_panel)
+	_log_label = _make_label(Vector2(30, 46), Vector2(560, 240), 13, HORIZONTAL_ALIGNMENT_LEFT, _log_panel)
 	_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_log_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_log_label.add_theme_color_override("font_color", Color(0.66, 0.68, 0.74))
 
 	var close := Button.new()
 	close.text = "收起 · L"
-	close.position = Vector2(230, 230)
+	close.position = Vector2(230, 302)
 	close.size = Vector2(160, 38)
 	close.add_theme_font_size_override("font_size", 16)
 	close.pressed.connect(toggle_log)
@@ -266,7 +282,7 @@ func _build_overlay() -> void:
 	_overlay.size = Vector2(620, 340)
 	_overlay.add_theme_stylebox_override("panel", _flat(Color(0.10, 0.10, 0.13, 0.97), Color(0.92, 0.72, 0.30), 2))
 	_overlay.visible = false
-	add_child(_overlay)
+	_root.add_child(_overlay)
 
 	_overlay_title = _make_label(Vector2(0, 44), Vector2(620, 50), 28, HORIZONTAL_ALIGNMENT_CENTER, _overlay)
 	_overlay_body = _make_label(Vector2(40, 116), Vector2(540, 130), 18, HORIZONTAL_ALIGNMENT_CENTER, _overlay)
@@ -302,6 +318,7 @@ func render(battle: Battle, score: Array, round_index: int, rounds := Rules.ROUN
 	var dmg: int = Rules.DAMAGE + (Rules.TISSUE_BONUS if bool(battle.sawed[Rules.PLAYER]) else 0)
 	_shoot_self.text = "对自己 %d" % dmg
 	_shoot_enemy.text = "对敌人 %d" % dmg
+	_sync_butter(battle)
 
 func _render_pill(battle: Battle) -> void:
 	if _busy_override and _busy_text != "":
@@ -396,6 +413,7 @@ func _render_dots(battle: Battle) -> void:
 			(dot as Panel).scale = Vector2.ONE
 
 func _rebuild_dots(count: int) -> void:
+	_load_gen += 1                            # 圆点换代：正在跑的那轮落下演出立刻作废
 	for child in _dot_row.get_children():
 		_dot_row.remove_child(child)
 		child.queue_free()
@@ -449,11 +467,13 @@ func show_tell(text: String, emotion: String) -> void:
 	_tell_label.text = text
 	cat_ai.set_emotion(emotion)
 
+## 画面中央那行大字：**演出文案**，只上屏幕，不进日志。
+## 日志是另一条线（push_log），由 Battle.logged / main 显式喂「谁做了什么」的流水；
+## 两条线合流过一次，结果叙事句把日志淹成了说明书。
 func show_notice(text: String) -> void:
 	if text.strip_edges().is_empty():
 		return
 	_notice_label.text = text
-	push_log(text)
 
 func push_log(text: String) -> void:
 	if text.strip_edges().is_empty():
@@ -570,7 +590,7 @@ func _suit_color(suit: int) -> Color:
 	return Color(0.62, 0.76, 0.94)
 
 func _dots_alpha(a: float) -> void:
-	for i in _dot_count:
+	for i in mini(_dot_count, _dots.size()):      # 两边取小：圆点刚被重建的那一帧也不会越界
 		(_dots[i] as Panel).modulate.a = a
 
 ## 真假色的临时圆片（揭晓 / 弹出 / 私知都用它，独立节点才不会和 render 抢 StyleBox）。
@@ -589,7 +609,11 @@ func _suit_layer(box: Vector2, suit: int, width: int, filled := false) -> Panel:
 
 ## 装填演出：分堆亮出（公开配比）→ 洗牌封存（顺序归零）→ 圆点逐颗落位。
 ## 两堆各自成组，不按真实排列铺开，所以不会泄露顺序。
+## 每次装填都算一代（_load_gen）：重开 / 换局会插进一次新的装填，上一代必须自己收摊，
+## 否则它会在 gap 里接着改已经被重建的圆点（连按 R 就是从这里崩的）。
 func play_load(total: int, fresh: int, expired: int) -> void:
+	_load_gen += 1
+	var gen := _load_gen
 	_dots_alpha(0.0)
 	if not anim or (total <= 0 and fresh <= 0 and expired <= 0):
 		_dots_alpha(1.0)
@@ -601,27 +625,32 @@ func play_load(total: int, fresh: int, expired: int) -> void:
 	row.size = Vector2(480, 48)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 28)
-	add_child(row)
-	_chips = []
-	_chip_group(row, "新鲜", fresh, Color(0.24, 0.34, 0.48), Color(0.62, 0.76, 0.94))
-	_chip_group(row, "过期", expired, Color(0.56, 0.20, 0.20), Color(0.70, 0.28, 0.28))
+	_root.add_child(row)
+	var chips: Array = []                     # 局部：两代装填同时演也不会互相清空对方的列表
+	_chip_group(row, "新鲜", fresh, Color(0.24, 0.34, 0.48), Color(0.62, 0.76, 0.94), chips)
+	_chip_group(row, "过期", expired, Color(0.56, 0.20, 0.20), Color(0.70, 0.28, 0.28), chips)
 
-	for chip in _chips:
+	for chip in chips:
 		var tw := create_tween().set_parallel(true)
 		tw.tween_property(chip, "modulate:a", 1.0, 0.16)
 		tw.tween_property(chip, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		await _tick(CHIP_POP)
+		if gen != _load_gen:
+			row.queue_free()
+			return
 
 	await _hold(CHIP_HOLD)
+	if gen != _load_gen:
+		row.queue_free()
+		return
 	var fade := create_tween()
 	fade.tween_property(row, "modulate:a", 0.0, CHIP_FADE)
 	await _tick(CHIP_FADE)
 	row.queue_free()
-	_chips = []
 
 	await _drop_dots()
 
-func _chip_group(row: Control, text: String, count: int, bg: Color, border: Color) -> void:
+func _chip_group(row: Control, text: String, count: int, bg: Color, border: Color, out: Array) -> void:
 	if count <= 0:
 		return
 	var box := HBoxContainer.new()
@@ -646,11 +675,14 @@ func _chip_group(row: Control, text: String, count: int, bg: Color, border: Colo
 		sb.set_corner_radius_all(9)
 		chip.add_theme_stylebox_override("panel", sb)
 		box.add_child(chip)
-		_chips.append(chip)
+		out.append(chip)
 
 func _drop_dots() -> void:
-	for i in _dot_count:
-		var dot: Panel = _dots[i]
+	var gen := _load_gen
+	var dots: Array = _dots.duplicate()       # 快照：await 期间 _rebuild_dots 可能把 _dots 换成更短的一排
+	for dot in dots:
+		if gen != _load_gen or not is_instance_valid(dot):
+			return                            # 圆点被重建了 → 这一轮落下作废，别去碰已经 free 的节点
 		dot.modulate.a = 0.0
 		dot.scale = Vector2(1.5, 1.5)
 		var tw := create_tween().set_parallel(true)
@@ -666,9 +698,9 @@ func reveal_dot(index: int, suit: int) -> void:
 		return
 	var dot: Panel = _dots[index]
 	var layer := _suit_layer(DOT, suit, 3)
-	layer.position = dot.get_global_rect().position - global_position
+	layer.position = dot.get_global_rect().position - _root.global_position
 	layer.modulate.a = 0.0
-	add_child(layer)
+	_root.add_child(layer)
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(layer, "modulate:a", 1.0, REVEAL_T * 0.3)
 	tw.tween_property(layer, "scale", Vector2(1.45, 1.45), REVEAL_T)
@@ -690,7 +722,7 @@ func play_intent(actor: int, victim: int) -> void:
 	_drop_reticle()                       # 防重入：上一发没走完的准星先清掉
 	_set_cat_focus(actor, victim)
 	_reticle = _build_reticle(victim)
-	add_child(_reticle)
+	_root.add_child(_reticle)
 	_reticle.scale = Vector2(1.9, 1.9)
 	_reticle.modulate.a = 0.0
 	var tw := create_tween().set_parallel(true)
@@ -777,7 +809,10 @@ func _clear_cat_focus() -> void:
 ## ③④⑤ 开火：子弹飞过去 → 命中环 + 抖动 → 掉血飘字。只回放结果，不碰战局。
 ## damage == 0（空包弹）走轻描版：只有命中环和灰色「空」，不闪红、不扣格。
 func play_shot(actor: int, victim: int, suit: int, damage: int, hp_after: int) -> void:
-	clear_item_marks()                                    # 开枪＝结这一回合的账：身上的用牌标识一起收走
+	# 只结**开枪方自己**的账：纸巾 / 口香糖 / 手套都贴在自己身上，开完枪就用完了。
+	# 对方身上那块黄油是「围住」，得等它那一回合被跳过（或者重装解围）才化掉 ——
+	# 一刀切清两边，会把玩家的围困在自己开枪的那一刻白扔掉。
+	clear_item_marks(actor)
 	if not anim:
 		_drop_reticle()
 		await get_tree().process_frame
@@ -793,7 +828,7 @@ func play_shot(actor: int, victim: int, suit: int, damage: int, hp_after: int) -
 	var bsb := _flat(col, col.lightened(0.45), 2)
 	bsb.set_corner_radius_all(6)
 	bullet.add_theme_stylebox_override("panel", bsb)
-	add_child(bullet)
+	_root.add_child(bullet)
 	var tw := create_tween()
 	tw.tween_property(bullet, "position", to - Vector2(6, 6), FLY_T).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	await _tick(FLY_T)
@@ -818,7 +853,7 @@ func _hit(at: Vector2, victim: int, suit: int, damage: int) -> void:
 	var rsb := _flat(Color(0, 0, 0, 0), _suit_color(suit), 3)
 	rsb.set_corner_radius_all(18)
 	ring.add_theme_stylebox_override("panel", rsb)
-	add_child(ring)
+	_root.add_child(ring)
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(ring, "scale", Vector2(2.6, 2.6), HIT_T)
 	tw.tween_property(ring, "modulate:a", 0.0, HIT_T)
@@ -858,9 +893,11 @@ func play_damage(side: int, damage: int, hp_after: int) -> void:
 		_flash_cell(cell)
 		flashed.append(cell)
 		var rect := cell.get_global_rect()
-		at = rect.position - global_position + Vector2(rect.size.x * 0.5 - 40.0, -30.0)
+		at = rect.position - _root.global_position + Vector2(rect.size.x * 0.5 - 40.0, -30.0)
 	await _float_text(at, "-%d" % damage, Color(0.92, 0.36, 0.34))
 	for node in flashed:                 # 复原，别把半截动画留给下一次 render
+		if not is_instance_valid(node):  # 换局 / 重开会按新血量上限重建血格，旧的已经 free
+			continue
 		var panel: Panel = node
 		panel.modulate.a = 1.0
 		panel.scale = Vector2.ONE
@@ -891,10 +928,10 @@ func play_eject(index: int, suit: int) -> void:
 		await get_tree().process_frame
 		return
 	var dot: Panel = _dots[index]
-	var origin := dot.get_global_rect().position - global_position
+	var origin := dot.get_global_rect().position - _root.global_position
 	var ghost := _suit_layer(DOT, suit, 2, true)
 	ghost.position = origin
-	add_child(ghost)
+	_root.add_child(ghost)
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(ghost, "position:y", origin.y - 66.0, EJECT_T).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(ghost, "rotation", 0.55, EJECT_T)
@@ -931,10 +968,10 @@ func _pulse_one(dot: Panel) -> void:
 # ---------------------------------------------------------------- 用牌标识
 
 ## 用牌标识：在「该贴的那只猫」身上贴一枚小记号，只做视觉提示，读写不到战局。
-## 纸巾 / 口香糖贴自己、常驻到开枪；手套从下方托起猫头后消失；
-## 黄油从自己这边抛过去贴在对方左耳上，同样常驻到开枪。
-## 坐标是 CatView 本地系：size 230×210，猫头圆心 (115,104)，半径 66，左耳中心 (71,48)。
-## 没列的道具（大红叉 / 耳机 / 火腿肠）不贴 —— 以后要加，在这儿加一条就够。
+## 纸巾 / 口香糖贴自己、常驻到开枪；手套托一下猫头、大红叉亮一下「不要」、耳机亮一下监听天线，
+## 这三个演完就走；黄油从自己这边抛过去贴在对方左耳上，常驻到开枪。
+## 坐标是 CatView 本地系：size 230×210，猫头圆心 (115,104)、半径 66；
+## 左耳三角顶点 (41,70) (71,-2) (101,70)，重心 (71,46)。没列的道具（火腿肠）不贴。
 func _mark_spec(id: String) -> Dictionary:
 	match id:
 		Rules.TISSUE:
@@ -950,9 +987,21 @@ func _mark_spec(id: String) -> Dictionary:
 				"bg": Color(0.66, 0.88, 0.58), "border": Color(0.42, 0.66, 0.36),
 				"from": Vector2(0, -12), "stay": true}
 		Rules.BUTTER:
-			return {"shape": "rect", "pos": Vector2(70, 44), "size": Vector2(16, 12), "rot": -20.0,
+			# 3 倍大（48×36）盖住对方左耳：耳三角在 y=8 处半宽 25.8、y=44 处半宽 9.2，
+			# 黄油从 y=8 起就比耳朵宽，只剩耳尖 10px 露在外头 —— 看着就是「那只耳朵被糊住了」。
+			return {"shape": "rect", "pos": Vector2(71, 26), "size": Vector2(48, 36), "rot": -20.0,
 				"bg": Color(0.98, 0.84, 0.32), "border": Color(0.74, 0.56, 0.14),
-				"from": Vector2(0, -20), "stay": true}
+				"from": Vector2(0, -20), "stay": true, "gloss": true}
+		Rules.RED_CROSS:
+			# 白底圆 + 大红叉＝「这条不要」；贴在纸巾那一点（紧接着就是这条被弹出）
+			return {"shape": "cross", "pos": Vector2(161, 150), "size": Vector2(34, 34), "rot": 0.0,
+				"bg": Color(0.97, 0.97, 0.95), "border": Color(0.72, 0.74, 0.78),
+				"from": Vector2(0, -10), "stay": false}
+		Rules.HEADPHONES:
+			# 监听天线：杆 + 顶球 + 两道信号弧，从自己猫头右上方伸出去
+			return {"shape": "antenna", "pos": Vector2(166, 54), "size": Vector2(40, 56), "rot": 0.0,
+				"bg": Color(0.62, 0.72, 0.90), "border": Color(0.86, 0.94, 1.0),
+				"from": Vector2(6, 14), "stay": false}
 	return {}
 
 ## 尖角朝上的正六边形：Polygon2D 填色 + Line2D 闭合描边（CatView 画耳朵 / 身体也是这一套）。
@@ -976,6 +1025,105 @@ func _hex_shape(box: Vector2, bg: Color, border: Color) -> Node2D:
 	node.add_child(line)
 	return node
 
+## 正多边形（圆点 / 圆底）。
+func _disc(center: Vector2, radius: float, color: Color, segments := 24) -> Polygon2D:
+	var pts := PackedVector2Array()
+	for i in segments:
+		var a := TAU * float(i) / float(segments)
+		pts.append(center + Vector2(cos(a), sin(a)) * radius)
+	var poly := Polygon2D.new()
+	poly.polygon = pts
+	poly.color = color
+	return poly
+
+## 闭合圆环描边。
+func _ring_line(center: Vector2, radius: float, color: Color, width := 2.0) -> Line2D:
+	var pts := PackedVector2Array()
+	for i in 25:
+		var a := TAU * float(i) / 24.0
+		pts.append(center + Vector2(cos(a), sin(a)) * radius)
+	var line := Line2D.new()
+	line.points = pts
+	line.closed = true
+	line.width = width
+	line.default_color = color
+	return line
+
+## 圆角块：纸巾 / 口香糖 / 黄油都走这条。gloss 为真再叠一条顶部高光 —— 3 倍大的黄油
+## 要是纯色块，看着像贴了张便利贴，不像一块黄油。
+func _plate(box: Vector2, bg: Color, border: Color, gloss := false) -> Node2D:
+	var node := Node2D.new()
+	var panel := Panel.new()
+	panel.size = box
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := _flat(bg, border, 2)
+	sb.set_corner_radius_all(7 if gloss else 2)
+	panel.add_theme_stylebox_override("panel", sb)
+	node.add_child(panel)
+	if gloss:
+		node.add_child(_gloss(box, bg))
+	return node
+
+## 一块黄油上的那道高光（飞出去的那块也要，不然飞行途中的大小和落地后对不上）。
+func _gloss(box: Vector2, bg: Color) -> Panel:
+	var shine := Panel.new()
+	shine.position = Vector2(5, 4)
+	shine.size = Vector2(box.x - 10.0, box.y * 0.32)
+	shine.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var light := bg.lightened(0.42)
+	shine.add_theme_stylebox_override("panel", _flat(light, light, 0))
+	return shine
+
+## 白底圆 + 大红叉＝「这条不要」。红叉压在圆里，稍长一点，看着就是个叉。
+func _cross_badge(box: Vector2, bg: Color, border: Color) -> Node2D:
+	var c := box * 0.5
+	var r := minf(box.x, box.y) * 0.5 - 1.0
+	var node := Node2D.new()
+	node.add_child(_disc(c, r, bg))
+	node.add_child(_ring_line(c, r, border, 1.5))
+	var arm := r * 0.5
+	var red := Color(0.88, 0.24, 0.20)
+	for dir in [1.0, -1.0]:
+		var line := Line2D.new()
+		line.points = PackedVector2Array([c + Vector2(-arm * dir, -arm), c + Vector2(arm * dir, arm)])
+		line.width = 5.0
+		line.default_color = red
+		line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		line.end_cap_mode = Line2D.LINE_CAP_ROUND
+		node.add_child(line)
+	return node
+
+## 监听天线：底座 + 斜杆 + 顶球 + 两道向右上散开的信号弧。
+## 耳机是「偷听」的，画成一根支棱出去的接收天线比画一副戴在头上的耳罩更说明问题。
+func _antenna(box: Vector2, stem: Color, ball: Color) -> Node2D:
+	var node := Node2D.new()
+	var base := Vector2(box.x * 0.30, box.y * 0.92)
+	var tip := Vector2(box.x * 0.56, box.y * 0.20)
+	var rod := Line2D.new()
+	rod.points = PackedVector2Array([base, tip])
+	rod.width = 3.5
+	rod.default_color = stem
+	rod.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	rod.end_cap_mode = Line2D.LINE_CAP_ROUND
+	node.add_child(rod)
+	node.add_child(_disc(base, 5.0, stem))
+	node.add_child(_disc(tip, 6.0, ball))
+	node.add_child(_ring_line(tip, 6.0, stem.darkened(0.12), 1.5))
+	for i in 2:
+		var r := 11.0 + float(i) * 8.0
+		var pts := PackedVector2Array()
+		for k in 9:
+			var a := deg_to_rad(lerpf(-72.0, -8.0, float(k) / 8.0))
+			pts.append(tip + Vector2(cos(a), sin(a)) * r)
+		var wave := Line2D.new()
+		wave.points = pts
+		wave.width = 2.5
+		wave.default_color = Color(ball.r, ball.g, ball.b, 0.85 - float(i) * 0.3)
+		wave.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		wave.end_cap_mode = Line2D.LINE_CAP_ROUND
+		node.add_child(wave)
+	return node
+
 ## 只建不演：把标识挂到猫身上并返回（名字固定 "ItemMark"，测试可以直接查几何）。
 func _spawn_mark(id: String, side: int) -> Control:
 	var spec := _mark_spec(id)
@@ -992,16 +1140,15 @@ func _spawn_mark(id: String, side: int) -> Control:
 	node.set_meta("item_id", id)
 	node.set_meta("shape", str(spec.shape))
 	node.set_meta("stay", bool(spec.stay))
-	if str(spec.shape) == "hex":
-		node.add_child(_hex_shape(box, spec.bg, spec.border))
-	else:
-		var panel := Panel.new()
-		panel.size = box
-		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var sb := _flat(spec.bg, spec.border, 2)
-		sb.set_corner_radius_all(2)
-		panel.add_theme_stylebox_override("panel", sb)
-		node.add_child(panel)
+	match str(spec.shape):
+		"hex":
+			node.add_child(_hex_shape(box, spec.bg, spec.border))
+		"cross":
+			node.add_child(_cross_badge(box, spec.bg, spec.border))
+		"antenna":
+			node.add_child(_antenna(box, spec.bg, spec.border))
+		_:
+			node.add_child(_plate(box, spec.bg, spec.border, bool(spec.get("gloss", false))))
 	var cat: Control = cat_player if side == Rules.PLAYER else cat_ai
 	cat.add_child(node)
 	return node
@@ -1029,7 +1176,7 @@ func _pop_mark(id: String, side: int) -> void:
 	var rest := mark.position
 	mark.position = rest + Vector2(spec.from)
 	mark.modulate.a = 0.0
-	mark.scale = Vector2(0.7, 0.7) if str(spec.shape) == "hex" else Vector2(0.5, 0.5)
+	mark.scale = Vector2(0.5, 0.5) if str(spec.shape) == "rect" else Vector2(0.7, 0.7)
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(mark, "position", rest, MARK_IN).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_property(mark, "scale", Vector2.ONE, MARK_IN)
@@ -1045,7 +1192,17 @@ func _pop_mark(id: String, side: int) -> void:
 		shake.tween_property(cat, "rotation_degrees", 5.0, MARK_SHAKE_T * 0.25)
 		shake.tween_property(cat, "rotation_degrees", -2.0, MARK_SHAKE_T * 0.25)
 		shake.tween_property(cat, "rotation_degrees", 0.0, MARK_SHAKE_T * 0.25)
-	await _tick(MARK_IN + MARK_HOLD)
+	# 天线立起来之后，顶球闪两下（延迟到淡入结束再开始，别和上面那条抢 modulate）
+	var extra := 0.0
+	if id == Rules.HEADPHONES:
+		extra = MARK_ANT_T
+		var blink := create_tween()
+		blink.tween_interval(MARK_IN * 0.7)
+		blink.tween_property(mark, "modulate:a", 0.35, MARK_ANT_T * 0.30)
+		blink.tween_property(mark, "modulate:a", 1.0, MARK_ANT_T * 0.25)
+		blink.tween_property(mark, "modulate:a", 0.35, MARK_ANT_T * 0.30)
+		blink.tween_property(mark, "modulate:a", 1.0, MARK_ANT_T * 0.15)
+	await _tick(MARK_IN + MARK_HOLD + extra)
 	cat.position = pos_base                     # 托起 / 抖动之后必须回位，别留半截
 	cat.rotation_degrees = 0.0
 	cat.pivot_offset = pivot_base
@@ -1057,47 +1214,131 @@ func _pop_mark(id: String, side: int) -> void:
 	await _tick(MARK_OUT)
 	_drop_mark(mark)
 
-## 黄油：从使用者这边抛到对方左耳（两段抛物线 + 自转），落地后贴在对方身上常驻到开枪。
+## 黄油：从使用者这边抛到对方左耳，落地后贴在对方身上常驻到开枪。
+##
+## 一条 tween_method 每帧算位置，不再是「两段直线拼一个 Λ」：
+##   · 水平 from→to 匀速，竖直再叠一条 -ARC·4t(1-t) 的抛物线 → 顶点平滑，中间不会折一下；
+##   · 自转匀速转满一整圈（360°）→ 终点角 = 起点角 -20°，落地那一下不会突然翻 160°；
+##   · 前 15% 从 0.45 放到 1.0（像被从手里甩出去），后段再收到 BUTTER_SHRINK。
+## 落地换装做到零闪：wad 和贴纸是同一套 _plate + _gloss，长得一模一样，
+## 所以先把 mark 按落点的角度 / 尺寸摆好（a=1）再撤 wad，同一帧替身，看不出接缝。
 func _fly_butter(actor: int) -> void:
 	var other := 1 - actor
-	var from := _cat_center(actor) + Vector2(0, 16)
+	var spec := _mark_spec(Rules.BUTTER)
+	var box: Vector2 = spec.size
+	var half := box * 0.5
+	var from := _cat_center(actor) + Vector2(0, 24)
 	var to_cat: Control = cat_player if other == Rules.PLAYER else cat_ai
-	var to := to_cat.position + Vector2(_mark_spec(Rules.BUTTER).pos)      # 落点就跟贴纸位置对齐，别手写两份
-	var half := Vector2(8, 6)
+	var to := to_cat.position + Vector2(spec.pos)      # 落点就跟贴纸位置对齐，别手写两份
+	var rot0 := float(spec.rot)
+
 	var wad := Panel.new()
-	wad.size = half * 2.0
+	wad.size = box
 	wad.pivot_offset = half
 	wad.position = from - half
+	wad.rotation_degrees = rot0
+	wad.scale = Vector2.ONE * 0.45
 	wad.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sb := _flat(Color(0.98, 0.84, 0.32), Color(0.74, 0.56, 0.14), 2)
-	sb.set_corner_radius_all(3)
+	var sb := _flat(spec.bg, spec.border, 2)
+	sb.set_corner_radius_all(7)
 	wad.add_theme_stylebox_override("panel", sb)
-	add_child(wad)
-	var mid := from.lerp(to, 0.5) + Vector2(0, -30)
+	wad.add_child(_gloss(box, spec.bg))
+	_root.add_child(wad)
+
 	var tw := create_tween()
-	tw.tween_property(wad, "position", mid - half, BUTTER_FLY).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(wad, "rotation", PI, BUTTER_FLY)
-	tw.tween_property(wad, "position", to - half, BUTTER_FLY).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.parallel().tween_property(wad, "rotation", TAU * 1.5, BUTTER_FLY)
-	tw.parallel().tween_property(wad, "scale", Vector2(0.82, 0.82), BUTTER_FLY)
-	await _tick(BUTTER_FLY * 2.0)
-	wad.queue_free()
-	var mark := _spawn_mark(Rules.BUTTER, other)
+	tw.tween_method(_butter_at.bind(wad, from, to, half, rot0), 0.0, 1.0, BUTTER_FLY)
+	await _tick(BUTTER_FLY)
+
+	var mark := _spawn_mark(Rules.BUTTER, other)   # 先摆好替身，再撤 wad
 	if mark == null:
+		wad.queue_free()
 		return
-	mark.modulate.a = 0.0
+	mark.modulate.a = 1.0
+	mark.scale = Vector2.ONE * BUTTER_SHRINK       # 接上 wad 的落点尺寸
+	wad.queue_free()
 	var settle := create_tween()
-	settle.tween_property(mark, "modulate:a", 1.0, 0.10)
-	await _tick(0.10)
+	settle.tween_property(mark, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	await _tick(0.12)
 	_marks[other].append(mark)       # 常驻在对方身上，直到某一方开枪
 
-## 开枪那一刻把两边身上的用牌标识一起收走：纸巾开完枪失效、黄油就此解围、口香糖的痕也到此为止。
+## 黄油飞行的每帧取位：t ∈ [0,1]。水平匀速 + 竖直抛物线（顶点在 t=0.5），自转匀速一整圈。
+func _butter_at(t: float, wad: Panel, from: Vector2, to: Vector2, half: Vector2, rot0: float) -> void:
+	var p := from.lerp(to, t)
+	p.y -= BUTTER_ARC * 4.0 * t * (1.0 - t)              # 顶点抬 BUTTER_ARC，两端各自回到起 / 落点
+	wad.position = p - half
+	wad.rotation_degrees = rot0 + BUTTER_SPIN * t        # 匀速翻一整圈，终点角 = rot0
+	var grow := clampf(t / 0.15, 0.0, 1.0)               # 起手 0.45 → 1.0：像被甩出去，不是凭空出现
+	wad.scale = Vector2.ONE * lerpf(0.45, 1.0, grow) * lerpf(1.0, BUTTER_SHRINK, t * t)
+
+## 开枪那一刻把身上的用牌标识收走：纸巾开完枪失效、口香糖的痕也到此为止。
+## side < 0 表示两边都清（换局 / 重开）；给具体一边就只清那一边（开枪只结自己的账）。
 func clear_item_marks(side := -1) -> void:
 	var sides: Array = [Rules.PLAYER, Rules.AI] if side < 0 else [side]
 	for s in sides:
 		for node in _marks[int(s)]:
 			_drop_mark(node)
 		_marks[int(s)] = []
+
+## 黄油的存亡由规则说了算：`battle.skip_next[side]` 为真 = 这一侧还被围着，标记留着；
+## 为假 = 围困已经消费掉（它那一回合跳完了）或者重装解围了，耳朵上那块就该化掉。
+## 每次 render 同步一遍，省得在各处演出里手写「什么时候该清黄油」。
+func _sync_butter(battle: Battle) -> void:
+	for side in 2:
+		if bool(battle.skip_next[side]):
+			continue                          # 还围着，留着
+		var keep: Array = []
+		var changed := false
+		for node in _marks[side]:
+			if not is_instance_valid(node):
+				changed = true
+				continue
+			if str(node.get_meta("item_id", "")) == Rules.BUTTER:
+				_drop_mark(node)              # 围困结束：黄油化掉
+				changed = true
+				continue
+			keep.append(node)
+		if changed:
+			_marks[side] = keep
+
+## 黄油化掉：围困被消费掉的那一刻演这一下 —— 抖两下（它确实「动过」），再压扁淡出。
+##
+## 节点先从 _marks 摘走再演：_sync_butter 是 render 里的同步兜底，留在册上会被它秒删，
+## 玩家只看到一块黄油凭空不见。摘走之后 mark_count 立刻归零，测试里那些
+## 「skip_next 置假 + _refresh() → 身上没记号」的同步断言照旧成立。
+func play_butter_melt(side: int) -> void:
+	var mark := _take_butter_mark(side)
+	if mark == null:
+		await get_tree().process_frame      # 本来就没贴（重装解围过 / anim 关着）
+		return
+	if not anim:
+		_drop_mark(mark)
+		await get_tree().process_frame
+		return
+	var base_y := mark.position.y
+	var tw := create_tween()
+	tw.tween_property(mark, "rotation_degrees", 9.0, 0.09)
+	tw.tween_property(mark, "rotation_degrees", -7.0, 0.09)
+	tw.parallel().tween_property(mark, "position:y", base_y + 5.0, 0.26)
+	tw.parallel().tween_property(mark, "scale", Vector2(1.05, 0.88), 0.18)
+	tw.tween_property(mark, "rotation_degrees", 0.0, 0.10)
+	tw.parallel().tween_property(mark, "scale", Vector2(1.25, 0.12), BUTTER_MELT * 0.46)
+	tw.parallel().tween_property(mark, "modulate:a", 0.0, BUTTER_MELT * 0.46)
+	await tw.finished
+	_drop_mark(mark)
+
+## 把 side 身上那块黄油从 _marks 里摘出来（不 free），交给调用方去演。
+func _take_butter_mark(side: int) -> Control:
+	var keep: Array = []
+	var found: Control = null
+	for node in _marks[side]:
+		if not is_instance_valid(node):
+			continue
+		if found == null and str(node.get_meta("item_id", "")) == Rules.BUTTER:
+			found = node
+			continue
+		keep.append(node)
+	_marks[side] = keep
+	return found
 
 ## 身上还贴着几枚标识（测试用）。
 func mark_count(side: int) -> int:
@@ -1124,7 +1365,7 @@ func _make_label(pos: Vector2, sz: Vector2, font_size: int, align: int, parent: 
 	if parent != null:
 		parent.add_child(label)
 	else:
-		add_child(label)
+		_root.add_child(label)
 	return label
 
 func _flat(bg: Color, border: Color, width: int) -> StyleBoxFlat:

@@ -161,6 +161,10 @@ static func item_flavor(id: String) -> String:
 static func side_name(side: int) -> String:
 	return "你" if side == PLAYER else "对面那只"
 
+## 日志专用短名：流水一行一件事，「对面那只」三个字太占地方，这里压到一个字。
+static func side_tag(side: int) -> String:
+	return "你" if side == PLAYER else "猫"
+
 static func suit_name(suit: int) -> String:
 	if suit == Suit.FRESH:
 		return "新鲜"

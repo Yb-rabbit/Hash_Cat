@@ -41,11 +41,12 @@ func _run() -> void:
 	g.ui.set_busy(false)
 	g._refresh()
 
-	# 用牌标识全家福：四种记号同时贴在两只猫身上（给 3D 版当参考）
+	# 用牌标识全家福：六种记号一起贴（红叉和纸巾用同一个点，所以让红叉贴对面那只，别叠成一团）
 	ui.clear_item_marks()
 	var family: Array = []
 	for pair in [[Rules.TISSUE, Rules.PLAYER], [Rules.GUM, Rules.PLAYER],
-			[Rules.GLOVES, Rules.PLAYER], [Rules.BUTTER, Rules.AI]]:
+			[Rules.GLOVES, Rules.PLAYER], [Rules.HEADPHONES, Rules.PLAYER],
+			[Rules.BUTTER, Rules.AI], [Rules.RED_CROSS, Rules.AI]]:
 		var mark = ui._spawn_mark(str(pair[0]), int(pair[1]))
 		if mark != null:
 			mark.modulate.a = 1.0
@@ -59,10 +60,50 @@ func _run() -> void:
 	# 黄油：飞过去的那一帧 + 贴在对方耳朵上的结果
 	ui.clear_item_marks()
 	_probe_item(ui, Rules.BUTTER)
-	await create_timer(0.20).timeout
+	await create_timer(0.20).timeout        # 全程 0.42s，这一帧差不多在弧顶
 	await _shot("shots/2d_butter_fly.png")
-	await create_timer(0.35).timeout
+	await create_timer(0.45).timeout        # 0.65s > 0.42 飞行 + 0.12 落定
 	await _shot("shots/2d_butter_stick.png")
+
+	# 黄油化掉：围困被消费的那一刻 —— 抖两下 → 压扁 → 淡出。三张连拍看手感。
+	var battle = g.match_flow.battle
+	ui.clear_item_marks()
+	if battle != null:
+		battle.skip_next = [false, false]
+		battle.skip_next[Rules.AI] = true   ## 围困还生效，标记才留得住（否则 _sync_butter 秒清）
+	await ui.play_item(Rules.BUTTER, Rules.PLAYER)
+	await create_timer(0.2).timeout
+	await _shot("shots/2d_butter_melt_a.png")      # 糊在耳朵上，还没动
+	if battle != null:
+		battle.skip_next = [false, false]
+	ui.play_butter_melt(Rules.AI)                  ## 不 await：要拍中间那两拍
+	await create_timer(0.16).timeout
+	await _shot("shots/2d_butter_melt_b.png")      # 抖起来
+	await create_timer(0.20).timeout
+	await _shot("shots/2d_butter_melt_c.png")      # 压成一片、淡出路
+	await create_timer(0.45).timeout
+
+	# 日志面板：只记决策流水，一行一件事。这里铺满 12 行（= LOG_MAX），
+	# 顺便验证加高后的面板放得下、不溢出。
+	ui.clear_log()
+	for line in [
+		"第 1 局 · 双方 3 点生命",
+		"装填 5 · 新鲜 3 / 过期 2",
+		"你用【手套】→ 过期",
+		"你 → 猫 · 过期 −1（猫 2/3）",
+		"猫用【纸巾】· 下一枪 2",
+		"猫 → 你 · 新鲜（空）",
+		"你用【黄油】",
+		"猫被黄油围住 · 跳过回合",
+		"你用【大红叉拒绝】· 弹出过期",
+		"猫 → 你 · 过期 −1（你 1/3）",
+		"猫用【手套】（你看不见）",
+		"你 自射 · 新鲜（空）",
+	]:
+		ui.push_log(str(line))
+	ui.toggle_log()
+	await create_timer(0.2).timeout
+	await _shot("shots/2d_log.png")
 
 	quit(0)
 
