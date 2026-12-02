@@ -94,6 +94,7 @@ func _load() -> void:
 	var stage := Loader.draw_stage(rng, warehouse, chamber_min(), chamber_max())
 	chamber = stage.chamber
 	chamber_index = 0
+	skip_next = [false, false]      ## 黄油只买到这一个弹匣里的一个回合，重装即解围
 	_reset_knowledge()
 	state = Rules.State.LOAD
 	state_changed.emit(state)

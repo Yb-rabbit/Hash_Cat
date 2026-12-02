@@ -359,6 +359,19 @@ func _test_items() -> void:
 	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "黄油：对方整个回合被跳过")
 	_check(b.skip_next[Rules.AI] == false, "黄油标记被消耗")
 
+	# 黄油不跨弹匣：围住后把这一弹匣打空，重装时必须解围
+	# （否则「围住 → 打空 → 重装」会让对方在新弹匣的第一回合又被跳一次，一张黄油收两回合）
+	b = _new_battle(35, 4)
+	_pin(b, [0, 1])
+	b.items[Rules.PLAYER] = [Rules.BUTTER]
+	_check(b.use_item(Rules.BUTTER).ok, "黄油：围住对方")
+	_check(b.skip_next[Rules.AI], "黄油：围住标记已挂上")
+	b.request_shoot(Rules.Target.SELF)      ## 第 1 发新鲜自射 → 额外回合，围住标记还留着
+	_check(b.current == Rules.PLAYER and b.skip_next[Rules.AI], "黄油：自射新鲜不消耗围住标记")
+	_check(bool(b.request_shoot(Rules.Target.SELF).get("reloaded", false)), "打空弹匣触发重装")
+	_check(b.skip_next[Rules.PLAYER] == false and b.skip_next[Rules.AI] == false, "黄油不跨弹匣：重装即解围")
+	_check(b.current == Rules.AI and b.state == Rules.State.ACTION_SELECT, "重装后的先手没有被残留标记跳掉")
+
 	# 手套：看当前这一条
 	b = _new_battle(34, 4)
 	_pin(b, [1, 0, 0])

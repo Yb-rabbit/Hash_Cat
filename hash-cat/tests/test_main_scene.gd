@@ -83,13 +83,18 @@ func _run() -> void:
 	var dot_bg := func(idx: int) -> Color:
 		var sb := (g.ui._dots[idx] as Panel).get_theme_stylebox("panel") as StyleBoxFlat
 		return sb.bg_color
+	var dot_sb := func(idx: int) -> StyleBoxFlat:
+		return (g.ui._dots[idx] as Panel).get_theme_stylebox("panel") as StyleBoxFlat
 	b.known_pos = [{}, {}]
 	b.knows_current[Rules.PLAYER] = true
 	b.known_suit[Rules.PLAYER] = int(b.chamber[cur])
 	g.ui.render(b, g.match_flow.score, g.match_flow.round_index, g.match_flow.rules.rounds)
 	_check(not dot_bg.call(cur).is_equal_approx(unknown_bg), "手套：当前这一条被点亮")
+	_check(dot_bg.call(cur).v > unknown_bg.v + 0.1, "手套：点亮的那一条底色明显亮于未知条")
+	_check(dot_sb.call(cur).shadow_size > 0, "手套：点亮的那一条带外发光")
 	if cur + 1 < b.chamber.size():
 		_check(dot_bg.call(cur + 1).is_equal_approx(unknown_bg), "手套：下一条仍是未知色（不是整排透视）")
+		_check(dot_sb.call(cur + 1).shadow_size == 0, "手套：没看的那一条不发光")
 
 	b.knows_current = [false, false]
 	b.known_suit = [-1, -1]
@@ -293,6 +298,61 @@ func _run() -> void:
 	_check(g.ui._item_buttons[0][0].disabled, "已加伤时纸巾格置灰")
 	g._refresh()
 	_check(g.ui._pill_label.text == "你的回合", "用牌不消耗行动权，pill 仍是你的回合")
+
+	# 用牌标识：形状 / 贴哪 / 常驻 / 开枪清账（挂在猫身上，不占 ui 的临时节点）
+	g.ui.clear_item_marks()
+	g.ui.anim = false                      # 先只查几何，不演
+	var cat_p: Control = g.ui.cat_player
+	var cat_a: Control = g.ui.cat_ai
+	var kids_p := cat_p.get_child_count()
+	var kids_a := cat_a.get_child_count()
+	var m_tissue: Control = g.ui._spawn_mark(Rules.TISSUE, Rules.PLAYER)
+	_check(m_tissue != null and m_tissue.size.y > m_tissue.size.x, "纸巾：白色竖条")
+	_check(m_tissue != null and m_tissue.position.x + m_tissue.size.x * 0.5 > 115.0
+		and m_tissue.position.y + m_tissue.size.y * 0.5 > 104.0, "纸巾：贴在猫头右下角")
+	var m_gum: Control = g.ui._spawn_mark(Rules.GUM, Rules.PLAYER)
+	_check(m_gum.size.x > m_gum.size.y, "口香糖：浅绿横条")
+	var c_tissue := m_tissue.position + m_tissue.size * 0.5
+	var c_gum := m_gum.position + m_gum.size * 0.5
+	_check(c_tissue.distance_to(c_gum) < 2.0, "口香糖：叠在纸巾的同一个位置")
+	var m_gloves: Control = g.ui._spawn_mark(Rules.GLOVES, Rules.PLAYER)
+	_check(str(m_gloves.get_meta("shape")) == "hex", "手套：六边形")
+	var c_gloves := m_gloves.position + m_gloves.size * 0.5
+	_check(absf(c_gloves.x - 115.0) < 2.0 and c_gloves.y >= 164.0, "手套：在猫头正下方")
+	var m_butter: Control = g.ui._spawn_mark(Rules.BUTTER, Rules.AI)
+	_check(m_butter != null and m_butter.get_parent() == cat_a, "黄油：贴的是对方那只")
+	var c_butter := m_butter.position + m_butter.size * 0.5
+	_check(c_butter.x < 100.0 and c_butter.y < 70.0, "黄油：贴在左上角耳朵处")
+	_check(g.ui._mark_spec(Rules.RED_CROSS).is_empty(), "大红叉 / 耳机 / 火腿肠暂时不贴标识")
+	for m in [m_tissue, m_gum, m_gloves, m_butter]:
+		(m as Node).queue_free()
+	await process_frame
+	await process_frame
+	_check(cat_p.get_child_count() == kids_p and cat_a.get_child_count() == kids_a, "标识查完就回收（不留节点）")
+
+	# 演一遍：纸巾常驻自己、黄油飞到对方；开枪那一刻两边一起清账
+	g.ui.anim = true
+	g.ui.hold_sec = 0.0
+	var p_pos := cat_p.position
+	var a_pos := cat_a.position
+	await g.ui.play_item(Rules.TISSUE, Rules.PLAYER)
+	_check(g.ui.mark_count(Rules.PLAYER) == 1, "纸巾：演完常驻在自己身上")
+	_check(cat_p.get_node_or_null("ItemMark") != null, "常驻标识能按名字找到")
+	await g.ui.play_item(Rules.BUTTER, Rules.PLAYER)
+	_check(g.ui.mark_count(Rules.AI) == 1, "黄油：飞过去贴在对方身上")
+	_check(g.ui.mark_count(Rules.PLAYER) == 1, "纸巾没被黄油的落地冲掉")
+	_check(cat_p.position == p_pos and cat_a.position == a_pos, "演完两只猫都回到原位（托起 / 歪头都收干净）")
+	g.ui.clear_item_marks()
+	await process_frame
+	_check(g.ui.mark_count(Rules.PLAYER) == 0 and g.ui.mark_count(Rules.AI) == 0, "开枪清账：两边标识一起收走")
+	_check(cat_p.get_child_count() == kids_p and cat_a.get_child_count() == kids_a, "清账后猫身上不留节点")
+
+	g.ui.anim = false
+	await g.ui.play_item(Rules.TISSUE, Rules.PLAYER)
+	await g.ui.play_item(Rules.BUTTER, Rules.PLAYER)
+	await process_frame
+	_check(g.ui.mark_count(Rules.PLAYER) == 0 and cat_p.get_child_count() == kids_p, "anim 关闭时不贴标识")
+	_check(not g.ui._ammo_label.text.contains("新鲜"), "枪膛只写剩余数，不再罗列配比")
 
 	# 局终 pill
 	b.state = Rules.State.ROUND_OVER

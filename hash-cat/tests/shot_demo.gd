@@ -41,7 +41,34 @@ func _run() -> void:
 	g.ui.set_busy(false)
 	g._refresh()
 
+	# 用牌标识全家福：四种记号同时贴在两只猫身上（给 3D 版当参考）
+	ui.clear_item_marks()
+	var family: Array = []
+	for pair in [[Rules.TISSUE, Rules.PLAYER], [Rules.GUM, Rules.PLAYER],
+			[Rules.GLOVES, Rules.PLAYER], [Rules.BUTTER, Rules.AI]]:
+		var mark = ui._spawn_mark(str(pair[0]), int(pair[1]))
+		if mark != null:
+			mark.modulate.a = 1.0
+			mark.scale = Vector2.ONE
+			family.append(mark)
+	await create_timer(0.2).timeout
+	await _shot("shots/2d_marks.png")
+	for m in family:
+		(m as Node).queue_free()
+
+	# 黄油：飞过去的那一帧 + 贴在对方耳朵上的结果
+	ui.clear_item_marks()
+	_probe_item(ui, Rules.BUTTER)
+	await create_timer(0.20).timeout
+	await _shot("shots/2d_butter_fly.png")
+	await create_timer(0.35).timeout
+	await _shot("shots/2d_butter_stick.png")
+
 	quit(0)
+
+## 后台跑一次用牌演出（不 await），好在飞行途中截帧。
+func _probe_item(ui, id: String) -> void:
+	await ui.play_item(id, Rules.PLAYER)
 
 func _shot(path: String) -> void:
 	await process_frame

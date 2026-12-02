@@ -33,6 +33,14 @@ const RETICLE_LIFT := 14.0   ## 准星中心比猫身中心高一点（对准脸
 const RETICLE_TICK := 18.0   ## 准星四根刻度的长度
 const RETICLE_GAP := 30.0    ## 刻度起始位置在环外多远（内收动画的起点）
 
+# 用牌标识（贴在猫身上的小记号：纸巾 / 手套 / 口香糖 / 黄油）
+const MARK_IN := 0.14        ## 标识出现（滑入 / 升起 / 拍下）
+const MARK_HOLD := 0.18      ## 停在位，让人看清
+const MARK_OUT := 0.14       ## 一次性标识收走（手套）
+const MARK_SHAKE_T := 0.30   ## 口香糖：整只猫歪着头抖一下
+const BUTTER_FLY := 0.17     ## 黄油：抛物线的一程（升 / 落各一程）
+
+
 var cat_player: CatView
 var cat_ai: CatView
 
@@ -40,7 +48,6 @@ var _round_label: Label
 var _pill_panel: Panel
 var _pill_label: Label
 var _ammo_label: Label
-var _legend_label: Label
 var _notice_label: Label
 var _tell_label: Label
 
@@ -50,7 +57,6 @@ var _dot_count := -1
 
 var _hp_rows: Array = []
 var _hp_cells: Array = [[], []]
-var _hp_text: Array = []
 var _hp_max_shown := -1
 
 var _item_buttons: Array = [[], []]
@@ -79,6 +85,7 @@ var _busy_override := false      ## 演出期间锁住输入，pill 淡化（有
 var _busy_text := ""
 var _reticle: Control = null     ## 本回合的准星：瞄准时锁上目标，命中那一拍收走
 var _chips: Array = []           ## 装填时两堆薄荷的临时节点
+var _marks: Array = [[], []]     ## 身上的用牌标识（side → 常驻节点），开枪那一刻清账
 var _holding := false            ## 正停在「让人看清」的那一拍上
 var _skip := false               ## 这一拍被玩家按掉了
 
@@ -133,9 +140,6 @@ func _build_hp_rows() -> void:
 	add_child(row_ai)
 	_hp_rows.append(row_ai)
 
-	_hp_text.append(_make_label(Vector2(78, 328), Vector2(220, 22), 14, HORIZONTAL_ALIGNMENT_LEFT))
-	_hp_text.append(_make_label(Vector2(982, 328), Vector2(220, 22), 14, HORIZONTAL_ALIGNMENT_RIGHT))
-
 func _build_dots() -> void:
 	_dot_row = HBoxContainer.new()
 	_dot_row.position = Vector2(400, 128)
@@ -144,11 +148,7 @@ func _build_dots() -> void:
 	_dot_row.add_theme_constant_override("separation", 10)
 	add_child(_dot_row)
 
-	_legend_label = _make_label(Vector2(400, 158), Vector2(480, 20), 12, HORIZONTAL_ALIGNMENT_CENTER)
-	_legend_label.text = "实心＝过期　空心＝新鲜　金圈＝当前　灰＝未知"
-	_legend_label.add_theme_color_override("font_color", Color(0.52, 0.54, 0.60))
-
-	_ammo_label = _make_label(Vector2(400, 182), Vector2(480, 24), 16, HORIZONTAL_ALIGNMENT_CENTER)
+	_ammo_label = _make_label(Vector2(400, 158), Vector2(480, 24), 16, HORIZONTAL_ALIGNMENT_CENTER)
 	_ammo_label.add_theme_color_override("font_color", Color(0.72, 0.72, 0.78))
 	_ammo_label.text = "剩 0"
 
@@ -161,12 +161,6 @@ func _build_dots() -> void:
 	_tell_label.add_theme_color_override("font_color", Color(0.74, 0.70, 0.62))
 func _build_items() -> void:
 	_slot_ids = [[], []]
-	var cap := _make_label(Vector2(24, 424), Vector2(220, 20), 14, HORIZONTAL_ALIGNMENT_LEFT)
-	cap.text = "你的牌"
-	cap.add_theme_color_override("font_color", Color(0.60, 0.62, 0.68))
-	var cap_ai := _make_label(Vector2(928, 424), Vector2(328, 20), 14, HORIZONTAL_ALIGNMENT_RIGHT)
-	cap_ai.text = "它的牌"
-	cap_ai.add_theme_color_override("font_color", Color(0.60, 0.62, 0.68))
 	for side in 2:
 		for i in Rules.ITEM_CAP:
 			var col := i % 4
@@ -298,7 +292,7 @@ func render(battle: Battle, score: Array, round_index: int, rounds := Rules.ROUN
 		_round_label.text = "第 %d 轮　%d : %d" % [round_index, int(score[0]), int(score[1])]
 	_render_pill(battle)
 	var info := battle.stage_info()
-	_ammo_label.text = "剩 %d　新鲜 %d · 过期 %d" % [int(info.total), int(info.fresh), int(info.expired)]
+	_ammo_label.text = "剩 %d" % int(info.total)      # 配比交给圆点去数，别再写一行说明书
 	_render_hp(battle)
 	_render_dots(battle)
 	_render_items(battle)
@@ -352,7 +346,6 @@ func _render_hp(battle: Battle) -> void:
 			var bg := accent if alive else Color(0.15, 0.15, 0.18)
 			var border := accent.lightened(0.25) if alive else Color(0.30, 0.30, 0.34)
 			cell.add_theme_stylebox_override("panel", _flat(bg, border, 2))
-		_hp_text[side].text = "%d / %d" % [hp, battle.hp_max]
 
 ## 玩家对这一条「确实知道」的真假；-1 = 不知道。
 ## 手套 / 火腿肠只对**当前这一条**有效，耳机只对**具体下标**有效 ——
@@ -374,15 +367,16 @@ func _render_dots(battle: Battle) -> void:
 		var known := _known_suit(battle, i)
 		var knows := known >= 0
 		var expired := (known if knows else int(battle.chamber[i])) == Rules.Suit.EXPIRED
+		## 未揭示保持暗底：手套只点亮「该亮的那一条」，不要整排亮起来（那会像持续视野）
 		var bg := Color(0.16, 0.16, 0.19)
 		var border := Color(0.36, 0.36, 0.42)
 		if fired or knows:
 			if expired:
-				bg = Color(0.56, 0.20, 0.20)
-				border = Color(0.70, 0.28, 0.28)
+				bg = Color(0.62, 0.19, 0.19)
+				border = Color(0.82, 0.30, 0.30)
 			else:
-				bg = Color(0.16, 0.20, 0.26)
-				border = Color(0.46, 0.58, 0.74)
+				bg = Color(0.15, 0.23, 0.33)
+				border = Color(0.50, 0.68, 0.92)
 		if is_current:
 			border = Color(0.95, 0.78, 0.35)
 		if fired:
@@ -390,6 +384,11 @@ func _render_dots(battle: Battle) -> void:
 			border = border.darkened(0.40)
 		var sb := _flat(bg, border, 3 if is_current else 2)
 		sb.set_corner_radius_all(11)
+		if knows and not fired:
+			## 已知：同一格加一层同色外发光（纯样式，不动 tween / pulse / reveal）。
+			## 暗底上「被填色 + 发光」一眼可辨，其它格子仍是暗的。
+			sb.shadow_color = Color(0.98, 0.34, 0.34, 0.42) if expired else Color(0.46, 0.74, 1.0, 0.42)
+			sb.shadow_size = 5
 		panel.add_theme_stylebox_override("panel", sb)
 	if not anim:      # 无动画时兜底：别让圆点停在半透明 / 放大态
 		for dot in _dots:
@@ -592,10 +591,8 @@ func _suit_layer(box: Vector2, suit: int, width: int, filled := false) -> Panel:
 ## 两堆各自成组，不按真实排列铺开，所以不会泄露顺序。
 func play_load(total: int, fresh: int, expired: int) -> void:
 	_dots_alpha(0.0)
-	_legend_label.modulate.a = 0.2      # 封存期间图例压暗，别和分堆抢注意力
 	if not anim or (total <= 0 and fresh <= 0 and expired <= 0):
 		_dots_alpha(1.0)
-		_legend_label.modulate.a = 1.0
 		await get_tree().process_frame
 		return
 
@@ -623,7 +620,6 @@ func play_load(total: int, fresh: int, expired: int) -> void:
 	_chips = []
 
 	await _drop_dots()
-	_legend_label.modulate.a = 1.0
 
 func _chip_group(row: Control, text: String, count: int, bg: Color, border: Color) -> void:
 	if count <= 0:
@@ -781,6 +777,7 @@ func _clear_cat_focus() -> void:
 ## ③④⑤ 开火：子弹飞过去 → 命中环 + 抖动 → 掉血飘字。只回放结果，不碰战局。
 ## damage == 0（空包弹）走轻描版：只有命中环和灰色「空」，不闪红、不扣格。
 func play_shot(actor: int, victim: int, suit: int, damage: int, hp_after: int) -> void:
+	clear_item_marks()                                    # 开枪＝结这一回合的账：身上的用牌标识一起收走
 	if not anim:
 		_drop_reticle()
 		await get_tree().process_frame
@@ -862,7 +859,6 @@ func play_damage(side: int, damage: int, hp_after: int) -> void:
 		flashed.append(cell)
 		var rect := cell.get_global_rect()
 		at = rect.position - global_position + Vector2(rect.size.x * 0.5 - 40.0, -30.0)
-	_hp_text[side].text = "%d / %d" % [hp_after, cells.size()]     # 数字跟格子一起变，别等 _refresh
 	await _float_text(at, "-%d" % damage, Color(0.92, 0.36, 0.34))
 	for node in flashed:                 # 复原，别把半截动画留给下一次 render
 		var panel: Panel = node
@@ -931,6 +927,191 @@ func _pulse_one(dot: Panel) -> void:
 	tw.tween_property(layer, "modulate:a", 1.0, PULSE_T * 0.45)
 	tw.tween_property(layer, "modulate:a", 0.0, PULSE_T * 0.55)
 	tw.tween_callback(layer.queue_free)
+
+# ---------------------------------------------------------------- 用牌标识
+
+## 用牌标识：在「该贴的那只猫」身上贴一枚小记号，只做视觉提示，读写不到战局。
+## 纸巾 / 口香糖贴自己、常驻到开枪；手套从下方托起猫头后消失；
+## 黄油从自己这边抛过去贴在对方左耳上，同样常驻到开枪。
+## 坐标是 CatView 本地系：size 230×210，猫头圆心 (115,104)，半径 66，左耳中心 (71,48)。
+## 没列的道具（大红叉 / 耳机 / 火腿肠）不贴 —— 以后要加，在这儿加一条就够。
+func _mark_spec(id: String) -> Dictionary:
+	match id:
+		Rules.TISSUE:
+			return {"shape": "rect", "pos": Vector2(161, 150), "size": Vector2(11, 30), "rot": -14.0,
+				"bg": Color(0.96, 0.96, 0.94), "border": Color(0.72, 0.74, 0.78),
+				"from": Vector2(24, 0), "stay": true}
+		Rules.GLOVES:
+			return {"shape": "hex", "pos": Vector2(115, 164), "size": Vector2(24, 24), "rot": 0.0,
+				"bg": Color(0.34, 0.84, 0.90), "border": Color(0.72, 0.96, 1.0),
+				"from": Vector2(0, 18), "stay": false}
+		Rules.GUM:
+			return {"shape": "rect", "pos": Vector2(161, 150), "size": Vector2(30, 11), "rot": 0.0,
+				"bg": Color(0.66, 0.88, 0.58), "border": Color(0.42, 0.66, 0.36),
+				"from": Vector2(0, -12), "stay": true}
+		Rules.BUTTER:
+			return {"shape": "rect", "pos": Vector2(70, 44), "size": Vector2(16, 12), "rot": -20.0,
+				"bg": Color(0.98, 0.84, 0.32), "border": Color(0.74, 0.56, 0.14),
+				"from": Vector2(0, -20), "stay": true}
+	return {}
+
+## 尖角朝上的正六边形：Polygon2D 填色 + Line2D 闭合描边（CatView 画耳朵 / 身体也是这一套）。
+func _hex_shape(box: Vector2, bg: Color, border: Color) -> Node2D:
+	var r := box.x * 0.5
+	var c := box * 0.5
+	var pts := PackedVector2Array()
+	for i in 6:
+		var a := -PI * 0.5 + TAU * float(i) / 6.0
+		pts.append(c + Vector2(cos(a), sin(a)) * r)
+	var poly := Polygon2D.new()
+	poly.polygon = pts
+	poly.color = bg
+	var line := Line2D.new()
+	line.points = pts
+	line.closed = true
+	line.width = 2.0
+	line.default_color = border
+	var node := Node2D.new()
+	node.add_child(poly)
+	node.add_child(line)
+	return node
+
+## 只建不演：把标识挂到猫身上并返回（名字固定 "ItemMark"，测试可以直接查几何）。
+func _spawn_mark(id: String, side: int) -> Control:
+	var spec := _mark_spec(id)
+	if spec.is_empty():
+		return null
+	var box: Vector2 = spec.size
+	var node := Control.new()
+	node.name = "ItemMark"
+	node.size = box
+	node.pivot_offset = box * 0.5
+	node.position = spec.pos - box * 0.5
+	node.rotation_degrees = float(spec.rot)
+	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	node.set_meta("item_id", id)
+	node.set_meta("shape", str(spec.shape))
+	node.set_meta("stay", bool(spec.stay))
+	if str(spec.shape) == "hex":
+		node.add_child(_hex_shape(box, spec.bg, spec.border))
+	else:
+		var panel := Panel.new()
+		panel.size = box
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb := _flat(spec.bg, spec.border, 2)
+		sb.set_corner_radius_all(2)
+		panel.add_theme_stylebox_override("panel", sb)
+		node.add_child(panel)
+	var cat: Control = cat_player if side == Rules.PLAYER else cat_ai
+	cat.add_child(node)
+	return node
+
+## 用牌演出入口。anim 关掉时只等一帧，不建节点、不动猫的位置与角度（headless / autoplay 不受影响）。
+func play_item(id: String, side: int) -> void:
+	if not anim or _mark_spec(id).is_empty():
+		await get_tree().process_frame
+		return
+	if id == Rules.BUTTER:
+		await _fly_butter(side)      # 黄油是丢过去的，贴的是对面那只
+		return
+	await _pop_mark(id, side)
+
+## 贴在自己身上：滑入 / 升起 / 拍下 → 停一拍 →（手套收走；其余常驻到开枪）。
+func _pop_mark(id: String, side: int) -> void:
+	var spec := _mark_spec(id)
+	var cat: Control = cat_player if side == Rules.PLAYER else cat_ai
+	var pos_base := cat.position
+	var pivot_base := cat.pivot_offset
+	var mark := _spawn_mark(id, side)
+	if mark == null:
+		await get_tree().process_frame
+		return
+	var rest := mark.position
+	mark.position = rest + Vector2(spec.from)
+	mark.modulate.a = 0.0
+	mark.scale = Vector2(0.7, 0.7) if str(spec.shape) == "hex" else Vector2(0.5, 0.5)
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(mark, "position", rest, MARK_IN).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mark, "scale", Vector2.ONE, MARK_IN)
+	tw.tween_property(mark, "modulate:a", 1.0, MARK_IN * 0.7)
+	if id == Rules.GLOVES:                      # 六边形升起来时顺手把猫头托一下
+		var lift := create_tween()
+		lift.tween_property(cat, "position:y", pos_base.y - 5.0, MARK_IN)
+		lift.tween_property(cat, "position:y", pos_base.y, MARK_OUT)
+	if id == Rules.GUM:                         # 整只猫歪着头抖（绕猫头中心，不然像翻跟头）
+		cat.pivot_offset = Vector2(cat.size.x * 0.5, 104.0)
+		var shake := create_tween()
+		shake.tween_property(cat, "rotation_degrees", -6.0, MARK_SHAKE_T * 0.25)
+		shake.tween_property(cat, "rotation_degrees", 5.0, MARK_SHAKE_T * 0.25)
+		shake.tween_property(cat, "rotation_degrees", -2.0, MARK_SHAKE_T * 0.25)
+		shake.tween_property(cat, "rotation_degrees", 0.0, MARK_SHAKE_T * 0.25)
+	await _tick(MARK_IN + MARK_HOLD)
+	cat.position = pos_base                     # 托起 / 抖动之后必须回位，别留半截
+	cat.rotation_degrees = 0.0
+	cat.pivot_offset = pivot_base
+	if bool(spec.stay):
+		_marks[side].append(mark)               # 常驻到开枪
+		return
+	var out := create_tween()
+	out.tween_property(mark, "modulate:a", 0.0, MARK_OUT)
+	await _tick(MARK_OUT)
+	_drop_mark(mark)
+
+## 黄油：从使用者这边抛到对方左耳（两段抛物线 + 自转），落地后贴在对方身上常驻到开枪。
+func _fly_butter(actor: int) -> void:
+	var other := 1 - actor
+	var from := _cat_center(actor) + Vector2(0, 16)
+	var to_cat: Control = cat_player if other == Rules.PLAYER else cat_ai
+	var to := to_cat.position + Vector2(_mark_spec(Rules.BUTTER).pos)      # 落点就跟贴纸位置对齐，别手写两份
+	var half := Vector2(8, 6)
+	var wad := Panel.new()
+	wad.size = half * 2.0
+	wad.pivot_offset = half
+	wad.position = from - half
+	wad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := _flat(Color(0.98, 0.84, 0.32), Color(0.74, 0.56, 0.14), 2)
+	sb.set_corner_radius_all(3)
+	wad.add_theme_stylebox_override("panel", sb)
+	add_child(wad)
+	var mid := from.lerp(to, 0.5) + Vector2(0, -30)
+	var tw := create_tween()
+	tw.tween_property(wad, "position", mid - half, BUTTER_FLY).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(wad, "rotation", PI, BUTTER_FLY)
+	tw.tween_property(wad, "position", to - half, BUTTER_FLY).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(wad, "rotation", TAU * 1.5, BUTTER_FLY)
+	tw.parallel().tween_property(wad, "scale", Vector2(0.82, 0.82), BUTTER_FLY)
+	await _tick(BUTTER_FLY * 2.0)
+	wad.queue_free()
+	var mark := _spawn_mark(Rules.BUTTER, other)
+	if mark == null:
+		return
+	mark.modulate.a = 0.0
+	var settle := create_tween()
+	settle.tween_property(mark, "modulate:a", 1.0, 0.10)
+	await _tick(0.10)
+	_marks[other].append(mark)       # 常驻在对方身上，直到某一方开枪
+
+## 开枪那一刻把两边身上的用牌标识一起收走：纸巾开完枪失效、黄油就此解围、口香糖的痕也到此为止。
+func clear_item_marks(side := -1) -> void:
+	var sides: Array = [Rules.PLAYER, Rules.AI] if side < 0 else [side]
+	for s in sides:
+		for node in _marks[int(s)]:
+			_drop_mark(node)
+		_marks[int(s)] = []
+
+## 身上还贴着几枚标识（测试用）。
+func mark_count(side: int) -> int:
+	if side < 0 or side >= _marks.size():
+		return 0
+	return _marks[side].size()
+
+## 立即脱离树再 free（和 _drop_reticle 同一套，免得同帧重建时新旧节点撞名）。
+func _drop_mark(node: Node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if node.get_parent() != null:
+		node.get_parent().remove_child(node)
+	node.queue_free()
 
 # ---------------------------------------------------------------- 控件工厂 / 输入
 

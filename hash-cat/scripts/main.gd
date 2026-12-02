@@ -167,6 +167,11 @@ func _on_item(id: String) -> void:
 	ui.set_player_emotion("tsundere")
 	ui.set_busy(true, "用牌")
 
+	# 先在猫身上贴标识（纸巾 / 手套 / 口香糖贴自己，黄油飞过去贴对方）
+	await ui.play_item(id, Rules.PLAYER)
+	if gen != _gen:
+		return
+
 	# 大红叉：先把「弹出这一条」演出来（要在 refresh 之前取位置，圆点可能被重建）
 	if bool(res.get("ejected", false)):
 		await ui.play_eject(idx_before, int(res.get("suit", -1)))
@@ -237,6 +242,10 @@ func _ai_turn_loop() -> void:
 			if not bool(used.get("ok", false)):
 				b.request_shoot(Rules.Target.ENEMY)
 			ui.set_busy(true, "它用牌")
+			if bool(used.get("ok", false)):
+				await ui.play_item(str(decision.item), Rules.AI)
+				if gen != _gen:
+					return
 			if bool(used.get("ejected", false)):
 				await ui.play_eject(idx_before, int(used.get("suit", -1)))
 				if gen != _gen:
