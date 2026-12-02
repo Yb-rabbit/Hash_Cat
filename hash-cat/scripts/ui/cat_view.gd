@@ -3,7 +3,7 @@ extends Control
 ## 纯几何猫：Polygon2D 圆身 + 双三角耳 + Label 眼睛 + Label 名字。
 ## 表情只用即时属性切换（顶点/旋转/文字/颜色），不使用 Tween / AnimationPlayer。
 
-const BODY_RADIUS := 76.0
+const BODY_RADIUS := 66.0
 
 var display_name := "猫"
 var body_color := Color(0.95, 0.62, 0.32)
@@ -34,7 +34,7 @@ func _ready() -> void:
 	set_emotion(emotion)
 
 func _build() -> void:
-	var center := Vector2(size.x * 0.5, 126.0)
+	var center := Vector2(size.x * 0.5, 104.0)
 
 	_ear_l = Polygon2D.new()
 	_ear_l.polygon = PackedVector2Array([Vector2(-30, 22), Vector2(0, -50), Vector2(30, 22)])
@@ -66,7 +66,7 @@ func _build() -> void:
 	_name_label.position = Vector2(0, size.y - 30)
 	_name_label.size = Vector2(size.x, 30)
 	_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_name_label.add_theme_color_override("font_color", accent_color)
+	_name_label.add_theme_color_override("font_color", accent_color.lightened(0.5))
 	add_child(_name_label)
 
 	_apply_colors()
@@ -79,7 +79,7 @@ func _apply_colors() -> void:
 		_ear_r.color = accent_color
 	if _name_label:
 		_name_label.text = display_name
-		_name_label.add_theme_color_override("font_color", accent_color)
+		_name_label.add_theme_color_override("font_color", accent_color.lightened(0.5))
 
 func _circle_points(center: Vector2, radius: float, segments: int = 28) -> PackedVector2Array:
 	var pts := PackedVector2Array()

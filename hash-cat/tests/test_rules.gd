@@ -1,5 +1,6 @@
 extends SceneTree
-## headless 规则自检：godot --headless --path . --script res://tests/test_rules.gd
+## headless 规则自检（2D 版升级后）：
+## godot --headless --path . --script res://tests/test_rules.gd
 ## 退出码 0 = 全部通过。
 
 var fails := 0
@@ -7,25 +8,24 @@ var checks := 0
 var rng := RandomNumberGenerator.new()
 
 func _initialize() -> void:
-	rng.seed = 20261126
-	print("== 恶猫转盘 规则自检 ==")
+	rng.seed = 20261202
+	print("== 恶猫轮盘 2D 规则自检（恶魔轮盘基线）==")
 	_test_loader()
+	_test_hp_by_round()
+	_test_run_rules()
 	_test_settlement()
-	_test_round_hp_priority()
 	_test_reload_keeps_turn()
-	_test_peek_and_catnip()
-	_test_box_skip()
+	_test_items()
 	_test_item_limits()
-	_test_item_carry_and_reset()
-	_test_ai_turn_termination()
-	_test_ai_budget()
+	_test_ai_decisions()
 	_test_tell()
+	_test_match_flow()
 	_test_auto_play()
 	print("--------------------------------")
 	print("检查 %d 项，失败 %d 项" % [checks, fails])
 	quit(0 if fails == 0 else 1)
 
-# ---------------------------------------------------------------- 断言
+# ---------------------------------------------------------------- 断言 / 夹具
 
 func _check(cond: bool, label: String) -> void:
 	checks += 1
@@ -35,442 +35,595 @@ func _check(cond: bool, label: String) -> void:
 		fails += 1
 		printerr("  FAIL  " + label)
 
-func _new_battle(seed_value: int) -> Battle:
+func _new_battle(seed_value: int, hp_max := 4) -> Battle:
 	var gen := RandomNumberGenerator.new()
 	gen.seed = seed_value
-	var b := Battle.new(gen)
+	var b := Battle.new(gen, hp_max)
 	b.start()
 	return b
 
-## 把弹匣钉死成指定序列，便于断言结算表
-func _pin_chamber(b: Battle, chamber: Array) -> void:
+## 把枪膛钉死成指定序列（0 新鲜 / 1 过期），回到玩家行动、生命满、无道具状态干扰。
+func _pin(b: Battle, chamber: Array) -> void:
 	b.chamber = chamber.duplicate()
 	b.chamber_index = 0
 	b.knows_current = [false, false]
 	b.known_suit = [-1, -1]
+	b.known_pos = [{}, {}]
+	b.used_this_turn = [{}, {}]
+	b.skip_next = [false, false]
+	b.sawed = [false, false]
+	b.hp = [b.hp_max, b.hp_max]
 	b.state = Rules.State.ACTION_SELECT
 	b.current = Rules.PLAYER
-
-func _count_live(chamber: Array) -> int:
-	var n := 0
-	for s in chamber:
-		if s == Rules.Suit.LIVE:
-			n += 1
-	return n
 
 # ---------------------------------------------------------------- 装填
 
 func _test_loader() -> void:
-	print("[装填]")
+	print("[装填：2~8 条 / 必含新鲜与过期 / 不合规重抽]")
 	var gen := RandomNumberGenerator.new()
 	gen.seed = 7
+	var ok := true
+	var sizes := {}
+	for i in 300:
+		var pool := Loader.make_warehouse(gen)
+		var stage := Loader.draw_stage(gen, pool)
+		var chamber: Array = stage.chamber
+		sizes[chamber.size()] = true
+		if chamber.size() < Rules.CHAMBER_MIN or chamber.size() > Rules.CHAMBER_MAX:
+			ok = false
+			break
+		if not Loader.is_valid(chamber):
+			ok = false
+			break
+		if int(stage.fresh) + int(stage.expired) != chamber.size():
+			ok = false
+			break
+	_check(ok, "300 次装填都在 2~8 条之间且必含新鲜与过期")
+	_check(sizes.size() >= 5, "装填条数覆盖多个档位（%d 种）" % sizes.size())
+
+	# 仓库里只剩新鲜 → 必须重抽到合格（触发兜底）
+	var forced: Array = []
+	for i in 16:
+		forced.append(Rules.Suit.FRESH)
+	var stage2 := Loader.draw_stage(gen, forced)
+	_check(Loader.is_valid(stage2.chamber), "仓库只剩新鲜时也能凑出「至少一条过期」")
+	_check(int(stage2.redraws) > 0, "不合格样本触发了重抽（%d 次）" % int(stage2.redraws))
+
+	# 洗牌：同一次装填里顺序不是「先新鲜后过期」的固定排布
+	var ordered := true
 	for i in 50:
-		var chamber := Loader.build_chamber(gen)
-		if chamber.size() != Rules.CHAMBER_SIZE or _count_live(chamber) != Rules.LIVE_COUNT:
-			_check(false, "第 %d 次装填弹匣结构错误" % i)
-			return
-	_check(true, "50 次装填均为 6 发 / 2 实弹")
+		var stage3 := Loader.draw_stage(gen, Loader.make_warehouse(gen))
+		var first := int(stage3.chamber[0])
+		for j in range(1, stage3.chamber.size()):
+			if int(stage3.chamber[j]) != first:
+				ordered = false
+		if not ordered:
+			break
+	_check(not ordered, "装填顺序是洗过的（不是按类型排布）")
 
-	var res := Loader.draw_items(gen, Rules.ITEM_POOL, ["", "", "", "", ""], 3)
-	_check(res.added.size() == 1 and res.discarded == 2, "持有 5 件再抽 3 件：入包 1、丢弃 2")
-	var res2 := Loader.draw_items(gen, Rules.ITEM_POOL, ["", "", "", "", "", ""], 3)
-	_check(res2.added.size() == 0 and res2.discarded == 3, "持满 6 件再抽 3 件：全部丢弃")
-
+	# 道具抽取：2~4 张、上限 8
 	var items := [[], []]
 	Loader.refill(gen, items)
-	_check(items[0].size() >= Rules.RELOAD_MIN and items[0].size() <= Rules.RELOAD_MAX, "玩家首次装填得 2~3 件")
-	_check(items[1].size() >= Rules.RELOAD_MIN and items[1].size() <= Rules.RELOAD_MAX, "AI 首次装填得 2~3 件")
-	var ai_pool_ok := true
-	for id in items[1]:
-		if id == Rules.PEEK:
-			ai_pool_ok = false
-	_check(ai_pool_ok, "AI 抽池不含猫眼窥视（裁决 A5）")
+	_check(items[0].size() >= Rules.DRAW_MIN and items[0].size() <= Rules.DRAW_MAX, "玩家首发 2~4 张道具")
+	_check(items[1].size() >= Rules.DRAW_MIN and items[1].size() <= Rules.DRAW_MAX, "猫首发 2~4 张道具")
+	var seven: Array = []
+	for i in 7:
+		seven.append(Rules.GLOVES)
+	var res := Loader.draw_items(gen, Rules.ITEM_POOL, seven, 4)
+	_check(res.added.size() == 1 and int(res.discarded) == 3, "持有 7 张再抽 4 张：入包 1、丢弃 3（上限 8）")
+
+# ---------------------------------------------------------------- 每局生命
+
+func _test_hp_by_round() -> void:
+	print("[每局生命：2 或 3 / 4 / 6]")
+	_check(Rules.hp_max_for_round(1) == 2, "默认曲线第 1 局 2")
+	_check(Rules.hp_max_for_round(2) == 4, "默认曲线第 2 局 4")
+	_check(Rules.hp_max_for_round(3) == 6, "默认曲线第 3 局 6")
+	var gen := RandomNumberGenerator.new()
+	gen.seed = 5
+	var flow := MatchFlow.new(gen)
+	flow.start_match()
+	var first := flow.hp_max()
+	_check(flow.round_index == 1 and (first == 2 or first == 3),
+		"开局第 1 局、生命上限 2 或 3（实际 %d）" % first)
+	_check(flow.battle.hp_max == first, "对局血量 = MatchFlow 报的上限")
+	_check(flow.battle.hp[0] == first and flow.battle.hp[1] == first, "双方生命都回满且相等")
+	_check(flow.battle.current == Rules.PLAYER, "每局玩家先手（猫是后手，负责装填）")
+
+# ---------------------------------------------------------------- 规则层：模式 / 血量 / 道具阶梯
+
+func _test_run_rules() -> void:
+	print("[RunRules：经典 / 无尽 / 道具阶梯]")
+	var gen := RandomNumberGenerator.new()
+	gen.seed = 31
+
+	# 经典：开局就把三局血量排好
+	var classic := RunRules.classic()
+	classic.begin_run(gen)
+	var seq := classic.hp_sequence()
+	_check(seq.size() == 3, "经典开局就把三局血量排好")
+	_check(seq[0] == 2 or seq[0] == 3, "经典首局 2 或 3（实际 %d）" % seq[0])
+	_check(seq[1] == 4 and seq[2] == 6, "经典第 2/3 局固定 4 / 6")
+	_check(classic.next_hp_preview(1) == seq[1], "遮罩预告的「下一局上限」不是瞎猜")
+	_check(classic.next_hp_preview(3) == -1, "最后一局之后没有下一局预告")
+	_check(classic.rounds == 3 and classic.wins_needed == 3, "经典：三局、三局全胜才算通关")
+	_check(classic.reload_first == -1, "经典：换弹后沿用上一发结果")
+	_check(classic.draw_min(2) == 3 and classic.draw_max(2) == 5, "2 血局双方各多抽 1 张（3~5）")
+	_check(classic.draw_min(4) == 2 and classic.draw_max(4) == 4, "3 血以上仍是 2~4 张")
+	_check(classic.chamber_min(3) == 2 and classic.chamber_max(3) == 8, "经典装填始终 2~8")
+
+	# 经典首局两种血量都出现过
+	var seen := {}
+	for i in 200:
+		var r := RunRules.classic()
+		r.begin_run(gen)
+		seen[int(r.hp_sequence()[0])] = true
+	_check(seen.has(2) and seen.has(3), "200 场里首局 2 和 3 都出现过")
+
+	# 经典道具阶梯：4 → 5 → 7
+	_check(classic.items_for_round(1).size() == 4, "经典第 1 局只有 4 张道具")
+	_check(classic.items_for_round(2).size() == 5, "经典第 2 局解锁到 5 张")
+	_check(classic.items_for_round(3).size() == 7, "经典第 3 局全开 7 张")
+	var base_pool: Array = classic.items_for_round(1)
+	_check(base_pool.has(Rules.TISSUE) and base_pool.has(Rules.GLOVES)
+		and base_pool.has(Rules.GUM) and base_pool.has(Rules.BUTTER),
+		"基础四张 = 纸巾 / 手套 / 口香糖 / 黄油")
+	_check(not base_pool.has(Rules.RED_CROSS), "第 1 局还没有大红叉")
+	_check(classic.items_for_round(2).has(Rules.RED_CROSS)
+		and not classic.items_for_round(2).has(Rules.HEADPHONES), "第 2 局只加了大红叉")
+	_check(classic.items_for_round(3).has(Rules.SAUSAGE)
+		and classic.items_for_round(3).has(Rules.HEADPHONES), "第 3 局耳机与火腿肠都在")
+	var unlock: Array = Rules.ITEM_UNLOCK
+	_check(unlock[0] == Rules.RED_CROSS and unlock[1] == Rules.HEADPHONES
+		and unlock[2] == Rules.SAUSAGE, "解锁顺序：大红叉 → 耳机 → 火腿肠")
+
+	# 无尽：首轮 3、之后 2~5 游走、封顶 5
+	var egen := RandomNumberGenerator.new()
+	egen.seed = 41
+	var endless := RunRules.endless()
+	endless.begin_run(egen)
+	_check(endless.hp_for_round(1, egen) == 3, "无尽首轮 3 点生命")
+	_check(endless.rounds == -1 and endless.wins_needed == 0, "无尽：不限局数、没有通关条件")
+	_check(endless.reload_first == Rules.PLAYER, "无尽：每次装填后由玩家先手")
+	_check(endless.next_hp_preview(3) == -1, "无尽不预告下一轮血量")
+	_check(endless._walk_hp(2, egen) == 3, "2 血必定回升到 3（不会连着两轮 2）")
+
+	var walk := RunRules.endless()
+	walk.begin_run(egen)
+	var counts := {2: 0, 3: 0, 4: 0, 5: 0}
+	var total := 3000
+	var lo := 99
+	var hi := 0
+	for i in total:
+		var v := walk.hp_for_round(i + 1, egen)
+		counts[v] = int(counts.get(v, 0)) + 1
+		lo = mini(lo, v)
+		hi = maxi(hi, v)
+	_check(lo >= 2 and hi <= 5, "无尽血量恒在 2~5（实际 %d~%d）" % [lo, hi])
+	var share2 := float(counts[2]) / float(total)
+	_check(share2 >= 0.09 and share2 <= 0.20, "2 血长期占比约 1/7（实际 %.3f）" % share2)
+	_check(counts[2] <= counts[3] and counts[2] <= counts[4] and counts[2] <= counts[5],
+		"2 血是四种血量里出现最少的")
+
+	# 无尽道具阶梯与装填曲线
+	_check(endless.items_for_round(1).size() == 4, "无尽第 1 轮 4 张")
+	_check(endless.items_for_round(3).size() == 5, "无尽第 3 轮 5 张")
+	_check(endless.items_for_round(5).size() == 6, "无尽第 5 轮 6 张")
+	_check(endless.items_for_round(7).size() == 7, "无尽第 7 轮全开")
+	_check(endless.chamber_min(1) == 2 and endless.chamber_max(1) == 8, "无尽第 1 轮装填 2~8")
+	_check(endless.chamber_min(7) == 5, "无尽第 7 轮装填下限抬到 5")
+
+	# 同名上限：小池里不会堆成一片同名牌
+	var it := RandomNumberGenerator.new()
+	it.seed = 51
+	var bag: Array = []
+	var worst := 0
+	for i in 60:
+		var res := Loader.draw_items(it, Rules.ITEM_BASE, bag, 4)
+		for id in res.added:
+			bag.append(id)
+		for id in bag:
+			var n := 0
+			for other in bag:
+				if other == id:
+					n += 1
+			worst = maxi(worst, n)
+		if bag.size() >= Rules.ITEM_CAP - 1:
+			bag = []
+	_check(worst <= Rules.ITEM_SAME_CAP, "同名道具最多 %d 张（实测最多 %d 张）" % [Rules.ITEM_SAME_CAP, worst])
+
+	# 接线：Battle 真的按规则取血量 / 道具池 / 装填区间 / 换弹先手
+	var bgen := RandomNumberGenerator.new()
+	bgen.seed = 77
+	var eb := Battle.new(bgen)
+	eb.setup(RunRules.endless(), 5)
+	eb.start()
+	_check(eb.hp_max >= 2 and eb.hp_max <= 5, "无尽第 5 轮的血量在 2~5（实际 %d）" % eb.hp_max)
+	_check(eb.hp[0] == eb.hp_max and eb.hp[1] == eb.hp_max, "无尽双方同血、一起回满")
+	_check(eb.item_pool().size() == 6, "无尽第 5 轮道具池 6 张（实际 %d）" % eb.item_pool().size())
+	_check(eb.chamber_min() == 4, "无尽第 5 轮装填下限抬到 4")
+	_check(eb.chamber.size() >= eb.chamber_min() and eb.chamber.size() <= eb.chamber_max(),
+		"实际装填量落在本轮区间里（%d 条）" % eb.chamber.size())
+	_check(eb._reload_first(Rules.AI) == Rules.PLAYER, "无尽：换弹后由玩家先手（覆盖上一发结果）")
+
+	var cb := Battle.new(bgen)
+	var cr := RunRules.classic()
+	cr.begin_run(bgen)
+	cb.setup(cr, 1)
+	cb.start()
+	_check(cb.item_pool().size() == 4, "经典第 1 局的对局里只有 4 张道具池")
+	_check(cb.chamber_min() == Rules.CHAMBER_MIN and cb.chamber_max() == Rules.CHAMBER_MAX,
+		"经典装填区间仍是 2~8")
+	_check(cb._reload_first(Rules.AI) == Rules.AI, "经典：换弹后沿用上一发结果")
 
 # ---------------------------------------------------------------- 结算表
 
 func _test_settlement() -> void:
-	print("[结算表]")
-	var b := _new_battle(11)
-
-	_pin_chamber(b, [1, 0, 0, 0, 0, 0])
+	print("[四格结算表]")
+	var b := _new_battle(11, 4)
+	_pin(b, [1, 0, 0, 0])
 	b.request_shoot(Rules.Target.ENEMY)
-	_check(b.hp[Rules.AI] == 2 and b.hp[Rules.PLAYER] == 3, "实弹 × 哈对方：对方 -1")
-	_check(b.current == Rules.AI, "实弹 × 哈对方：换人")
+	_check(b.hp[Rules.AI] == 3 and b.hp[Rules.PLAYER] == 4, "过期 × 射对面：对方 -1")
+	_check(b.current == Rules.AI, "过期 × 射对面：换人")
 
-	b = _new_battle(12)
-	_pin_chamber(b, [1, 1, 0, 0, 0, 0])
+	b = _new_battle(12, 4)
+	_pin(b, [1, 0, 0, 0])
 	b.request_shoot(Rules.Target.SELF)
-	_check(b.hp[Rules.PLAYER] == 2 and b.hp[Rules.AI] == 3, "实弹 × 哈自己：自己 -1")
-	_check(b.current == Rules.AI, "实弹 × 哈自己：换人")
+	_check(b.hp[Rules.PLAYER] == 3 and b.hp[Rules.AI] == 4, "过期 × 射自己：自扣 1")
+	_check(b.current == Rules.AI, "过期 × 射自己：换人")
 
-	b = _new_battle(13)
-	_pin_chamber(b, [0, 1, 0, 0, 0, 0])
+	b = _new_battle(13, 4)
+	_pin(b, [0, 1, 0, 0])
 	b.request_shoot(Rules.Target.ENEMY)
-	_check(b.hp[Rules.PLAYER] == 3 and b.hp[Rules.AI] == 3, "虚弹 × 哈对方：不扣血")
-	_check(b.current == Rules.AI, "虚弹 × 哈对方：换人")
+	_check(b.hp[Rules.AI] == 4 and b.hp[Rules.PLAYER] == 4, "新鲜 × 射对面：不扣血")
+	_check(b.current == Rules.AI, "新鲜 × 射对面：换人")
 
-	b = _new_battle(14)
-	_pin_chamber(b, [0, 1, 0, 0, 0, 0])
+	b = _new_battle(14, 4)
+	_pin(b, [0, 1, 0, 0])
 	b.request_shoot(Rules.Target.SELF)
-	_check(b.hp[Rules.PLAYER] == 3 and b.hp[Rules.AI] == 3, "虚弹 × 哈自己：不扣血")
-	_check(b.current == Rules.PLAYER, "虚弹 × 哈自己：本方继续")
+	_check(b.hp[Rules.PLAYER] == 4 and b.hp[Rules.AI] == 4, "新鲜 × 射自己：不扣血")
+	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "新鲜 × 射自己：额外回合")
 
-# ---------------------------------------------------------------- 局终优先级
-
-func _test_round_hp_priority() -> void:
-	print("[局终判定]")
-	var b := _new_battle(21)
-	_pin_chamber(b, [1, 0, 0, 0, 0, 0])
-	b.hp = [3, 1]
+	# 局终：生命归零
+	b = _new_battle(15, 2)
+	_pin(b, [1, 0])
+	b.hp = [2, 1]
 	var res := b.request_shoot(Rules.Target.ENEMY)
-	_check(b.state == Rules.State.ROUND_OVER, "血 ≤ 0 立即局终")
-	_check(res.get("round_over", false) and res.result.winner == Rules.PLAYER, "对方死亡 → 玩家局分")
+	_check(b.state == Rules.State.ROUND_OVER, "生命 ≤ 0 立即局终")
+	_check(res.get("round_over", false) and int(res.result.winner) == Rules.PLAYER, "对方死亡 → 玩家拿下本局")
 
-	b = _new_battle(22)
-	_pin_chamber(b, [1, 1, 0, 0, 0, 0])
-	b.hp = [1, 3]
+	b = _new_battle(16, 2)
+	_pin(b, [1, 0])
+	b.hp[Rules.PLAYER] = 1
 	b.request_shoot(Rules.Target.SELF)
-	_check(b.state == Rules.State.ROUND_OVER, "自杀到 0 血同样局终")
-	_check(b.hp[Rules.PLAYER] == 0, "血量不为负数")
+	_check(b.state == Rules.State.ROUND_OVER and b.hp[Rules.PLAYER] == 0, "自射致死同样局终，且生命不为负")
 
 # ---------------------------------------------------------------- 重装 / 行动权
 
 func _test_reload_keeps_turn() -> void:
-	print("[重装与行动权]")
-	var b := _new_battle(31)
-	_pin_chamber(b, [0, 0, 0, 0, 0, 1])
-	b.chamber_index = 5
-	b.request_shoot(Rules.Target.ENEMY)
-	_check(b.chamber.size() == Rules.CHAMBER_SIZE and b.chamber_index == 0, "最后一发打空后重装")
-	_check(_count_live(b.chamber) == Rules.LIVE_COUNT, "重装弹匣仍为 2 实弹")
-	_check(b.current == Rules.AI and b.state == Rules.State.ACTION_SELECT, "实弹哈对方后弹空重装：行动权归对方")
-
-	b = _new_battle(32)
-	_pin_chamber(b, [0, 0, 0, 0, 0, 0])
-	b.chamber_index = 5
+	print("[弹尽重装与行动权]")
+	var b := _new_battle(21, 4)
+	_pin(b, [0])
 	b.request_shoot(Rules.Target.SELF)
-	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "虚弹哈自己后弹空重装：本方继续")
+	_check(b.chamber.size() >= Rules.CHAMBER_MIN and b.chamber_index == 0, "最后一条打空后重新装填")
+	_check(Loader.is_valid(b.chamber), "重装的薄荷仍然必含新鲜与过期")
+	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "新鲜自射后弹尽重装：本方继续")
 
-# ---------------------------------------------------------------- 窥视 / 猫薄荷
-
-func _test_peek_and_catnip() -> void:
-	print("[窥视与猫薄荷]")
-	var b := _new_battle(41)
-	_pin_chamber(b, [1, 0, 0, 0, 0, 0])
-	b.items[Rules.PLAYER] = [Rules.PEEK]
-	var res := b.use_item(Rules.PEEK)
-	_check(res.ok and b.knows_current[Rules.PLAYER] and b.known_suit[Rules.PLAYER] == Rules.Suit.LIVE, "窥视揭示当前弹真假")
-	_check(b.item_usable(Rules.PLAYER, Rules.PEEK).ok == false, "已窥视时窥视不可再用")
-	_check(b.items[Rules.PLAYER].size() == 0, "窥视消耗一件")
-
+	b = _new_battle(22, 4)
+	_pin(b, [0])
 	b.request_shoot(Rules.Target.ENEMY)
-	_check(b.knows_current[Rules.PLAYER] == false, "当前弹用掉后窥视信息作废（裁决 A4）")
+	_check(b.current == Rules.AI and b.state == Rules.State.ACTION_SELECT, "新鲜射敌后弹尽重装：行动权归对方")
 
-	b = _new_battle(42)
-	_pin_chamber(b, [1, 0, 0, 0, 0, 0])
-	b.items[Rules.PLAYER] = [Rules.CATNIP]
-	var before := b.live_remaining()
-	b.use_item(Rules.CATNIP)
-	_check(b.chamber_index == 1, "猫薄荷弹飞当前这一发")
-	_check(b.live_remaining() == before - 1, "猫薄荷后 P 分子分母同时 -1")
-	_check(b.state == Rules.State.ACTION_SELECT and b.current == Rules.PLAYER, "猫薄荷不消耗行动权")
+# ---------------------------------------------------------------- 七张道具
 
-	b = _new_battle(43)
-	_pin_chamber(b, [0])
-	b.items[Rules.PLAYER] = [Rules.CATNIP]
-	b.use_item(Rules.CATNIP)
-	_check(b.chamber.size() == Rules.CHAMBER_SIZE and b.chamber_index == 0, "最后一发被弹飞 → 直接重装")
-	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "重装后仍由本方行动")
+func _test_items() -> void:
+	print("[七张道具]")
+		# 纸巾（手锯）：下一枪 +1，打自己也一样，打完失效
+	var b := _new_battle(31, 6)
+	_pin(b, [1, 1, 0, 0])
+	b.items[Rules.PLAYER] = [Rules.TISSUE]
+	_check(b.use_item(Rules.TISSUE).ok, "纸巾可用")
+	_check(b.sawed[Rules.PLAYER] == true, "纸巾：下一枪进入加伤状态")
+	b.used_this_turn[Rules.PLAYER] = {}
+	_check(not b.item_usable(Rules.PLAYER, Rules.TISSUE).ok, "已加伤时纸巾禁用（不能叠加）")
+	b.request_shoot(Rules.Target.ENEMY)
+	_check(b.hp[Rules.AI] == 4, "打对面：过期 2 点（6 → 4）")
+	_check(b.sawed[Rules.PLAYER] == false, "开完这一枪，加伤失效")
 
-# ---------------------------------------------------------------- 纸箱扣
+	# 手锯对「打自己」同样生效
+	b = _new_battle(38, 6)
+	_pin(b, [1, 0, 0])
+	b.items[Rules.PLAYER] = [Rules.TISSUE]
+	b.use_item(Rules.TISSUE)
+	b.request_shoot(Rules.Target.SELF)
+	_check(b.hp[Rules.PLAYER] == 4, "打自己：过期同样扣 2 点（6 → 4）")
 
-func _test_box_skip() -> void:
-	print("[纸箱扣]")
-	var b := _new_battle(51)
-	_pin_chamber(b, [0, 1, 0, 0, 0, 0])
-	b.items[Rules.PLAYER] = [Rules.BOX]
-	b.use_item(Rules.BOX)
-	_check(b.skip_next[Rules.AI], "纸箱扣标记对手跳过")
+	# 风味口香糖
+	b = _new_battle(32, 4)
+	_pin(b, [0, 1, 0])
+	b.hp[Rules.PLAYER] = 2
+	b.items[Rules.PLAYER] = [Rules.GUM]
+	_check(b.use_item(Rules.GUM).ok, "口香糖可用")
+	_check(b.hp[Rules.PLAYER] == 3, "口香糖回 1 点生命")
+	b.used_this_turn[Rules.PLAYER] = {}
+	b.hp[Rules.PLAYER] = 4
+	b.items[Rules.PLAYER] = [Rules.GUM]
+	_check(not b.item_usable(Rules.PLAYER, Rules.GUM).ok, "满血时口香糖禁用")
 
-	b.request_shoot(Rules.Target.ENEMY)   # 虚弹 → 换人 → AI 被跳过
-	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "对手跳过回合，直接回到我方")
-	_check(b.skip_next[Rules.AI] == false, "跳过标记被消耗")
+	# 黄油：对方整个回合被跳过
+	b = _new_battle(33, 4)
+	_pin(b, [0, 1, 0, 0])
+	b.items[Rules.PLAYER] = [Rules.BUTTER]
+	b.use_item(Rules.BUTTER)
+	b.request_shoot(Rules.Target.ENEMY)
+	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "黄油：对方整个回合被跳过")
+	_check(b.skip_next[Rules.AI] == false, "黄油标记被消耗")
 
-	b = _new_battle(52)
-	_pin_chamber(b, [0, 1, 0, 0, 0, 0])
-	b.items[Rules.PLAYER] = [Rules.BOX, Rules.BOX]
-	b.use_item(Rules.BOX)
-	_check(b.item_usable(Rules.PLAYER, Rules.BOX).ok == false, "对手已被扣住时不能再扣")
+	# 手套：看当前这一条
+	b = _new_battle(34, 4)
+	_pin(b, [1, 0, 0])
+	b.items[Rules.PLAYER] = [Rules.GLOVES]
+	b.use_item(Rules.GLOVES)
+	_check(b.known_suit_of(Rules.PLAYER) == Rules.Suit.EXPIRED, "手套：看到当前是过期")
+	_check(not b.item_usable(Rules.PLAYER, Rules.GLOVES).ok, "已知时手套禁用")
+	_check(b.known_suit_of(Rules.AI) == -1, "手套是私知，对手不知道")
 
-# ---------------------------------------------------------------- 道具限制
+	# 火腿肠：翻转当前状态
+	b = _new_battle(35, 4)
+	_pin(b, [0, 1, 0])
+	b.items[Rules.PLAYER] = [Rules.SAUSAGE]
+	b.use_item(Rules.SAUSAGE)
+	_check(int(b.chamber[0]) == Rules.Suit.EXPIRED, "火腿肠：新鲜翻成过期")
+	_check(b.known_suit_of(Rules.PLAYER) == Rules.Suit.EXPIRED, "火腿肠：翻的人知道结果")
+
+	# 耳机：随机曝一条剩余薄荷
+	b = _new_battle(36, 4)
+	_pin(b, [1, 0, 1, 0])
+	b.items[Rules.PLAYER] = [Rules.HEADPHONES]
+	b.use_item(Rules.HEADPHONES)
+	_check(b.known_pos[Rules.PLAYER].size() == 1, "耳机：揭示剩余某一条")
+	var keys: Array = b.known_pos[Rules.PLAYER].keys()
+	var idx: int = int(keys[0])
+	_check(int(b.known_pos[Rules.PLAYER][idx]) == int(b.chamber[idx]), "耳机：报的位置与真假一致")
+
+		# 大红叉拒绝（= 啤酒）：弹出当前这一条并公开，回合不结束
+	b = _new_battle(37, 4)
+	_pin(b, [1, 0, 0])
+	b.items[Rules.PLAYER] = [Rules.RED_CROSS]
+	var ejected := b.use_item(Rules.RED_CROSS)
+	_check(bool(ejected.get("ejected", false)), "大红叉：返回「弹出」标记")
+	_check(int(ejected.get("suit", -1)) == Rules.Suit.EXPIRED, "大红叉：公开弹出的是过期")
+	_check(b.chamber_index == 1, "大红叉：消耗掉当前这一条")
+	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "大红叉：回合不结束，仍是本人")
+	_check(b.items[Rules.PLAYER].is_empty(), "大红叉：牌被消耗")
+
+	# 弹出最后一条：重装后仍由本人继续
+	b = _new_battle(39, 4)
+	_pin(b, [0])
+	b.items[Rules.PLAYER] = [Rules.RED_CROSS]
+	b.use_item(Rules.RED_CROSS)
+	_check(b.chamber.size() >= Rules.CHAMBER_MIN and b.chamber_index == 0, "大红叉弹空：重新装填")
+	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "大红叉弹空：还是本人继续")
+
+# ---------------------------------------------------------------- 道具规则
 
 func _test_item_limits() -> void:
-	print("[道具限制]")
-	var b := _new_battle(61)
-	_pin_chamber(b, [0, 1, 0, 0, 0, 0])
-	b.items[Rules.PLAYER] = [Rules.LICK, Rules.LICK]
-	b.hp[Rules.PLAYER] = 1
-	_check(b.use_item(Rules.LICK).ok, "1 血可以舔毛")
-	_check(b.hp[Rules.PLAYER] == 2, "舔毛回 1 血")
-	var second := b.use_item(Rules.LICK)
-	_check(not second.ok and second.reason.contains("同名"), "同名道具不能连续使用（裁决 A2）")
-
-	b.request_shoot(Rules.Target.ENEMY)   # 虚弹 → 换人（AI 回合），行动结束
-	b.current = Rules.PLAYER
-	b.state = Rules.State.ACTION_SELECT
-	_check(b.use_item(Rules.LICK).ok, "开过枪后同名限制解除")
-
-	b = _new_battle(62)
-	_pin_chamber(b, [0, 1, 0, 0, 0, 0])
-	b.items[Rules.PLAYER] = [Rules.LICK]
-	b.hp[Rules.PLAYER] = 3
-	var full := b.item_usable(Rules.PLAYER, Rules.LICK)
-	_check(not full.ok and full.reason.contains("满"), "满血时舔毛禁用（裁决 A7）")
+	print("[道具规则：同名单回合一次 / 上限 8 / 局间清空]")
+	var b := _new_battle(41, 4)
+	_pin(b, [0, 1, 0, 0])
 	b.hp[Rules.PLAYER] = 2
-	b.use_item(Rules.LICK)
-	_check(b.hp[Rules.PLAYER] == 3, "舔毛上限 3，不会溢出")
+	b.items[Rules.PLAYER] = [Rules.GUM, Rules.GUM]
+	_check(b.use_item(Rules.GUM).ok, "第一张口香糖可用")
+	var second := b.use_item(Rules.GUM)
+	_check(not second.ok and second.reason.contains("本回合"), "同一张牌本回合不能连用")
+	_check(b.items[Rules.PLAYER].size() == 1, "被拒绝时不消耗道具")
 
-# ---------------------------------------------------------------- 道具累积 / 局间清空
-
-func _test_item_carry_and_reset() -> void:
-	print("[道具累积与局间重置（A1′）]")
-	var b := _new_battle(63)
-	b.items[Rules.PLAYER] = [Rules.LICK]
-	var before: int = b.items[Rules.PLAYER].size()
-	b.chamber_index = b.chamber.size()
-	b._after_check(Rules.PLAYER)
-	var gained: int = b.items[Rules.PLAYER].size() - before
-	_check(gained >= Rules.RELOAD_MIN and gained <= Rules.RELOAD_MAX,
-		"局内重装：在原有道具上继续叠加 2~3 件")
-	_check(b.items[Rules.PLAYER].size() <= Rules.MAX_ITEMS, "局内累积不超过 6 件")
-
-	b = _new_battle(64)
-	b.items[Rules.PLAYER] = ["", "", "", "", "", ""]
-	b.chamber_index = b.chamber.size()
-	b._after_check(Rules.PLAYER)
-	_check(b.items[Rules.PLAYER].size() == Rules.MAX_ITEMS, "持满 6 件时重装不再增加")
+	var full: Array = []
+	for i in Rules.ITEM_CAP:
+		full.append(Rules.GLOVES)
+	var res := Loader.draw_items(rng, Rules.ITEM_POOL, full, 2)
+	_check(res.added.is_empty() and int(res.discarded) == 2, "道具格满 8 张时再抽全部丢弃")
 
 	var gen := RandomNumberGenerator.new()
-	gen.seed = 65
-	var match_flow := MatchFlow.new(gen)
-	match_flow.start_match()
-	_check(match_flow.round_index == 1, "开局为第 1 局")
-	_check(match_flow.battle.hp[0] == Rules.HP_MAX and match_flow.battle.hp[1] == Rules.HP_MAX, "开局双方 3 血")
-	_check(match_flow.battle.current == Rules.PLAYER, "每局玩家先手（裁决 A9）")
+	gen.seed = 77
+	var flow := MatchFlow.new(gen)
+	flow.start_match()
+	flow.battle.items[Rules.PLAYER] = ["a", "b", "c", "d", "e", "f", "g", "h"]
+	flow.score = [1, 0]
+	_check(flow.next_round(), "1:0 后可以进入下一局")
+	_check(flow.round_index == 2 and flow.battle.hp_max == 4, "第 2 局生命上限 4")
+	_check(flow.battle.items[Rules.PLAYER].size() <= Rules.DRAW_MAX, "局间清空道具后重新发 2~4 张")
 
-	match_flow.battle.items[Rules.PLAYER] = ["", "", "", "", "", ""]
-	match_flow.battle.hp = [3, 1]
-	var gen2 := RandomNumberGenerator.new()
-	gen2.seed = 3
-	match_flow.battle.rng = gen2
-	_pin_chamber(match_flow.battle, [1, 0, 0, 0, 0, 0])
-	var shot := match_flow.battle.request_shoot(Rules.Target.ENEMY)
-	match_flow.on_round_ended(shot.result)
-	_check(match_flow.score[Rules.PLAYER] == 1, "局分 +1")
+# ---------------------------------------------------------------- 猫的决策
 
-	_check(match_flow.next_round(), "1:0 后可以进入下一局")
-	_check(match_flow.round_index == 2, "局号递增")
-	_check(match_flow.battle.current == Rules.PLAYER, "第二局仍玩家先手")
-	_check(match_flow.battle.items[Rules.PLAYER].size() >= Rules.RELOAD_MIN
-		and match_flow.battle.items[Rules.PLAYER].size() <= Rules.RELOAD_MAX,
-		"局间道具清空后重抽 2~3 件")
-
-	match_flow.score = [2, 0]
-	match_flow.over = true
-	_check(match_flow.next_round() == false, "比分到 2 后不再开新局")
-
-# ---------------------------------------------------------------- AI 连动终止（回归：第 5 发后界面卡死）
-
-func _test_ai_turn_termination() -> void:
-	print("[AI 连动终止]")
-
-	# 1) 规则层：虚弹哈自己 → 行动权仍归 AI
-	var b := _new_battle(72)
+func _test_ai_decisions() -> void:
+	print("[猫的决策]")
+	var b := _new_battle(51, 6)
+	_pin(b, [1, 0, 0])
+	b.current = Rules.AI
 	b.items = [[], []]
-	_pin_chamber(b, [0, 1, 0, 0, 0, 0])
+	b.used_this_turn = [{}, {}]
+	var d := Ai.next_decision(b, rng)
+	_check(d.action == "shoot" and int(d.target) == Rules.Target.SELF, "6 血、P=1/3 ≤ 50%：敢赌，自射")
+
+	b = _new_battle(52, 6)
+	_pin(b, [1, 1, 1, 0])
 	b.current = Rules.AI
-	b.request_shoot(Rules.Target.SELF)
-	_check(b.state == Rules.State.ACTION_SELECT and b.current == Rules.AI,
-		"虚弹哈自己后行动权仍归 AI（外层必须继续决策）")
+	b.items = [[], []]
+	d = Ai.next_decision(b, rng)
+	_check(int(d.target) == Rules.Target.ENEMY, "6 血、P=75% > 50%：不赌，射对面")
 
-	# 2) 按 main.gd 的循环形状推进：只要还是 AI 的回合就继续决策，直到交出行动权
-	var steps := 0
-	while b.state == Rules.State.ACTION_SELECT and b.current == Rules.AI:
-		steps += 1
-		if steps > 400:
-			break
-		var d := _ai_decision(b, steps)
-		if d.action == "item":
-			b.use_item(d.item)
-		else:
-			b.request_shoot(d.target)
-	_check(b.state != Rules.State.ACTION_SELECT or b.current != Rules.AI,
-		"AI 连动最终一定交出行动权（不会停在 AI 回合空转）")
-
-	# 3) 200 次随机开局：双方轮转推进，验证不会出现「无法推进的停顿」
-	var stuck := false
-	for i in 200:
-		var game := _new_battle(1000 + i)
-		var spins := 0
-		while game.state != Rules.State.ROUND_OVER:
-			spins += 1
-			if spins > 400:
-				stuck = true
-				break
-			var res: Dictionary
-			if game.current == Rules.AI:
-				var act := _ai_decision(game, spins + i)
-				if act.action == "item":
-					res = game.use_item(act.item)
-					if res.ok:
-						continue          # 用道具不消耗行动权，继续决策
-				else:
-					res = game.request_shoot(act.target)
-			else:
-				res = game.request_shoot(Rules.Target.ENEMY)
-			if not res.ok:
-				stuck = true
-				break
-		if stuck:
-			break
-	_check(not stuck, "200 局自动轮转不出现无法推进的停顿")
-
-# ---------------------------------------------------------------- AI 预算表
-
-func _ai_decision(b: Battle, seed_value: int) -> Dictionary:
-	var gen := RandomNumberGenerator.new()
-	gen.seed = seed_value
-	return Ai.next_decision(b, gen)
-
-func _test_ai_budget() -> void:
-	print("[AI 预算表]")
-	var b := _new_battle(71)
-	b.items = [[], []]           # 隔离道具，只看开枪决策
-	_pin_chamber(b, [1, 0, 0, 0, 0, 0])
+	b = _new_battle(53, 2)
+	_pin(b, [1, 1, 0])
 	b.current = Rules.AI
-	b.hp = [3, 3]
-	var d := _ai_decision(b, 1)
-	_check(d.action == "shoot" and d.target == Rules.Target.SELF, "3 血 P=1/6 ≤ 50%：敢赌，哈自己")
+	b.hp[Rules.AI] = 1
+	b.items = [[], []]
+	d = Ai.next_decision(b, rng)
+	_check(int(d.target) == Rules.Target.ENEMY, "1 血未知弹：永不赌")
 
-	b.hp = [3, 1]
-	d = _ai_decision(b, 2)
-	_check(d.action == "shoot" and d.target == Rules.Target.ENEMY, "1 血未知弹：永不赌，哈对方（裁决 A6）")
+	b = _new_battle(54, 4)
+	_pin(b, [0, 0, 0, 0])
+	b.current = Rules.AI
+	b.items = [[], []]
+	d = Ai.next_decision(b, rng)
+	_check(int(d.target) == Rules.Target.SELF, "剩余全新鲜：自射白赚回合")
 
-	b.hp = [3, 3]
-	_pin_chamber(b, [0, 0, 0, 0, 0, 0])
-	d = _ai_decision(b, 3)
-	_check(d.action == "shoot" and d.target == Rules.Target.SELF, "剩余全虚弹：必哈自己白赚一轮")
+	b = _new_battle(55, 4)
+	_pin(b, [1, 0, 0])
+	b.current = Rules.AI
+	b.hp[Rules.AI] = 2
+	b.items = [[], [Rules.GUM]]
+	d = Ai.next_decision(b, rng)
+	_check(d.action == "item" and d.item == Rules.GUM, "残血先嚼口香糖")
 
-	_pin_chamber(b, [0, 0, 0, 0, 1, 1])
-	b.chamber_index = 4
-	d = _ai_decision(b, 4)
-	_check(d.target == Rules.Target.ENEMY, "P=100%：绝不哈自己")
+	b = _new_battle(56, 4)
+	_pin(b, [1, 0, 0])
+	b.current = Rules.AI
+	b.items = [[], [Rules.GLOVES]]
+	d = Ai.next_decision(b, rng)
+	_check(d.action == "item" and d.item == Rules.GLOVES, "不知道当前这一条：先戴手套")
 
-	_pin_chamber(b, [1, 0, 0, 0, 0, 0])
+	b = _new_battle(57, 4)
+	_pin(b, [1, 0, 0])
+	b.current = Rules.AI
 	b.knows_current[Rules.AI] = true
-	b.known_suit[Rules.AI] = Rules.Suit.LIVE
-	d = _ai_decision(b, 5)
-	_check(d.target == Rules.Target.ENEMY and d.intent == "attack", "透视实弹：哈对方")
-
-	b.knows_current[Rules.AI] = true
-	b.known_suit[Rules.AI] = Rules.Suit.BLANK
-	d = _ai_decision(b, 6)
-	_check(d.target == Rules.Target.SELF, "透视虚弹：哈自己继续")
-
-	# 道具优先级
-	b = _new_battle(72)
-	_pin_chamber(b, [1, 0, 0, 0, 0, 0])
-	b.current = Rules.AI
-	b.hp = [3, 2]
-	b.items[Rules.AI] = [Rules.LICK]
-	d = _ai_decision(b, 7)
-	_check(d.action == "item" and d.item == Rules.LICK, "不满血先舔毛")
-
-	b = _new_battle(73)
-	_pin_chamber(b, [1, 0, 0, 0, 0, 0])
-	b.current = Rules.AI
-	b.hp = [3, 3]
-	b.items[Rules.AI] = [Rules.BOX]
-	b.knows_current[Rules.AI] = true
-	b.known_suit[Rules.AI] = Rules.Suit.LIVE
-	d = _ai_decision(b, 8)
-	_check(d.action == "item" and d.item == Rules.BOX, "确定实弹 + 对方满血：先纸箱扣")
-
-	# 1 血有猫薄荷 → 先烧未知弹
-	b = _new_battle(74)
-	_pin_chamber(b, [1, 1, 0])
-	b.current = Rules.AI
-	b.hp = [3, 1]
-	b.items[Rules.AI] = [Rules.CATNIP]
-	d = _ai_decision(b, 9)
-	_check(d.action == "item" and d.item == Rules.CATNIP, "1 血高 P：用猫薄荷降低风险")
+	b.known_suit[Rules.AI] = Rules.Suit.EXPIRED
+	b.items = [[], [Rules.BUTTER]]
+	d = Ai.next_decision(b, rng)
+	_check(d.action == "item" and d.item == Rules.BUTTER, "确定过期 + 对面满血：先围住对方")
 
 # ---------------------------------------------------------------- 演出
 
 func _test_tell() -> void:
 	print("[演出与诈术]")
-	_check(Tell.correct_emotion("attack") == Rules.EM_ALERT, "实弹攻击 → alert（攻击前摇）")
-	_check(Tell.correct_emotion("waste") == Rules.EM_COLD, "虚弹敷衍 → cold")
-	_check(Tell.betray_emotion("attack") == Rules.EM_PRETEND, "诈术：实弹演成若无其事")
-	_check(Tell.betray_emotion("waste") == Rules.EM_EDGE, "诈术：虚弹演成绷紧")
-
+	_check(Tell.correct_emotion("attack") == Rules.EM_ALERT, "过期攻击 → alert（攻击前摇）")
+	_check(Tell.correct_emotion("waste") == Rules.EM_COLD, "新鲜敷衍 → cold")
+	_check(Tell.betray_emotion("attack") == Rules.EM_PRETEND, "诈术：攻击演成若无其事")
+	_check(Tell.betray_emotion("waste") == Rules.EM_EDGE, "诈术：敷衍演成绷紧")
 	for intent in ["attack", "waste", "item", "fake"]:
-		var out := Tell.decide(intent, 3, rng)
+		var out := Tell.decide(intent, 6, rng)
 		_check(out.text.length() > 0 and Rules.EMOTIONS.has(out.emotion), "意图 %s 的演出文案非空且表情合法" % intent)
-
 	var gen := RandomNumberGenerator.new()
 	gen.seed = 123
-	var n := 40000
-	var betrayed3 := 0
+	var n := 20000
+	var betrayed6 := 0
 	var betrayed1 := 0
 	for i in n:
-		if Tell.decide("attack", 3, gen).betrayed:
-			betrayed3 += 1
+		if Tell.decide("attack", 6, gen).betrayed:
+			betrayed6 += 1
 		if Tell.decide("attack", 1, gen).betrayed:
 			betrayed1 += 1
-	var r3 := float(betrayed3) / float(n)
+	var r6 := float(betrayed6) / float(n)
 	var r1 := float(betrayed1) / float(n)
-	_check(absf(r3 - Rules.BETRAY_RATE[3]) <= 0.02, "满血诈术率 %.3f ≈ 0.30" % r3)
-	_check(absf(r1 - Rules.BETRAY_RATE[1]) <= 0.02, "1 血诈术率 %.3f ≈ 0.15" % r1)
+	_check(absf(r6 - float(Rules.BETRAY_RATE[6])) <= 0.02, "6 血诈术率 %.3f ≈ 0.30" % r6)
+	_check(absf(r1 - float(Rules.BETRAY_RATE[1])) <= 0.02, "1 血诈术率 %.3f ≈ 0.15" % r1)
 
-# ---------------------------------------------------------------- 自动对战
+# ---------------------------------------------------------------- 三局全胜
+
+func _test_match_flow() -> void:
+	print("[三局全胜 / 输一局即失败]")
+	var gen := RandomNumberGenerator.new()
+	gen.seed = 91
+	var flow := MatchFlow.new(gen)
+	flow.start_match()
+	for i in 3:
+		flow.battle.hp = [flow.battle.hp_max, 0]
+		flow.on_round_ended({"winner": Rules.PLAYER, "hp": flow.battle.hp.duplicate(), "hp_max": flow.battle.hp_max})
+		if not flow.over:
+			_check(flow.next_round(), "第 %d 局后进入下一局" % (i + 1))
+	_check(flow.over and flow.cleared and not flow.failed, "三局全胜：cleared = true")
+	_check(flow.score[Rules.PLAYER] == 3, "局分 3 : 0")
+	_check(flow.next_round() == false, "通关后不再开新局")
+
+	gen = RandomNumberGenerator.new()
+	gen.seed = 92
+	flow = MatchFlow.new(gen)
+	flow.start_match()
+	flow.on_round_ended({"winner": Rules.PLAYER, "hp": [2, 0], "hp_max": 2})
+	flow.next_round()
+	flow.on_round_ended({"winner": Rules.AI, "hp": [0, 4], "hp_max": 4})
+	_check(flow.over and flow.failed and not flow.cleared, "输掉任意一局：整场立刻失败")
+	_check(flow.next_round() == false, "失败后不再开新局")
+
+# ---------------------------------------------------------------- 自动对局
 
 func _test_auto_play() -> void:
-	print("[1000 局自动对战]")
+	print("[300 场自动对局不变量]")
 	var gen := RandomNumberGenerator.new()
 	gen.seed = 99
 	var done := 0
-	for game in 1000:
-		var b := Battle.new(gen)
-		b.start()
-		var steps := 0
-		while b.state != Rules.State.ROUND_OVER and steps < 3000:
-			steps += 1
-			if b.state != Rules.State.ACTION_SELECT:
+	var bad := ""
+	for game in 300:
+		var flow := MatchFlow.new(gen)
+		flow.start_match()
+		var guard := 0
+		while not flow.over and guard < 6:
+			guard += 1
+			var results: Array = []
+			var finished := _drive(flow, gen, results)
+			if not finished:
+				bad = "第 %d 场第 %d 局没能结束" % [game, flow.round_index]
 				break
-			if b.current == Rules.PLAYER:
-				var target := Rules.Target.SELF if gen.randf() < 0.5 else Rules.Target.ENEMY
-				b.request_shoot(target)
-			else:
-				var d := Ai.next_decision(b, gen)
-				if d.action == "item":
-					var used := b.use_item(d.item)
-					if not used.ok:
-						b.request_shoot(Rules.Target.ENEMY)
-				else:
-					b.request_shoot(d.target)
-		if b.state != Rules.State.ROUND_OVER:
-			_check(false, "第 %d 局未能在 3000 步内结束" % game)
-			return
-		if b.chamber.size() != Rules.CHAMBER_SIZE or b.chamber_index > b.chamber.size():
-			_check(false, "第 %d 局弹匣状态异常" % game)
-			return
-		for side in 2:
-			if b.hp[side] < 0 or b.hp[side] > Rules.HP_MAX:
-				_check(false, "第 %d 局血量越界" % game)
-				return
-			if b.items[side].size() > Rules.MAX_ITEMS:
-				_check(false, "第 %d 局道具超上限" % game)
-				return
+			if results.is_empty():
+				bad = "第 %d 场没有收到 round_ended" % game
+				break
+			var b := flow.battle
+			for side in 2:
+				if int(b.hp[side]) < 0 or int(b.hp[side]) > b.hp_max:
+					bad = "第 %d 场生命越界" % game
+				if b.items[side].size() > Rules.ITEM_CAP:
+					bad = "第 %d 场道具超上限" % game
+			if bad != "":
+				break
+			flow.on_round_ended(results[0])
+			if flow.over:
+				break
+			flow.next_round()
+			if not Loader.is_valid(flow.battle.chamber):
+				bad = "第 %d 场装填不合格" % game
+				break
+		if bad != "":
+			break
 		done += 1
-	_check(done == 1000, "1000 局全部正常结束，血量 / 弹匣 / 道具始终合法")
+	_check(bad == "", "自动对局不变量成立：%s" % ("ok" if bad == "" else bad))
+	_check(done == 300, "300 场自动对局全部走完（失败场次也算结束）")
+
+## 把一局打到 ROUND_OVER；results 收集 round_ended 的结果
+func _drive(flow: MatchFlow, gen: RandomNumberGenerator, results: Array) -> bool:
+	var b := flow.battle
+	if b == null:
+		return false
+	b.round_ended.connect(func(r: Dictionary) -> void: results.append(r))
+	var steps := 0
+	while b.state != Rules.State.ROUND_OVER and steps < 3000:
+		steps += 1
+		if b.state != Rules.State.ACTION_SELECT:
+			break
+		if b.current == Rules.PLAYER:
+			if gen.randf() < 0.5:
+				var item := _pick_item(b, Rules.PLAYER, gen)
+				if item != "" and b.use_item(item).ok:
+					continue
+			b.request_shoot(Rules.Target.SELF if gen.randf() < 0.5 else Rules.Target.ENEMY)
+		else:
+			var d := Ai.next_decision(b, gen)
+			if str(d.action) == "item":
+				if b.use_item(str(d.item)).ok:
+					continue
+				b.request_shoot(Rules.Target.ENEMY)
+			else:
+				b.request_shoot(int(d.target))
+	return b.state == Rules.State.ROUND_OVER
+
+## 随机挑一张当前可用的道具
+func _pick_item(b: Battle, side: int, gen: RandomNumberGenerator) -> String:
+	var entries := b.available_items(side)
+	if entries.is_empty():
+		return ""
+	var start := gen.randi_range(0, entries.size() - 1)
+	for i in entries.size():
+		var entry: Dictionary = entries[(start + i) % entries.size()]
+		var id := str(entry.id)
+		if b.item_usable(side, id).ok:
+			return id
+	return ""

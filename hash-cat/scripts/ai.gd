@@ -1,55 +1,62 @@
 class_name Ai
 extends RefCounted
-## AI 决策：遵守血量-预算表，道具优先，未知弹按阈值决定是否「赌」。
-## 只读 Battle 状态，返回下一步动作，由外层（main.gd）执行并播演出。
+## AI 决策：只看公开信息 + 自己的私知，返回下一步动作，由外层（main.gd）执行并播演出。
+## 优先级：回血 → 摸信息 → 已知过期加伤/围住 → 残血保命 → 开枪。
 
 ## 返回 {"action": "item", "item": id, "intent": "item"}
 ## 或   {"action": "shoot", "target": Rules.Target.*, "intent": "attack"|"waste"|"fake"}
 static func next_decision(battle: Battle, rng: RandomNumberGenerator) -> Dictionary:
 	var me := Rules.AI
 	var foe := Rules.PLAYER
-	var known: int = battle.known_suit[me] if battle.knows_current[me] else -1
-	var hp: int = battle.hp[me]
+	var hp: int = int(battle.hp[me])
+	var known := _known(battle, me)
 
-	# 1) 没满血先舔毛（1 血回血优先级最高）
-	if hp < Rules.HP_MAX and battle.item_usable(me, Rules.LICK).ok:
-		return {"action": "item", "item": Rules.LICK, "intent": "item"}
+	# 1) 残血先回血
+	if hp < battle.hp_max and battle.item_usable(me, Rules.GUM).ok:
+		return {"action": "item", "item": Rules.GUM, "intent": "item"}
 
-	# 2) 手握确定实弹 + 对方满血 → 纸箱扣，准备连开两枪
-	if known == Rules.Suit.LIVE and battle.hp[foe] >= Rules.HP_MAX and battle.item_usable(me, Rules.BOX).ok:
-		return {"action": "item", "item": Rules.BOX, "intent": "item"}
+	# 2) 不知道当前这一条 → 先摸信息
+	if known == -1:
+		if battle.item_usable(me, Rules.GLOVES).ok:
+			return {"action": "item", "item": Rules.GLOVES, "intent": "item"}
+		if battle.item_usable(me, Rules.HEADPHONES).ok and rng.randf() < 0.5:
+			return {"action": "item", "item": Rules.HEADPHONES, "intent": "item"}
 
-	# 3) 1 血不敢赌未知弹，但有猫薄荷 → 烧一发降低风险
-	if hp <= 1 and known == -1 and battle.total_remaining() > 1 \
-			and _p(battle) >= 0.5 and battle.item_usable(me, Rules.CATNIP).ok:
-		return {"action": "item", "item": Rules.CATNIP, "intent": "item"}
+	# 3) 已知过期：先加伤，再考虑把对方围住打连击
+	if known == Rules.Suit.EXPIRED:
+		if battle.item_usable(me, Rules.TISSUE).ok:
+			return {"action": "item", "item": Rules.TISSUE, "intent": "item"}
+		if battle.item_usable(me, Rules.BUTTER).ok and int(battle.hp[foe]) >= 2:
+			return {"action": "item", "item": Rules.BUTTER, "intent": "item"}
 
-	# 4) 开枪
+	# 4) 残血不敢赌未知弹：大红叉弹出这一条（安全过一手 + 公开），或用火腿肠翻成新鲜来自射
+	if hp <= 1 and known == -1:
+		if battle.item_usable(me, Rules.RED_CROSS).ok:
+			return {"action": "item", "item": Rules.RED_CROSS, "intent": "item"}
+		if battle.item_usable(me, Rules.SAUSAGE).ok and battle.expired_p() >= 0.4:
+			return {"action": "item", "item": Rules.SAUSAGE, "intent": "item"}
+
+	# 5) 开枪
 	var total := battle.total_remaining()
-	var live := battle.live_remaining()
+	var expired := battle.expired_remaining()
 	var target := Rules.Target.ENEMY
 	var intent := "attack"
 
-	if known == Rules.Suit.LIVE:
+	if known == Rules.Suit.EXPIRED:
 		target = Rules.Target.ENEMY
 		intent = "attack"
-	elif known == Rules.Suit.BLANK:
+	elif known == Rules.Suit.FRESH:
 		target = Rules.Target.SELF
 		intent = "waste"
-	elif live <= 0:
-		# 全是虚弹：哈自己白赚一轮
-		target = Rules.Target.SELF
+	elif expired <= 0:
+		target = Rules.Target.SELF      ## 全是新鲜：自射白赚一回合
 		intent = "waste"
 	elif total > 0:
-		var p := float(live) / float(total)
+		var p := float(expired) / float(total)
 		var threshold: float = Rules.GAMBLE_THRESHOLD.get(hp, 0.0)
 		if p <= threshold:
-			# 赌：用未知弹哈自己，大概率空响还能连动
 			target = Rules.Target.SELF
 			intent = "waste"
-		else:
-			target = Rules.Target.ENEMY
-			intent = "attack"
 
 	# 残血攻击时偶尔演「装残」，给玩家读破绽的素材
 	if intent == "attack" and hp <= 1 and rng.randf() < 0.35:
@@ -57,8 +64,6 @@ static func next_decision(battle: Battle, rng: RandomNumberGenerator) -> Diction
 
 	return {"action": "shoot", "target": target, "intent": intent}
 
-static func _p(battle: Battle) -> float:
-	var total := battle.total_remaining()
-	if total <= 0:
-		return 0.0
-	return float(battle.live_remaining()) / float(total)
+## 自己对当前这一条的结论：只看自己的私知（手套 / 火腿肠）。
+static func _known(battle: Battle, side: int) -> int:
+	return battle.known_suit_of(side)

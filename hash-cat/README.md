@@ -1,7 +1,9 @@
 # 恶猫转盘（Hash_Cat）
 
-Godot 4.7 纯脚本实现的双猫俄罗斯轮盘：一把 6 发装 2 发实弹的「哈气枪」，双方各 3 点血，
-轮流选择「哈对方 / 哈自己」，三局两胜。AI 透视弹序，玩家只能靠读它的演出（文案 + 表情）反推真假。
+Godot 4.7 纯脚本实现的双猫俄罗斯轮盘。**2D 版已升级到《恶魔轮盘》（Buckshot Roulette）基线**：
+经典三局制（首局生命 2 或 3、第 2 局 4、第 3 局 6），外加一个**无尽模式**（首轮 3，之后 2~5 浮动）；
+每次装填 2~8 条「薄荷」（新鲜 = 空包弹 / 过期 = 实弹），七张道具按 **4 → 5 → 7** 逐局解锁，
+三局全胜才算通关。3D 版仍是独立的「火锅盘」玩法。
 
 美术全部是几何占位节点（Polygon2D / Label / ColorRect / Panel），**不使用图片、动画、音效、shader**；
 唯一的外部资源是 `theme/cat_theme.tres` 里的 `SystemFont`（用于中文显示）。
@@ -16,6 +18,56 @@ Godot 4.7 纯脚本实现的双猫俄罗斯轮盘：一把 6 发装 2 发实弹�
 或用 Godot 编辑器打开本目录，按 F5（主场景是 3D 可玩场景 `res://scenes/Table3DGame.tscn`）。
 
 窗口 1280×720，`canvas_items` 拉伸。
+
+## 2D 场景（升级版）：美味薄荷
+
+`scenes/Main.tscn` 是升级后的 2D 场景（F5 跑的是 3D 玩法，2D 要显式指定场景）：
+
+```powershell
+& $env:GODOT_PATH --path . res://scenes/Main.tscn
+
+# 无尽模式：首轮 3 点生命，之后每轮 ±1（夹在 2~5），道具每两轮解锁一张，只有输才结束
+& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --endless
+```
+
+- 顶栏只有三样：`第 1 / 3 局　比分`（无尽模式显示 `第 N 轮`）、中央行动 pill（你的回合 / 对方回合 / 本局结束）、右上「说明 · H」。
+- 对峙区：两只猫 + 各自血格（22px 方块，按本局生命上限重建，2~6 格都支持），中间一排 22px 圆点枪膛 + 一行 `剩 N　新鲜 x · 过期 y`。
+- 枪膛圆点：实心＝过期、空心＝新鲜、灰＝未知、金圈＝当前；已打出的降透明度，私知（手套 / 火腿肠 / 耳机）也会点亮。
+- 行动区：左边你的牌、中间两颗按钮（**伤害数字直接写在按钮上**，纸巾加成后变 2）、右边它的牌；空格子直接不画。
+- 结果只有一行 24px 大字，AI 台词一行灰字；**日志与使用说明默认收起**，按 `L` / `H` 打开。
+- 演出（默认开，headless / `--autoplay` / `--shot` 下自动关）：
+  **装填**先把「新鲜 / 过期」各自成堆逐颗亮出来（配比公开、顺序封住），**停 3 秒**让人看清，洗进枪膛后圆点再逐颗落位；
+  **开枪**分四拍：先一个**准星**「咔」地锁到被瞄准那只猫身上（自射就锁自己；开枪方提亮、目标轻压暗），
+  准星**一直留着**，接着**揭晓**当前那一条（放大转红 / 蓝，**停 3 秒**），然后一颗亮点从开枪方飞到目标、
+  命中那一拍准星收走 + 命中处炸开白环 + 目标抖一下，最后被打掉的血格闪白缩没并飘出 `-1`
+  （空包弹只飘灰色的「空」，不抖不闪红）；
+  **大红叉**把那一条从枪膛里弹出去；**手套 / 火腿肠 / 耳机**只在自己这边点亮。
+  演出期间按钮置灰；只有装填 / 用牌这种没有画面替代物的环节才写进 pill，开枪只把 pill 淡化、不改文案。
+  停住的那一拍**按任意键或点屏幕立刻继续**（3 秒只是上限），启动参数 `--holdsec=<秒>` 可整体改这两处停留（`0` = 不停）。
+  一次开枪的演出固定多花约 **0.65 秒**（准星 0.30 + 飞行 0.22 + 命中 0.18，掉血飘字与它并行），全程只读战局数据。
+
+| 操作 | 键 |
+| --- | --- |
+| 对自己发射 | `空格` |
+| 对敌人发射 | `回车` |
+| 用第 1~8 张道具 | `1` ~ `8`（或点按钮） |
+| 使用说明 | `H` |
+| 日志 | `L` |
+| 重开 | `R` |
+
+```powershell
+# 冒烟：自动打完 2 场后 quit(0)
+& $env:GODOT_PATH --headless --path . res://scenes/Main.tscn --autoplay
+
+# 截图（--helpopen / --logopen 打开对应面板；默认两者都收起）
+& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --shot=./shots/2d_mint.png
+& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --shot=./shots/2d_help.png --helpopen
+& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --shot=./shots/2d_log.png --logopen
+
+# 拍演出帧（--shotslow 打开动画，--shotdelay 从装填演出开始计时；1.2 秒正好在「停 3 秒」中间）
+& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --shot=./shots/2d_load.png --shotslow --shotdelay=1.2 --seed=7
+& $env:GODOT_PATH --path . --script res://tests/shot_demo.gd -- --noanim   # 揭晓 / 弹出 / 落位各一张
+```
 
 ## 3D 灰盒（独立场景）
 
@@ -145,17 +197,38 @@ HUD 只剩「能点的地方」：手牌按钮、`自己吃 / 夹给它`、出�
 
 ## 规则速查
 
-- 单局：血量 3，弹匣 6 发 / 实弹 2 发，位置随机；双方只看得到剩余数量，不知道顺序。
-- 结算：实弹 → 中枪方 -1 且换人；虚弹 → 换人（哈自己则本方继续）。
-- 弹匣打空无人死 → 原地重装，行动权按结算表结果保留。
-- 血量 ≤ 0 → 该局结束；比分先到 2 → 终局。
-- 道具（不消耗行动权，用完仍须开枪）：
-  - 猫眼窥视：偷看当前弹（仅自己可见）
-  - 猫薄荷：当前弹作废弹飞（真假不明）
-  - 舔毛：回 1 血（上限 3）
-  - 纸箱扣：对手跳过下回合
-- 道具规则：每次装填双方各抽 2~3 件，跨局内重装累积，**总数上限 6**，超出丢弃；同名不能连续使用；
-  局间（血量重置）清空后重抽。
+### 经典三局（`RunRules.classic()`）
+
+- 第 1 局生命上限 **2 或 3**（开局随机定死，遮罩里的「下一局上限」不会瞎猜）、第 2 局 **4**、第 3 局 **6**；每局玩家先手；
+  **输掉任意一局，整场立刻判负**，三局全胜才算通关。
+- 道具池逐局放宽：第 1 局 **4 张**（纸巾 / 手套 / 口香糖 / 黄油）→ 第 2 局 **5 张**（+大红叉）→ 第 3 局 **7 张**（+耳机 +火腿肠）。
+- 生命 ≤ 2 的那局算「脆局」：双方各多抽 1 张道具（2~4 → 3~5），薄血不该只剩祈祷。
+
+### 无尽模式（`RunRules.endless()`，启动加 `-- --endless`）
+
+- 首轮 **3** 点，之后每轮 **±1**，夹在 **2~5**；2 血必定下一轮回 3（长期占比约 1/7，不会连着两轮薄血）。
+- 装填量每两轮抬一档：2~8 → 3~9 → 4~10 → 5~12；道具池 4 → 5 → 6 → 7（第 7 轮全开）。
+- **每次装填后由玩家先手**（明示的偏向，不藏着）；只有输才结束，遮罩记「撑到第 N 轮」。
+- 双方永远同血、同池、同抽取数 —— 难度来自轮次，不来自数值不对等。
+
+### 通用
+
+- 装填：每个阶段开始时后手（猫）从薄荷仓库抽 **2~8** 条，必须同时含 ≥1 新鲜与 ≥1 过期，
+  不符合就整组弃回重抽（上限 32 次后强制修正）；新鲜/过期数量公开、顺序隐藏。
+- 行动：二选一，对自己发射 / 对敌人发射。
+  - 过期（实弹）：中弹方扣 1 点并换人；被手锯加成后为 2 点（**打自己也一样**）。
+  - 新鲜（空包弹）：打自己得到额外回合，打对面则换人。
+  - 弹尽但无人死亡：重新装填，行动权按上一发结果（无尽模式例外：永远是玩家）。
+- 生命 ≤ 0：该方「哈尽了」，本局结束。
+- 七张道具（每次装填双方各抽 2~4 张，正面朝上，每席位上限 8 格；用牌不占行动权，同名单回合 1 次；
+  手里同名最多 3 张，免得小池抽成一片同名牌）：
+  - 纸巾（= 手锯）：下一枪伤害 +1，**打自己也一样**，开完枪失效 —— 基础四张
+  - 风味口香糖：回 1 点生命（不超过本局上限）—— 基础四张
+  - 黄油：对方跳过整个回合 —— 基础四张
+  - 手套：查看当前这一条是否过期（私知）—— 基础四张
+  - 大红叉拒绝（= 啤酒）：**弹出当前这一条并公开真假**，回合不结束 —— 经典第 2 局起 / 无尽第 3 轮起
+  - 耳机：随机得知剩余某一条的真假（私知）—— 经典第 3 局 / 无尽第 5 轮起
+  - 火腿肠：翻转当前薄荷（新鲜 ↔ 过期），翻的人拿到私知 —— 经典第 3 局 / 无尽第 7 轮起
 
 ## 目录结构
 
@@ -168,13 +241,14 @@ scenes/Table3DGame.tscn    # 3D 可玩场景（run/main_scene）= Table3D + HUD
 scenes/HotpotPreview.tscn  # Blender 火锅店 v5 的实时预览（独立，只读美术数据）
 assets/hotpot/             # HashCat_Hotpot_v5.glb（152 节点 / 16 灯 / 4 相机 / 1 条运镜）
 scripts/
-  rules.gd                 # 常量 / 枚举 / 随机源（纯静态，无节点）
-  loader.gd                # 弹匣生成、道具抽取与超限丢弃
-  battle.gd                # 单局状态机（RefCounted + 信号，零节点耦合）
-  ai.gd                    # 血量-预算表决策
+  rules.gd                 # 常量 / 枚举 / 七张道具表（基础四张 + 解锁三张）/ 使用说明文案
+  run_rules.gd             # 一场对局的规则：局数、血量曲线/游走、道具与装填阶梯、换弹先手
+  loader.gd                # 薄荷装填 2~8（区间可换，校验 + 重抽）、道具抽取与超限丢弃
+  battle.gd                # 单局状态机：生命、装填区间、道具池都由 RunRules 注入
+  ai.gd                    # 生命-预算表决策 + 七张道具优先级
   tell.gd                  # 演出文案表 + 诈术替换
-  match.gd                 # 三局两胜流程与局分
-  main.gd                  # 流程编排（读文案停顿、AI 回合循环）
+  match.gd                 # 轮次推进、局分、通关判定（经典三局 / 无尽）
+  main.gd                  # 流程编排（节拍、AI 回合循环、--autoplay/--endless/--seed/--shot）
   scene3d/diorama.gd       # 3D 总装：桌 / 锅 / 静态托盘 / 猫 / 灯 / 截图 CLI
   scene3d/cat_rig_3d.gd    # 几何猫 + 与 CatView 同一套表情 key
   scene3d/mood_controller.gd # 默认 / 疯批 / 乖巧 / 只留锅光
@@ -186,7 +260,7 @@ scripts/
   scene3d/plate_stack.gd   # 空盘叠（公开证据）
   scene3d/hotpot_preview.gd # Blender v5 场景预览：环境 / 材质修正 / 自由飞行 / 运镜回放
   ui/cat_view.gd           # 几何猫 + 5 种表情
-  ui/battle_ui.gd          # 血条 / 弹匣 / 道具 2×3 / 遮罩
+  ui/battle_ui.gd          # 状态条 / 生命格 / 弹药条 / 道具 2×4×2 / 日志 / 使用说明 / 遮罩
   game3d/effects.gd        # 效果算子表（set_content / mark_seasoned / insert_plate …）
   game3d/card_spec.gd      # 一张道具的数据（Resource）
   game3d/card_db.gd        # 注册表：register / load_all / get_card / can_apply
@@ -197,10 +271,14 @@ scripts/
   game3d/table3d_game.gd   # 可玩场景：输入 + 按钮条 + 猫的回合循环
 data/cards/*.tres          # 11 张内置道具（由 tools/make_cards.gd 生成）
 tools/make_cards.gd        # 内置道具源表 → .tres
-tests/test_rules.gd        # headless 规则自检
+tests/test_rules.gd        # headless 2D 规则自检
+tests/test_main_scene.gd    # headless 2D 场景自检
+tests/shot_demo.gd          # 2D 演出截图辅助（揭晓 / 弹出 / 装填分堆，不参与游戏）
 tests/test_scene3d.gd      # headless 3D 灰盒结构自检
 tests/test_game3d.gd       # headless 3D 玩法自检（P0）
 tests/test_game3d_scene.gd # headless 3D 可玩场景自检（P1）
+shots/2d_mint.png          # 2D 场景截图（本地生成，--shot / --helpopen / --logopen；shots/ 被 gitignore）
+shots/2d_load.png          # 装填演出：分堆亮出（--shotslow --shotdelay 生成）
 shots/p2_tray.png          # 可玩场景截图（--shot --demo 生成）
 shots/p2_nohud.png         # 关掉 2D 层后的验收图（--shot --demo2 --nohud 生成）
 ```
@@ -211,33 +289,49 @@ shots/p2_nohud.png         # 关掉 2D 层后的验收图（--shot --demo2 --noh
 ## 测试
 
 ```powershell
-# 规则自检（退出码 0 = 全绿）
+# 2D 规则自检（87 项）
 & $env:GODOT_PATH --headless --path . --script res://tests/test_rules.gd
 
-# 无头全流程冒烟：自动打两场 BO3（含结算遮罩、换局、重开），完成后自动退出
-# 主场景已是 3D 玩法，2D 冒烟要显式指定场景
+# 2D 场景自检（71 项：圆点枪膛 / 血格重建 / 空格不画 / 按钮伤害数字 / pill / 日志说明开合 / 局终遮罩 / 演出只读与输入锁 / 停留 3 秒与按键跳过 / 开火四拍）
+& $env:GODOT_PATH --headless --path . --script res://tests/test_main_scene.gd
+
+# 2D 无头全流程冒烟（自动打完两场后退出）
 & $env:GODOT_PATH --headless --path . res://scenes/Main.tscn --autoplay
 
-# 3D 灰盒结构自检（尺度 / 同材质盘子 / 表情 / 三套灯光 / 揭晓）
+# 3D 灰盒结构自检
 & $env:GODOT_PATH --headless --path . --script res://tests/test_scene3d.gd
 
 # 3D 玩法逻辑自检（P0）
 & $env:GODOT_PATH --headless --path . --script res://tests/test_game3d.gd
 
-# 3D 可玩场景自检（P1：HUD / 手牌 / 封条 / 私知 / 出局 / 重开 / 猫的回合 / 打完整局）
+# 3D 可玩场景自检（P1）
 & $env:GODOT_PATH --headless --path . --script res://tests/test_game3d_scene.gd
 ```
 
-四套脚本共 254 项检查，全部退出码 0 表示绿灯：
-`test_rules` 76 / `test_scene3d` 60 / `test_game3d` 88 / `test_game3d_scene` 30。
+五套脚本共 443 项检查，全部退出码 0 表示绿灯：
+`test_rules` 131 / `test_main_scene` 83 / `test_scene3d` 81 / `test_game3d` 112 / `test_game3d_scene` 36。
 
-`tests/test_rules.gd` 覆盖：装填结构、四格结算表、局终优先级、局内重装行动权、
-窥视/猫薄荷/纸箱扣、同名限制与道具上限、A1′ 累积与局间清空、AI 预算表边界、
-诈术率抽样、1000 局自动对战不变量。
+`tests/test_rules.gd` 覆盖：装填 2~8 与「必含新鲜 + 过期」（含不合格重抽与兜底）、
+规则层（经典首局 2/3 随机且遮罩预告不撒谎、无尽首轮 3 与 2~5 游走、2 血长期占比约 1/7、
+道具阶梯 4/5/6/7 与解锁顺序、脆局多抽 1 张、同名最多 3 张、Battle 真的按规则取血量/池/装填/先手）、
+四格射击结算与额外回合、弹尽重装行动权、纸巾（手锯）双向加伤且开枪后失效、大红叉（啤酒）弹出并公开、
+其余道具的生效与禁用理由、道具上限 8 与局间清空、
+AI 决策边界、诈术率抽样、三局全胜与输一局判负、300 场自动对局不变量。
+
+`tests/test_main_scene.gd` 覆盖：圆点数量与血格重建（首局 2/3 自适应）、局数标签、第 1 局手牌只来自基础四张、
+空格不画、按钮上的伤害数字随加伤变化、pill 文案、日志/说明默认收起与开合、点道具即生效、局终遮罩、通关与失败标题、
+演出只读（枪膛 / 血量前后一致）、临时节点回收、圆点不留半截动画、演出期间重复点击只打出一发、pill 与按钮的演出锁、
+分堆与揭晓各停 3 秒、`hold_sec = 0` 时不停、覆盖值真的生效、停留中按任意键立刻跳过、`anim` 关闭时停留只等一帧（headless 不被 3 秒拖慢）、
+开火四拍（准星锁到目标身上 / 自射锁自己且不做额外亮度、命中那一拍准星收起、飞行与命中不改战局、
+血格与猫的亮度/位置复原、临时节点全部回收、`anim` 关闭时只等一帧）、
+开枪不改 pill 文案只淡化、血量 1 时「对自己」不再额外变红框。
 
 ## 调参位置
 
-- 数值（血量 / 弹匣 / 道具上限 / 抽池）：`scripts/rules.gd`
+- 模式与曲线（经典三局 / 无尽、血量游走、道具阶梯、装填曲线、换弹先手）：`scripts/run_rules.gd`
+- 数值（装填 2~8、抽牌 2~4、上限 8、伤害与纸巾加成、脆局阈值 `HP_THIN`、同名上限 `ITEM_SAME_CAP`、仓库配比、重抽上限）：`scripts/rules.gd`
+- 道具池分层（基础四张 `ITEM_BASE` / 解锁顺序 `ITEM_UNLOCK`）：`scripts/rules.gd`
+- 七张道具的名称 / 效果 / 风味 / 使用说明正文：`scripts/rules.gd` 的 `ITEM_NAMES` / `ITEM_DESC` / `ITEM_FLAVOR` / `HELP_LINES`
 - AI 风险阈值 `GAMBLE_THRESHOLD`、诈术率 `BETRAY_RATE`：`scripts/rules.gd`
 - 演出文案（5 表情 × 4 条）与意图映射：`scripts/tell.gd`
 

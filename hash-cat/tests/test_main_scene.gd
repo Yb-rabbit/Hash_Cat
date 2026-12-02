@@ -1,0 +1,313 @@
+extends SceneTree
+## headless 2D 场景自检（极简界面）：godot --headless --path . --script res://tests/test_main_scene.gd
+## 退出码 0 = 全部通过。
+
+var fails := 0
+var checks := 0
+var _done_at := -1        ## 后台协程跑到哪一刻结束（用来测「停留被按键跳过」）
+
+func _initialize() -> void:
+	_run()
+
+## 把 reveal_dot 放到后台跑（不 await），结束时记一笔时间戳。
+func _probe_reveal(ui, index: int, suit: int) -> void:
+	await ui.reveal_dot(index, suit)
+	_done_at = Time.get_ticks_msec()
+
+func _check(cond: bool, label: String) -> void:
+	checks += 1
+	if cond:
+		print("  PASS  " + label)
+	else:
+		fails += 1
+		printerr("  FAIL  " + label)
+
+func _finish() -> void:
+	print("--------------------------------")
+	print("检查 %d 项，失败 %d 项" % [checks, fails])
+	quit(0 if fails == 0 else 1)
+
+func _run() -> void:
+	print("== 恶猫轮盘 2D 场景自检（极简界面）==")
+	var packed := load("res://scenes/Main.tscn") as PackedScene
+	_check(packed != null, "2D 场景可加载")
+	if packed == null:
+		_finish()
+		return
+	var g = packed.instantiate()
+	get_root().add_child(g)
+	await process_frame
+	await process_frame
+
+	_check(g.match_flow != null and g.match_flow.battle != null, "开局即创建对局")
+	_check(g.ui != null, "界面层已挂载")
+	var b: Battle = g.match_flow.battle
+	_check(b.hp_max == 2 or b.hp_max == 3, "第 1 局生命上限 2 或 3（实际 %d）" % b.hp_max)
+	_check(g.match_flow.hp_max() == b.hp_max, "MatchFlow 报的上限与对局一致")
+	_check(g.ui._round_label.text.begins_with("第 1 / 3 局"), "局数标签：第 1 / 3 局")
+
+	# 极简默认：说明与日志都收起
+	_check(not g.ui.help_visible(), "开场不展开使用说明（默认收起）")
+	_check(not g.ui.log_visible(), "开场不展开日志（默认收起）")
+	g.ui.toggle_help()
+	_check(g.ui.help_visible(), "H 展开使用说明")
+	g.ui.toggle_help()
+	_check(not g.ui.help_visible(), "再按一次收起")
+	g.ui.toggle_log()
+	_check(g.ui.log_visible(), "L 展开日志")
+	g.ui.toggle_log()
+	_check(not g.ui.log_visible(), "再按一次收起")
+	_check(g.ui._help_label.text.contains("三局全胜"), "使用说明写清了胜负条件")
+
+	# 结构：血格 / 圆点 / 道具格 / 按钮 / pill
+	_check(g.ui._hp_cells[0].size() == b.hp_max, "玩家血格数 = 本局生命上限")
+	_check(g.ui._hp_cells[1].size() == b.hp_max, "猫的血格数 = 本局生命上限")
+	_check(g.ui._dots.size() == b.chamber.size(), "圆点数量 = 装填条数")
+	_check(b.chamber.size() >= Rules.CHAMBER_MIN and b.chamber.size() <= Rules.CHAMBER_MAX, "装填条数落在 2~8")
+	_check(g.ui._item_buttons[0].size() == Rules.ITEM_CAP, "玩家道具格 8 个")
+	_check(g.ui._item_buttons[1].size() == Rules.ITEM_CAP, "猫的道具格 8 个")
+	var base_only := true
+	for id in b.items[Rules.PLAYER]:
+		if not Rules.ITEM_BASE.has(id):
+			base_only = false
+	_check(base_only, "第 1 局手牌只来自基础四张（大红叉/耳机/火腿肠还没解锁）")
+	_check(g.ui._shoot_self.text == "对自己 1", "按钮直接写伤害（默认 1 点）")
+	_check(g.ui._pill_label.text == "你的回合", "行动 pill 显示你的回合")
+	_check(g.ui._log_lines.size() > 0, "开场就写入日志（面板收起也留痕）")
+	_check(g.ui._shoot_self.disabled == false, "轮到玩家时发射按钮可用")
+
+	# 演出：headless 默认关，且只读战局状态
+	_check(g.ui.anim == false, "headless 下演出默认关闭（测试 / 冒烟不受影响）")
+	var chamber_before: Array = b.chamber.duplicate()
+	var index_before: int = b.chamber_index
+	var hp_before_all: Array = b.hp.duplicate()
+	var nodes_before: int = g.ui.get_child_count()
+	g.ui.hold_sec = 0.0            # 这两处「停住 3 秒」下面单独测，这里先跳过免得拖慢套件
+	g.ui.anim = true
+	await g.ui.play_load(b.chamber.size(), 1, 1)
+	await g.ui.reveal_dot(b.chamber_index, b.current_suit())
+	await g.ui.play_eject(b.chamber_index, b.current_suit())
+	await g.ui.pulse_dots([b.chamber_index])
+	await process_frame
+	await process_frame
+	_check(b.chamber == chamber_before and b.chamber_index == index_before, "演出不动枪膛（弹序与当前位置不变）")
+	_check(b.hp == hp_before_all, "演出不动血量")
+	_check(g.ui.get_child_count() == nodes_before, "装填 / 揭晓 / 弹出的临时节点都回收了")
+	_check(g.ui._dots.size() == b.chamber.size(), "演出后圆点数量仍等于枪膛")
+	var dots_ok := true
+	for dot in g.ui._dots:
+		var panel: Panel = dot
+		if not is_equal_approx(panel.modulate.a, 1.0) or panel.scale != Vector2.ONE:
+			dots_ok = false
+	_check(dots_ok, "演出后圆点回到不透明原尺寸（不留半截动画）")
+
+	# 开火演出（① 准星 → ③ 飞行 → ④ 命中 → ⑤ 掉血）：只回放，不改战局
+	var hp_before_shot: Array = b.hp.duplicate()
+	var chamber_before_shot: Array = b.chamber.duplicate()
+	var index_before_shot: int = b.chamber_index
+	var nodes_before_shot: int = g.ui.get_child_count()
+	await g.ui.play_intent(Rules.PLAYER, Rules.AI)
+	var aim: Control = g.ui.get_node_or_null("Reticle") as Control
+	_check(aim != null, "瞄准时出现准星")
+	_check(aim != null and (aim.position + aim.size * 0.5).distance_to(g.ui._cat_center(Rules.AI)) < 20.0,
+		"准星套在被瞄准的那只身上")
+	_check(aim != null and g.ui.cat_ai.modulate.r < 0.8 and g.ui.cat_player.modulate.r > 0.9,
+		"开枪方提亮、目标压暗（帮忙读「谁开的枪」）")
+	await g.ui.play_shot(Rules.PLAYER, Rules.AI, Rules.Suit.EXPIRED, 1, int(b.hp[Rules.AI]) - 1)
+	await process_frame
+	await process_frame
+	_check(b.hp == hp_before_shot and b.chamber == chamber_before_shot and b.chamber_index == index_before_shot,
+		"开火演出不动血量与枪膛（只回放结果）")
+	_check(g.ui.get_node_or_null("Reticle") == null, "命中那一拍准星收起")
+	_check(g.ui.get_child_count() == nodes_before_shot, "准星 / 子弹 / 白环 / 飘字的临时节点都回收了")
+	_check(is_equal_approx(g.ui.cat_player.modulate.a, 1.0) and is_equal_approx(g.ui.cat_ai.modulate.a, 1.0),
+		"开火演出后两只猫的亮度复原（不留压暗 / 闪红）")
+	var cells_ok := true
+	for cell in g.ui._hp_cells[Rules.AI]:
+		var panel: Panel = cell
+		if not is_equal_approx(panel.modulate.a, 1.0) or panel.scale != Vector2.ONE:
+			cells_ok = false
+	_check(cells_ok, "掉血演出后血格回到不透明原尺寸（不留半截动画）")
+
+	# 自射：准星套自己，不再有任何额外高亮（以前血量 1 时「对自己」会变红框）
+	await g.ui.play_intent(Rules.PLAYER, Rules.PLAYER)
+	var self_aim: Control = g.ui.get_node_or_null("Reticle") as Control
+	_check(self_aim != null and (self_aim.position + self_aim.size * 0.5).distance_to(g.ui._cat_center(Rules.PLAYER)) < 20.0,
+		"自射时准星套在自己身上")
+	_check(g.ui.cat_player.modulate == Color.WHITE and g.ui.cat_ai.modulate == Color.WHITE,
+		"自射不做额外提亮 / 压暗（只靠准星说）")
+
+	# 开火演出不再往 pill 里塞「瞄准 / 揭晓」：文案不动，只淡化 + 锁按钮
+	g.ui.set_busy(true)
+	_check(g.ui._pill_label.text == "你的回合" and g.ui._pill_panel.modulate.a < 0.7,
+		"开火演出不改 pill 文案，只淡化")
+	g.ui.set_busy(false)
+	_check(is_equal_approx(g.ui._pill_panel.modulate.a, 1.0), "演出结束 pill 复原")
+	await process_frame
+	_check(g.ui.get_node_or_null("Reticle") == null, "set_busy(false) 兜底收走准星")
+
+	var hp_keep := int(b.hp[Rules.PLAYER])
+	b.hp[Rules.PLAYER] = 1
+	g._refresh()
+	_check(not g.ui._shoot_self.has_theme_stylebox_override("normal"), "血量 1 时「对自己」不再额外变红框")
+	b.hp[Rules.PLAYER] = hp_keep
+	g._refresh()
+
+	var t_shot := Time.get_ticks_msec()
+	g.ui.anim = false
+	await g.ui.play_intent(Rules.PLAYER, Rules.AI)
+	await g.ui.play_shot(Rules.PLAYER, Rules.AI, Rules.Suit.FRESH, 0, int(b.hp[Rules.AI]))
+	await g.ui.play_damage(Rules.AI, 0, int(b.hp[Rules.AI]))
+	_check(Time.get_ticks_msec() - t_shot < 300, "anim 关闭时开火演出只等一帧（headless 不被拖慢）")
+	_check(g.ui.get_child_count() == nodes_before_shot, "anim 关闭时不建临时节点")
+	g.ui.anim = true                  # 下面的「停留」还要用真动画计时
+
+	# 停留（分堆 / 揭晓）：默认 3 秒看清，可点掉，也能被覆盖或关掉
+	_check(BattleUI.CHIP_HOLD >= 3.0 and BattleUI.REVEAL_HOLD >= 3.0, "分堆与揭晓默认停住 3 秒")
+	var t0 := Time.get_ticks_msec()
+	await g.ui.play_load(b.chamber.size(), 1, 1)
+	await g.ui.reveal_dot(b.chamber_index, b.current_suit())
+	_check(Time.get_ticks_msec() - t0 < 1500, "hold_sec = 0 时两处停留直接跳过（不等 3 秒）")
+
+	g.ui.hold_sec = 0.3
+	var t1 := Time.get_ticks_msec()
+	await g.ui.reveal_dot(b.chamber_index, b.current_suit())
+	_check(Time.get_ticks_msec() - t1 >= 250, "hold_sec 覆盖生效（0.3 秒档真的停了一下）")
+
+	g.ui.hold_sec = 3.0
+	_done_at = -1
+	var t2 := Time.get_ticks_msec()
+	_probe_reveal(g.ui, b.chamber_index, b.current_suit())
+	await create_timer(0.45).timeout          # 0.28 秒放大完才进入停留
+	_check(g.ui._holding, "停留期间处于 holding 状态（等玩家看清）")
+	var key := InputEventKey.new()
+	key.pressed = true
+	g.ui._input(key)
+	var deadline := Time.get_ticks_msec() + 3000
+	while _done_at < 0 and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_check(_done_at >= 0 and _done_at - t2 < 1200, "按任意键立刻跳过停留（3 秒只是上限）")
+
+	g.ui.hold_sec = -1.0
+	var t3 := Time.get_ticks_msec()
+	g.ui.anim = false
+	await g.ui.reveal_dot(b.chamber_index, b.current_suit())
+	_check(Time.get_ticks_msec() - t3 < 500, "anim 关闭时停留只等一帧（headless 不被 3 秒拖慢）")
+
+	g.ui.anim = false
+	g._refresh()
+
+	# 演出期间重复输入只算一发
+	b.chamber = [Rules.Suit.FRESH, Rules.Suit.FRESH]
+	b.chamber_index = 0
+	b.state = Rules.State.ACTION_SELECT
+	b.current = Rules.PLAYER
+	b.used_this_turn = [{}, {}]
+	g._refresh()
+	g._on_shoot(Rules.Target.SELF)
+	g._on_shoot(Rules.Target.SELF)
+	await create_timer(0.7).timeout
+	_check(b.chamber_index == 1, "演出期间重复点击只打出一发")
+
+	# 演出锁：按钮禁用 + pill 显示环节名
+	g.ui.set_busy(true, "装填中")
+	g._refresh()
+	_check(g.ui._shoot_self.disabled and g.ui._shoot_enemy.disabled, "演出期间两颗发射按钮都禁用")
+	_check(g.ui._pill_label.text == "装填中", "演出期间 pill 显示当前环节")
+	g.ui.set_busy(false)
+	g._refresh()
+	_check(g.ui._pill_label.text == "你的回合", "演出结束 pill 回到回合提示")
+
+	# 开枪：钉死一条新鲜薄荷并自射，玩家应继续行动
+	b.chamber = [Rules.Suit.FRESH, Rules.Suit.EXPIRED]
+	b.chamber_index = 0
+	b.state = Rules.State.ACTION_SELECT
+	b.current = Rules.PLAYER
+	b.used_this_turn = [{}, {}]
+	b.sawed = [false, false]
+	g._refresh()
+	var log_before: int = g.ui._log_lines.size()
+	var hp_before: int = int(b.hp[Rules.PLAYER])
+	g._on_shoot(Rules.Target.SELF)
+	await create_timer(0.7).timeout
+	_check(int(b.hp[Rules.PLAYER]) == hp_before, "新鲜自射不扣血")
+	_check(b.current == Rules.PLAYER and b.state == Rules.State.ACTION_SELECT, "新鲜自射拿到额外回合")
+	_check(g.ui._log_lines.size() > log_before, "开枪写进日志")
+
+	# 道具：口香糖（文本 / 空格隐藏 / 生效）
+	b.hp[Rules.PLAYER] = 1
+	b.items[Rules.PLAYER] = [Rules.GUM]
+	b.used_this_turn = [{}, {}]
+	b.state = Rules.State.ACTION_SELECT
+	b.current = Rules.PLAYER
+	g._refresh()
+	_check(g.ui._item_buttons[0][0].text.contains("风味口香糖"), "道具格显示卡牌文本")
+	_check(g.ui._item_buttons[0][0].visible, "有牌的格子才出现")
+	_check(not g.ui._item_buttons[0][1].visible, "空格不画（减少视觉噪音）")
+	_check(g.ui.slot_id(0) == Rules.GUM, "槽位 id 与手牌一致")
+	_check(g.ui._item_buttons[0][0].disabled == false, "可用道具的按钮可点")
+	g._on_item(Rules.GUM)
+	await create_timer(0.4).timeout
+	_check(int(b.hp[Rules.PLAYER]) == 2, "点道具即生效（回 1 点）")
+	_check(b.used_count(Rules.PLAYER, Rules.GUM) == 1, "同一张牌本回合记为已用")
+
+	# 纸巾（手锯）：按钮伤害数字立刻变 2，且不可叠加
+	b.items[Rules.PLAYER] = [Rules.TISSUE, Rules.TISSUE]
+	b.used_this_turn = [{}, {}]
+	b.sawed = [false, false]
+	b.state = Rules.State.ACTION_SELECT
+	b.current = Rules.PLAYER
+	b.chamber = [Rules.Suit.EXPIRED, Rules.Suit.FRESH]
+	b.chamber_index = 0
+	g._refresh()
+	g._on_item(Rules.TISSUE)
+	await create_timer(0.4).timeout
+	_check(b.sawed[Rules.PLAYER], "纸巾：进入加伤状态")
+	_check(g.ui._shoot_self.text == "对自己 2", "加伤后按钮显示 2 点（打自己也一样）")
+	_check(g.ui._item_buttons[0][0].disabled, "已加伤时纸巾格置灰")
+	g._refresh()
+	_check(g.ui._pill_label.text == "你的回合", "用牌不消耗行动权，pill 仍是你的回合")
+
+	# 局终 pill
+	b.state = Rules.State.ROUND_OVER
+	g._refresh()
+	_check(g.ui._pill_label.text == "本局结束", "局终 pill 显示本局结束")
+	b.state = Rules.State.ACTION_SELECT
+	# 局终遮罩 → 第 2 局（生命上限 4）
+	b.hp[Rules.AI] = 0
+	g.match_flow.on_round_ended({"winner": Rules.PLAYER, "hp": [2, 0], "hp_max": 2})
+	g._show_round_overlay()
+	await process_frame
+	_check(g.ui.overlay_visible(), "局终遮罩出现")
+	g._on_overlay_pressed()
+	await process_frame
+	_check(not g.ui.overlay_visible(), "点掉遮罩后继续")
+	_check(g.match_flow.round_index == 2, "进入第 2 局")
+	_check(g.match_flow.hp_max() == 4, "第 2 局生命上限 4")
+	_check(g.ui._hp_cells[0].size() == 4, "血格随局重建为 4")
+
+	# 第 3 局（生命上限 6）
+	g.match_flow.on_round_ended({"winner": Rules.PLAYER, "hp": [4, 0], "hp_max": 4})
+	g._on_overlay_pressed()
+	await process_frame
+	_check(g.match_flow.round_index == 3 and g.match_flow.hp_max() == 6, "第 3 局生命上限 6")
+	_check(g.ui._hp_cells[0].size() == 6, "血格随局重建为 6")
+
+	# 三局全胜 → 通关
+	g.match_flow.on_round_ended({"winner": Rules.PLAYER, "hp": [6, 0], "hp_max": 6})
+	_check(g.match_flow.over and g.match_flow.cleared, "第三胜 → 整场通关")
+	g._show_round_overlay()
+	await process_frame
+	_check(g.ui.overlay_visible() and g.ui._overlay_title.text.contains("赢了"), "通关遮罩与标题正确")
+
+	# 再来一场 → 输一局即失败
+	g._on_overlay_pressed()
+	await process_frame
+	_check(g.match_flow.round_index == 1 and not g.match_flow.over, "再来一场：回到第 1 局")
+	g.match_flow.on_round_ended({"winner": Rules.AI, "hp": [0, 2], "hp_max": 2})
+	_check(g.match_flow.over and g.match_flow.failed, "输一局 → 整场失败")
+	g._show_round_overlay()
+	await process_frame
+	_check(g.ui._overlay_title.text.contains("哈尽了"), "失败遮罩标题正确")
+
+	_finish()

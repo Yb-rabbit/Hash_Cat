@@ -1,0 +1,126 @@
+class_name RunRules
+extends RefCounted
+## 一场对局的规则配置：局数、血量序列、道具阶梯、装填曲线、换弹先手。
+##
+## 经典三局 = classic()（对齐《恶魔轮盘》：生命 2/3 · 4 · 6、逐轮放宽道具池）；
+## 无尽       = endless()（首轮 3、之后 ±1 游走夹在 2~5、封顶 5 保住压力）；
+## 以后新的玩法（例如自定义难度）都从这层派生，Battle / MatchFlow 只认这份配置。
+##
+## 这里全是纯数据 + 纯函数，随机源注入，headless 测试可以直接断言。
+
+enum Kind { CLASSIC, ENDLESS }
+
+const HP_ENDLESS_FIRST := 3          ## 无尽首轮血量（开场不至于被 2 血暴死）
+const HP_ENDLESS_CAP := 5            ## 无尽血量封顶：再高就只是拖长，压力反而被稀释
+const HP_ENDLESS_FLOOR := 2          ## 无尽血量下限
+const HP_FIRST_CHOICES := [2, 3]     ## 经典首局在 2 / 3 之间随机（三局全胜制下这点新鲜感够用）
+const HP_CLASSIC_TAIL := [4, 6]      ## 经典的 2、3 局
+
+var kind: int = Kind.CLASSIC
+var rounds: int = 3                  ## -1 = 不限局数（无尽）
+var wins_needed: int = 3             ## 0 = 没有「通关」这回事
+var reload_first: int = -1           ## -1 = 沿用上一发结果；0/1 = 每次装填后固定由某方先手
+
+var _hp_seq: Array[int] = []         ## 已经定下来的每轮血量（经典开局就把三局全排好）
+
+# ---------------------------------------------------------------- 生命周期
+
+## 开一场：经典一次把三局血量排好（遮罩里的「下一局上限」才有得说），无尽只定首轮。
+func begin_run(rng: RandomNumberGenerator) -> void:
+	_hp_seq.clear()
+	if kind == Kind.ENDLESS:
+		_hp_seq.append(HP_ENDLESS_FIRST)
+		return
+	var first: int = int(HP_FIRST_CHOICES[rng.randi_range(0, HP_FIRST_CHOICES.size() - 1)])
+	_hp_seq.append(first)
+	for cap in HP_CLASSIC_TAIL:
+		_hp_seq.append(int(cap))
+
+# ---------------------------------------------------------------- 血量
+
+## 第 i 轮（1 起）的生命上限。无尽模式下超出已生成范围就现场推进一轮。
+## rng 为空时按确定值推进（方便没有随机源的断言）。
+func hp_for_round(i: int, rng: RandomNumberGenerator = null) -> int:
+	var want: int = maxi(1, i)
+	if _hp_seq.is_empty():
+		## 没走 begin_run 就直接问（例如测试里 setup 一个临时对局）：当作刚开局
+		_hp_seq.append(HP_ENDLESS_FIRST if kind == Kind.ENDLESS else Rules.HP_BY_ROUND[0])
+	while _hp_seq.size() < want:
+		if kind == Kind.ENDLESS:
+			_hp_seq.append(_walk_hp(int(_hp_seq[_hp_seq.size() - 1]), rng))
+		else:
+			_hp_seq.append(Rules.hp_max_for_round(_hp_seq.size() + 1))
+	return int(_hp_seq[want - 1])
+
+## 已经定下来的血量序列（测试与 UI 用）。
+func hp_sequence() -> Array[int]:
+	return _hp_seq.duplicate()
+
+## 无尽游走：2 血必定回升 3（2 只作「低谷瞬间」，不会连着两轮）；
+## 其余情况 ±1，夹在 2~5 —— 5 血也有 50% 回落，压力不会随轮次衰减。
+func _walk_hp(cur: int, rng: RandomNumberGenerator) -> int:
+	if cur <= HP_ENDLESS_FLOOR:
+		return HP_ENDLESS_FIRST
+	var go_up := true if rng == null else rng.randf() < 0.5
+	var nxt: int = cur + (1 if go_up else -1)
+	return clampi(nxt, HP_ENDLESS_FLOOR, HP_ENDLESS_CAP)
+
+## 下一局血量预告：经典能准确预告（开局已排好），无尽返回 -1（走势未定）。
+func next_hp_preview(current_round: int) -> int:
+	if kind == Kind.ENDLESS:
+		return -1
+	var nxt: int = current_round + 1
+	if rounds > 0 and nxt > rounds:
+		return -1
+	return hp_for_round(nxt)
+
+# ---------------------------------------------------------------- 道具阶梯
+
+## 本局道具池：4 张基础（攻 / 看 / 守 / 控）+ 按轮次解锁（大红叉 → 耳机 → 火腿肠）。
+## 经典：4 → 5 → 7；无尽：每两轮加一张，第 7 轮起全开。
+func items_for_round(i: int) -> Array:
+	var extra := 0
+	if kind == Kind.ENDLESS:
+		extra = clampi(int((maxi(1, i) - 1) / 2), 0, Rules.ITEM_UNLOCK.size())
+	else:
+		extra = [0, 1, 3][clampi(i - 1, 0, 2)]
+	return Rules.ITEM_BASE + Rules.ITEM_UNLOCK.slice(0, extra)
+
+## 抽取张数：脆局（≤ HP_THIN）双方各多抽 1 张 —— 薄血不该只剩祈祷。
+func draw_min(hp_max: int) -> int:
+	return Rules.DRAW_MIN + (1 if hp_max <= Rules.HP_THIN else 0)
+
+func draw_max(hp_max: int) -> int:
+	return Rules.DRAW_MAX + (1 if hp_max <= Rules.HP_THIN else 0)
+
+# ---------------------------------------------------------------- 装填曲线
+
+## 经典固定 2~8；无尽每两轮抬一次：2~8 → 3~9 → 4~10 → 5~12。
+func chamber_min(i: int) -> int:
+	if kind != Kind.ENDLESS:
+		return Rules.CHAMBER_MIN
+	return Rules.CHAMBER_MIN + clampi(int((maxi(1, i) - 1) / 2), 0, 3)
+
+func chamber_max(i: int) -> int:
+	if kind != Kind.ENDLESS:
+		return Rules.CHAMBER_MAX
+	var bump: int = [0, 1, 2, 4][clampi(int((maxi(1, i) - 1) / 2), 0, 3)]
+	return Rules.CHAMBER_MAX + bump
+
+# ---------------------------------------------------------------- 预设
+
+static func classic() -> RunRules:
+	var r := RunRules.new()
+	r.kind = Kind.CLASSIC
+	r.rounds = Rules.ROUNDS
+	r.wins_needed = Rules.WINS_NEEDED
+	r.reload_first = -1
+	return r
+
+static func endless() -> RunRules:
+	var r := RunRules.new()
+	r.kind = Kind.ENDLESS
+	r.rounds = -1
+	r.wins_needed = 0
+	r.reload_first = Rules.PLAYER      ## 明示偏向玩家：每次装填后你先手（规则说明里写清）
+	return r

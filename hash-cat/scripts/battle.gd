@@ -1,71 +1,135 @@
 class_name Battle
 extends RefCounted
 ## 单局状态机：零节点引用，只用信号向外广播。
-## 流程：LOADING → TURN_START → ACTION_SELECT → RESOLVE → CHECK → (ROUND_OVER | LOADING | TURN_START)
+## 流程：LOAD → TURN_START → ACTION_SELECT → RESOLVE → CHECK → (ROUND_OVER | LOAD | TURN_START)
+##
+## 规则基线对齐《恶魔轮盘》：生命 2/4/6；装填 2~8 条薄荷（必含新鲜与过期）；
+## 过期扣 1 点并换人；新鲜打自己拿到额外回合；弹尽重装。
+## 纸巾 = 手锯（下一枪 +1，打自己也加，打完失效）；大红叉 = 啤酒（弹出当前并公开，回合不结束）。
 
 signal state_changed(state: int)
 signal told(text: String, emotion: String)      ## AI 演出（文案 + 表情 key）
-signal notice(text: String)                     ## 中立播报（道具、跳过、丢弃等）
-signal fired(info: Dictionary)                  ## 开出一枪：{actor, target, suit, damage_target, hp}
-signal reloaded(info: Dictionary)                ## 装填完成：{chamber, items}
+signal notice(text: String)                     ## 中立播报（装填 / 道具 / 跳过 / 扣血）
+signal fired(info: Dictionary)                  ## 开出一枪：{actor, target, suit, damage, hp}
+signal reloaded(info: Dictionary)               ## 装填完成：{chamber, fresh, expired, items}
 signal items_changed(side: int)                 ## 某侧道具数量变化
-signal round_ended(result: Dictionary)          ## {winner, hp, chamber}
+signal round_ended(result: Dictionary)          ## {winner, hp, hp_max, chamber}
 
 var rng: RandomNumberGenerator
 
-var hp: Array = [Rules.HP_MAX, Rules.HP_MAX]
+var hp_max: int = Rules.HP_DEFAULT          ## 本局生命上限（经典 2/3、4、6；无尽 2~5）
+var hp: Array = [0, 0]
+var rules: RunRules = null                      ## 本场规则；null = 单局夹具（测试直接 new Battle）
+var round_index := 1                            ## 第几轮（1 起），规则按它给装填/道具阶梯
 var items: Array = [[], []]                     ## Array[Array[String]]，每侧一个包
-var chamber: Array = []                         ## Array[int]，0 虚 1 实
+var warehouse: Array = []                       ## 薄荷仓库（本局持有，抽光补池）
+var chamber: Array = []                         ## Array[int]，0 新鲜 1 过期
 var chamber_index := 0
 var current := Rules.PLAYER
-var state: int = Rules.State.LOADING
-var last_item_used: Array = ["", ""]            ## 同名不可连用（裁决 A2）
-var skip_next: Array = [false, false]           ## 纸箱扣：跳过下一回合
-var knows_current: Array = [false, false]       ## 是否已窥视当前弹
-var known_suit: Array = [-1, -1]                ## 窥视结果，-1 未知
+var state: int = Rules.State.LOAD
 
-func _init(p_rng: RandomNumberGenerator = null) -> void:
+var used_this_turn: Array = [{}, {}]            ## {side: {item_id: count}}，同名单回合 1 次
+var skip_next: Array = [false, false]           ## 黄油：跳过整个回合
+var sawed: Array = [false, false]               ## 纸巾（手锯）：下一枪 +1，打自己也加
+var knows_current: Array = [false, false]       ## 手套：是否已知当前这一条
+var known_suit: Array = [-1, -1]                ## 手套结果，-1 未知
+var known_pos: Array = [{}, {}]                 ## 耳机：{chamber 下标: suit} 私知
+
+func _init(p_rng: RandomNumberGenerator = null, p_hp_max := 0) -> void:
 	rng = p_rng if p_rng != null else Rules.make_rng()
+	if p_hp_max > 0:
+		hp_max = p_hp_max
+
+## 接上本场规则与轮次：血量、装填区间、道具池、抽取张数全由 RunRules 决定。
+## 不调它时（测试直接 new Battle）走 Rules 里的默认值，行为与从前一致。
+func setup(p_rules: RunRules, p_round_index: int) -> void:
+	rules = p_rules
+	round_index = maxi(1, p_round_index)
+	hp_max = rules.hp_for_round(round_index, rng)
+
+# ---------------------------------------------------------------- 规则取值
+
+func chamber_min() -> int:
+	return rules.chamber_min(round_index) if rules != null else Rules.CHAMBER_MIN
+
+func chamber_max() -> int:
+	return rules.chamber_max(round_index) if rules != null else Rules.CHAMBER_MAX
+
+func item_pool() -> Array:
+	return rules.items_for_round(round_index) if rules != null else Rules.ITEM_POOL
+
+func draw_min() -> int:
+	return rules.draw_min(hp_max) if rules != null else Rules.DRAW_MIN
+
+func draw_max() -> int:
+	return rules.draw_max(hp_max) if rules != null else Rules.DRAW_MAX
+
+## 装填后的先手：规则说定就按规则（无尽偏向玩家），否则沿用上一发结果。
+func _reload_first(fallback: int) -> int:
+	if rules != null and rules.reload_first >= 0:
+		return rules.reload_first
+	return fallback
 
 # ---------------------------------------------------------------- 生命周期
 
-## 开始一局。carry_items 供测试注入；正式流程（A1′：局间清空重抽）传空数组。
-func start(carry_items: Array = [[], []]) -> void:
-	hp = [Rules.HP_MAX, Rules.HP_MAX]
-	items = [carry_items[0].duplicate(), carry_items[1].duplicate()]
+## 开始一局。p_hp_max > 0 时覆盖本局生命上限（测试夹具用；MatchFlow 走 setup）。
+func start(p_hp_max := 0) -> void:
+	if p_hp_max > 0:
+		hp_max = p_hp_max
+	if hp_max <= 0:
+		hp_max = Rules.HP_DEFAULT
+	hp = [hp_max, hp_max]
+	items = [[], []]
 	current = Rules.PLAYER
-	last_item_used = ["", ""]
+	used_this_turn = [{}, {}]
 	skip_next = [false, false]
-	knows_current = [false, false]
-	known_suit = [-1, -1]
+	sawed = [false, false]
+	_reset_knowledge()
+	warehouse = Loader.make_warehouse(rng)
 	_load()
 	_begin_turn()
 
+## 装填：后手抽 2~8 条薄荷（校验 + 重抽），再给双方各抽 2~4 张道具。
 func _load() -> void:
-	chamber = Loader.build_chamber(rng)
+	var stage := Loader.draw_stage(rng, warehouse, chamber_min(), chamber_max())
+	chamber = stage.chamber
 	chamber_index = 0
-	knows_current = [false, false]
-	known_suit = [-1, -1]
-	state = Rules.State.LOADING
+	_reset_knowledge()
+	state = Rules.State.LOAD
 	state_changed.emit(state)
-
-	var results := Loader.refill(rng, items)
+	notice.emit("装填 %d 条薄荷：新鲜 %d · 过期 %d，顺序未知。" % [
+		chamber.size(), int(stage.fresh), int(stage.expired),
+	])
+	var results := Loader.refill(rng, items, item_pool(), draw_min(), draw_max())
 	for side in 2:
 		var res: Dictionary = results[side]
-		if res.discarded > 0:
-			notice.emit("道具栏已满（%d/%d），%d 件被丢弃" % [items[side].size(), Rules.MAX_ITEMS, res.discarded])
+		var added: Array = res.added
+		if int(res.discarded) > 0:
+			notice.emit("%s 的道具格已满（%d/%d），%d 张被丢弃。" % [
+				Rules.side_name(side), items[side].size(), Rules.ITEM_CAP, int(res.discarded),
+			])
+		if added.size() > 0:
+			var names := PackedStringArray()
+			for id in added:
+				names.append(Rules.item_name(id))
+			notice.emit("%s 抽到 %d 张道具牌：%s" % [Rules.side_name(side), added.size(), "、".join(names)])
 		items_changed.emit(side)
-	reloaded.emit({"chamber": chamber.duplicate(), "items": [items[0].duplicate(), items[1].duplicate()]})
+	reloaded.emit({
+		"chamber": chamber.duplicate(),
+		"fresh": int(stage.fresh),
+		"expired": int(stage.expired),
+		"items": [items[0].duplicate(), items[1].duplicate()],
+	})
 
 func _begin_turn() -> void:
 	var guard := 0
 	while true:
 		state = Rules.State.TURN_START
 		state_changed.emit(state)
-		items_changed.emit(current)
+		used_this_turn[current] = {}
 		if skip_next[current]:
 			skip_next[current] = false
-			notice.emit("%s被纸箱扣住，跳过这一回合" % Rules.side_name(current))
+			notice.emit("%s 被黄油围住，整个回合作废。" % Rules.side_name(current))
 			current = 1 - current
 			guard += 1
 			if guard < 4:
@@ -74,40 +138,45 @@ func _begin_turn() -> void:
 	state = Rules.State.ACTION_SELECT
 	state_changed.emit(state)
 
-# ---------------------------------------------------------------- 玩家 / AI 行动
+# ---------------------------------------------------------------- 射击（占行动）
 
-## 开枪。target 用 Rules.Target。
+## 开枪。target 用 Rules.Target。过期伤害 = 1，纸巾（手锯）加成对「打自己」同样生效。
 func request_shoot(target: int) -> Dictionary:
 	if state != Rules.State.ACTION_SELECT:
-		return {"ok": false, "reason": "现在不能开枪"}
+		return {"ok": false, "reason": "现在不能射击"}
+	if chamber_index >= chamber.size():
+		return {"ok": false, "reason": "枪膛里没有薄荷"}
 
 	var actor := current
 	state = Rules.State.RESOLVE
 	state_changed.emit(state)
 
-	var suit: int = chamber[chamber_index]
+	var suit: int = int(chamber[chamber_index])
 	chamber_index += 1
-
-	var next_actor := actor
-	var damage_target := -1
-	if suit == Rules.Suit.LIVE:
-		damage_target = actor if target == Rules.Target.SELF else 1 - actor
-		hp[damage_target] = maxi(0, hp[damage_target] - 1)
-		next_actor = 1 - actor
+	var next_actor := 1 - actor
+	var victim := -1
+	var damage := 0
+	var extra_turn := false
+	if suit == Rules.Suit.EXPIRED:
+		victim = actor if target == Rules.Target.SELF else 1 - actor
+		damage = Rules.DAMAGE + (Rules.TISSUE_BONUS if sawed[actor] else 0)
+		hp[victim] = maxi(0, int(hp[victim]) - damage)
 	else:
-		if target == Rules.Target.ENEMY:
-			next_actor = 1 - actor
+		if target == Rules.Target.SELF:
+			next_actor = actor               ## 新鲜打自己 → 额外回合
+			extra_turn = true
 
-	# 这一发已用掉：窥视信息随之作废（裁决 A4）；连续同名道具限制随行动结束重置
-	knows_current = [false, false]
-	known_suit = [-1, -1]
-	last_item_used[actor] = ""
+	_reset_knowledge()
+	sawed[actor] = false                ## 手锯只加成这一枪，打完失效
+	used_this_turn[actor] = {}
 
 	fired.emit({
 		"actor": actor,
 		"target": target,
 		"suit": suit,
-		"damage_target": damage_target,
+		"damage": damage,
+		"victim": victim,
+		"extra_turn": extra_turn,
 		"hp": hp.duplicate(),
 	})
 
@@ -115,41 +184,54 @@ func request_shoot(target: int) -> Dictionary:
 	state_changed.emit(state)
 	return _after_check(next_actor)
 
-## 使用道具。不消耗行动权（用完仍须开枪）。
+# ---------------------------------------------------------------- 道具（不占行动）
+
+## 使用道具。所有牌都不消耗行动权；大红叉（啤酒）弹出当前薄荷，回合仍然继续。
 func use_item(id: String) -> Dictionary:
 	var check := item_usable(current, id)
 	if not check.ok:
 		return check
-
 	var actor := current
 	items[actor].erase(id)
-	last_item_used[actor] = id
+	used_this_turn[actor][id] = used_count(actor, id) + 1
 
 	match id:
-		Rules.PEEK:
-			known_suit[actor] = chamber[chamber_index]
-			knows_current[actor] = true
-			notice.emit("%s偷看了一眼：这一发是%s。" % [
-				Rules.side_name(actor),
-				"实弹" if known_suit[actor] == Rules.Suit.LIVE else "虚弹",
+		Rules.TISSUE:
+			sawed[actor] = true
+			notice.emit("%s 抽出纸巾把枪管擦亮：下一枪 %d 点伤害，打自己也一样。" % [
+				Rules.side_name(actor), Rules.DAMAGE + Rules.TISSUE_BONUS,
 			])
-		Rules.CATNIP:
-			chamber_index += 1
-			knows_current = [false, false]
-			known_suit = [-1, -1]
-			notice.emit("猫薄荷把这一发弹飞了（真假不明）。")
-			items_changed.emit(actor)
-			if chamber_index >= chamber.size():
-				state = Rules.State.CHECK
-				state_changed.emit(state)
-				return _after_check(actor)
-			return {"ok": true, "reason": ""}
-		Rules.LICK:
-			hp[actor] = mini(Rules.HP_MAX, hp[actor] + 1)
-			notice.emit("%s舔了三下，回 1 血。" % Rules.side_name(actor))
-		Rules.BOX:
+		Rules.GUM:
+			hp[actor] = mini(hp_max, int(hp[actor]) + 1)
+			notice.emit("%s 嚼了风味口香糖，回 1 点生命（%d/%d）。" % [Rules.side_name(actor), int(hp[actor]), hp_max])
+		Rules.BUTTER:
 			skip_next[1 - actor] = true
-			notice.emit("%s把纸箱扣在了对面头上。" % Rules.side_name(actor))
+			notice.emit("%s 抹开黄油：对方被围住，整个回合作废。" % Rules.side_name(actor))
+		Rules.GLOVES:
+			knows_current[actor] = true
+			known_suit[actor] = current_suit()
+			notice.emit(_private_text(actor, "戴上手套摸了一眼：这一条是%s。" % Rules.suit_name(known_suit[actor])))
+		Rules.SAUSAGE:
+			_flip_current(actor)
+		Rules.HEADPHONES:
+			_reveal_one(actor)
+		Rules.RED_CROSS:
+			var idx := chamber_index
+			var ejected := current_suit()
+			chamber_index += 1                              ## 弹出这一条（= 啤酒）
+			known_pos[0].erase(idx)
+			known_pos[1].erase(idx)
+			notice.emit("%s 举起大红叉：这一条被弹出，是%s。" % [
+				Rules.side_name(actor), Rules.suit_name(ejected),
+			])
+			items_changed.emit(actor)
+			state = Rules.State.CHECK
+			state_changed.emit(state)
+			## 没开枪：不换人；弹空则 _after_check 让本人重装后继续
+			var ejected_res := _after_check(actor)
+			ejected_res["ejected"] = true
+			ejected_res["suit"] = ejected
+			return ejected_res
 
 	items_changed.emit(actor)
 	return {"ok": true, "reason": ""}
@@ -159,24 +241,36 @@ func item_usable(side: int, id: String) -> Dictionary:
 	if state != Rules.State.ACTION_SELECT:
 		return {"ok": false, "reason": "现在不能使用道具"}
 	if side != current:
-		return {"ok": false, "reason": "还没轮到"}
+		return {"ok": false, "reason": "还没轮到你"}
 	if not items[side].has(id):
-		return {"ok": false, "reason": "没有这件道具"}
-	if last_item_used[side] == id:
-		return {"ok": false, "reason": "同名道具不能连续使用"}
+		return {"ok": false, "reason": "没有这张道具牌"}
+	if used_count(side, id) >= 1:
+		return {"ok": false, "reason": "这张牌本回合已经用过了"}
+	if chamber_index >= chamber.size():
+		return {"ok": false, "reason": "枪膛里没有薄荷"}
 	match id:
-		Rules.LICK:
-			if hp[side] >= Rules.HP_MAX:
+		Rules.TISSUE:
+			if sawed[side]:
+				return {"ok": false, "reason": "下一枪已经加过伤了"}
+		Rules.GUM:
+			if int(hp[side]) >= hp_max:
 				return {"ok": false, "reason": "生命已满"}
-		Rules.PEEK:
+		Rules.GLOVES:
 			if knows_current[side]:
-				return {"ok": false, "reason": "已经知道这一发了"}
-		Rules.BOX:
+				return {"ok": false, "reason": "已经知道这一条了"}
+		Rules.BUTTER:
 			if skip_next[1 - side]:
-				return {"ok": false, "reason": "对手已经被扣住"}
+				return {"ok": false, "reason": "对方已经被围住"}
+		Rules.HEADPHONES:
+			if _unknown_indices(side).is_empty():
+				return {"ok": false, "reason": "已经没有未知的薄荷"}
 	return {"ok": true, "reason": ""}
 
-## 某侧持有的道具清单（按种类聚合），供 UI 渲染 2×3 格。
+func used_count(side: int, id: String) -> int:
+	var bag: Dictionary = used_this_turn[side]
+	return int(bag.get(id, 0))
+
+## 某侧持有的道具清单（按种类聚合），供 UI 渲染道具格。
 func available_items(side: int) -> Array:
 	var out: Array = []
 	for id in items[side]:
@@ -195,34 +289,105 @@ func available_items(side: int) -> Array:
 func remaining() -> Dictionary:
 	return Loader.remaining(chamber, chamber_index)
 
-func live_remaining() -> int:
-	return remaining().live
+func expired_remaining() -> int:
+	return int(remaining().expired)
 
 func total_remaining() -> int:
-	return remaining().total
+	return int(remaining().total)
 
-func current_bullet_suit() -> int:
+## 公开概率：剩余过期 / 剩余总数。
+func expired_p() -> float:
+	var total := total_remaining()
+	if total <= 0:
+		return 0.0
+	return float(expired_remaining()) / float(total)
+
+func current_suit() -> int:
 	if chamber_index >= chamber.size():
 		return -1
-	return chamber[chamber_index]
+	return int(chamber[chamber_index])
+
+## 某侧对当前这一条的结论（手套 / 火腿肠），-1 = 不知道。
+func known_suit_of(side: int) -> int:
+	if knows_current[side]:
+		return int(known_suit[side])
+	return -1
+
+func stage_info() -> Dictionary:
+	var rem := remaining()
+	return {
+		"size": chamber.size(),
+		"index": chamber_index,
+		"fresh": int(rem.fresh),
+		"expired": int(rem.expired),
+		"total": int(rem.total),
+	}
 
 # ---------------------------------------------------------------- 内部
 
+## 火腿肠：翻转当前这一条，翻的人重新拿到「当前」的私知。
+func _flip_current(actor: int) -> void:
+	var idx := chamber_index
+	if idx >= chamber.size():
+		return
+	var flipped: int = Rules.Suit.FRESH if int(chamber[idx]) == Rules.Suit.EXPIRED else Rules.Suit.EXPIRED
+	chamber[idx] = flipped
+	knows_current = [false, false]
+	known_suit = [-1, -1]
+	known_pos[actor].erase(idx)
+	known_pos[1 - actor].erase(idx)
+	knows_current[actor] = true
+	known_suit[actor] = flipped
+	notice.emit(_private_text(actor, "火腿肠换了个味道：这一条变成%s。" % Rules.suit_name(flipped)))
+
+## 耳机：随机曝一条剩余薄荷（仅自己可见）。
+func _reveal_one(actor: int) -> void:
+	var candidates := _unknown_indices(actor)
+	if candidates.is_empty():
+		return
+	var idx: int = int(candidates[rng.randi_range(0, candidates.size() - 1)])
+	known_pos[actor][idx] = int(chamber[idx])
+	notice.emit(_private_text(actor, "耳机里有人报了个数：从这一发往后第 %d 条是%s。" % [
+		idx - chamber_index + 1, Rules.suit_name(chamber[idx]),
+	]))
+
+## 还没被这侧看过的下标（耳机候选）。
+func _unknown_indices(side: int) -> Array:
+	var out: Array = []
+	for i in range(chamber_index, chamber.size()):
+		if not known_pos[side].has(i):
+			out.append(i)
+	return out
+
+## 私知播报：猫用道具时不能把信息漏给玩家。
+func _private_text(actor: int, text: String) -> String:
+	if actor == Rules.PLAYER:
+		return text
+	return "对面那只动了动耳朵，没让你看见。"
+
+func _reset_knowledge() -> void:
+	knows_current = [false, false]
+	known_suit = [-1, -1]
+	known_pos = [{}, {}]
+
 func _after_check(next_actor: int) -> Dictionary:
-	if hp[0] <= 0 or hp[1] <= 0:
-		var winner := Rules.AI if hp[0] <= 0 else Rules.PLAYER
+	if int(hp[0]) <= 0 or int(hp[1]) <= 0:
+		var winner: int = Rules.AI if int(hp[0]) <= 0 else Rules.PLAYER
 		state = Rules.State.ROUND_OVER
 		state_changed.emit(state)
-		var result := {"winner": winner, "hp": hp.duplicate(), "chamber": chamber.duplicate()}
+		var result := {
+			"winner": winner,
+			"hp": hp.duplicate(),
+			"hp_max": hp_max,
+			"chamber": chamber.duplicate(),
+		}
 		round_ended.emit(result)
 		return {"ok": true, "round_over": true, "result": result}
-
 	if chamber_index >= chamber.size():
 		_load()
-		current = next_actor
+		current = _reload_first(next_actor)
 		_begin_turn()
 		return {"ok": true, "reloaded": true}
-
 	current = next_actor
 	_begin_turn()
 	return {"ok": true}
