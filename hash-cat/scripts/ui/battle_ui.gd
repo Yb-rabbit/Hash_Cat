@@ -2,7 +2,7 @@ class_name BattleUI
 extends Control
 ## 2D 界面（极简版）：顶栏（局号 / 行动 pill / 说明）+ 对峙区（两只猫 / 血格 / 圆点枪膛 /
 ## 一行大字结果 + 一行演出）+ 行动区（我的牌 / 两颗带伤害数字的按钮 / 它的牌）。
-## 日志与使用说明默认收起，L / H 按需打开。只做渲染与输入转发，不含任何规则判断。
+## 日志与使用说明默认收起，L / H 按需打开；长按 Esc 回主界面只借底部那一行提示。不含任何规则判断。
 
 signal shoot_requested(target: int)
 signal item_requested(id: String)
@@ -12,6 +12,7 @@ const LOG_MAX := 12                     ## 日志面板保留的流水行数（�
 const CELL := Vector2(22, 22)
 const DOT := Vector2(22, 22)
 const SLOT := Vector2(76, 42)
+const ESC_BAR := Vector2(200, 4)         ## 长按 Esc 的进度条尺寸（填满 = 回主界面）
 const LAYOUT_DY := 28.0      ## 整个场景内容统一下移多少（给顶部留口气；一行就能调）
 
 # 演出节拍（秒）。headless / --autoplay 下 anim = false，全部瞬时完成，只等一帧。
@@ -57,6 +58,9 @@ var _pill_label: Label
 var _ammo_label: Label
 var _notice_label: Label
 var _tell_label: Label
+var _esc_label: Label            ## 长按 Esc 时浮出来的那条提示（平时不画，屏幕上就是零文字）
+var _esc_track: ColorRect        ## 提示下面那条细轨：按住时被光条一点点填满
+var _esc_fill: ColorRect         ## 光条本身，宽度 = 按住进度（填满就回主界面）
 
 var _dot_row: HBoxContainer
 var _dots: Array = []
@@ -140,6 +144,7 @@ func _build() -> void:
 	_build_help()
 	_build_log()
 	_build_overlay()
+	_build_esc_hint()
 func _build_hp_rows() -> void:
 	var row_player := HBoxContainer.new()
 	row_player.position = Vector2(78, 300)
@@ -197,13 +202,14 @@ func _build_items() -> void:
 			_item_buttons[side].append(button)
 			_slot_ids[side].append("")
 
+## 按钮上只写伤害数字：按键（空格 / 回车）和「纸巾加成」这类说明书一律不上界面 ——
+## 要查键位就按 H 打开说明面板，那里列一次，屏幕上不再复述。
 func _build_shoot_buttons() -> void:
 	_shoot_self = Button.new()
 	_shoot_self.text = "对自己 1"
 	_shoot_self.position = Vector2(476, 450)
 	_shoot_self.size = Vector2(156, 56)
 	_shoot_self.add_theme_font_size_override("font_size", 20)
-	_shoot_self.tooltip_text = "空格：过期会扣自己的血"
 	_shoot_self.pressed.connect(func() -> void: shoot_requested.emit(Rules.Target.SELF))
 	_root.add_child(_shoot_self)
 
@@ -212,12 +218,11 @@ func _build_shoot_buttons() -> void:
 	_shoot_enemy.position = Vector2(648, 450)
 	_shoot_enemy.size = Vector2(156, 56)
 	_shoot_enemy.add_theme_font_size_override("font_size", 20)
-	_shoot_enemy.tooltip_text = "回车：过期就打掉对方 1 点（纸巾加成后 2 点）"
 	_shoot_enemy.pressed.connect(func() -> void: shoot_requested.emit(Rules.Target.ENEMY))
 	_root.add_child(_shoot_enemy)
 func _build_help() -> void:
 	_help_button = Button.new()
-	_help_button.text = "说明 · H"
+	_help_button.text = "说明"
 	_help_button.position = Vector2(1096, 4)
 	_help_button.size = Vector2(160, 32)
 	_help_button.add_theme_font_size_override("font_size", 15)
@@ -225,22 +230,22 @@ func _build_help() -> void:
 	_root.add_child(_help_button)
 
 	_help_panel = Panel.new()
-	_help_panel.position = Vector2(180, 100)
-	_help_panel.size = Vector2(920, 470)
+	_help_panel.position = Vector2(160, 76)
+	_help_panel.size = Vector2(960, 568)
 	_help_panel.add_theme_stylebox_override("panel", _flat(Color(0.07, 0.08, 0.10, 0.98), Color(0.92, 0.72, 0.30), 2))
 	_help_panel.visible = false
 	_root.add_child(_help_panel)
 
-	var title := _make_label(Vector2(0, 20), Vector2(920, 36), 24, HORIZONTAL_ALIGNMENT_CENTER, _help_panel)
+	var title := _make_label(Vector2(0, 18), Vector2(960, 36), 24, HORIZONTAL_ALIGNMENT_CENTER, _help_panel)
 	title.text = "使用说明"
-	_help_label = _make_label(Vector2(44, 72), Vector2(832, 300), 16, HORIZONTAL_ALIGNMENT_LEFT, _help_panel)
+	_help_label = _make_label(Vector2(40, 62), Vector2(880, 430), 15, HORIZONTAL_ALIGNMENT_LEFT, _help_panel)
 	_help_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_help_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_help_label.text = "\n".join(PackedStringArray(Rules.HELP_LINES))
 
 	var close := Button.new()
-	close.text = "知道了 · H"
-	close.position = Vector2(380, 398)
+	close.text = "知道了"
+	close.position = Vector2(400, 504)
 	close.size = Vector2(160, 44)
 	close.add_theme_font_size_override("font_size", 17)
 	close.pressed.connect(toggle_help)
@@ -248,7 +253,7 @@ func _build_help() -> void:
 
 func _build_log() -> void:
 	_log_button = Button.new()
-	_log_button.text = "日志 · L"
+	_log_button.text = "日志"
 	_log_button.position = Vector2(24, 620)
 	_log_button.size = Vector2(150, 32)
 	_log_button.add_theme_font_size_override("font_size", 15)
@@ -270,7 +275,7 @@ func _build_log() -> void:
 	_log_label.add_theme_color_override("font_color", Color(0.66, 0.68, 0.74))
 
 	var close := Button.new()
-	close.text = "收起 · L"
+	close.text = "收起"
 	close.position = Vector2(230, 302)
 	close.size = Vector2(160, 38)
 	close.add_theme_font_size_override("font_size", 16)
@@ -295,6 +300,36 @@ func _build_overlay() -> void:
 	_overlay_button.add_theme_font_size_override("font_size", 18)
 	_overlay_button.pressed.connect(func() -> void: overlay_pressed.emit())
 	_overlay.add_child(_overlay_button)
+
+## 长按 Esc 的那条提示：默认不画，按住到阈值才浮出来 —— 平时屏幕上零文字。
+func _build_esc_hint() -> void:
+	_esc_label = _make_label(Vector2(440, 646), Vector2(400, 24), 14, HORIZONTAL_ALIGNMENT_CENTER)
+	_esc_label.text = "按住不放 · 回主界面"
+	_esc_label.add_theme_color_override("font_color", Color(0.72, 0.72, 0.78))
+	_esc_track = ColorRect.new()
+	_esc_track.color = Color(0.22, 0.23, 0.27, 0.85)
+	_esc_track.position = Vector2(540, 674)
+	_esc_track.size = ESC_BAR
+	_esc_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_esc_track)
+	_esc_fill = ColorRect.new()
+	_esc_fill.color = Color(0.92, 0.72, 0.30)
+	_esc_fill.position = Vector2(540, 674)
+	_esc_fill.size = Vector2(0, ESC_BAR.y)
+	_esc_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_esc_fill)
+	_esc_label.visible = false
+	_esc_track.visible = false
+	_esc_fill.visible = false
+
+## 按住时浮出提示并把光条填到 progress（0~1）；松开传 false 就全部收掉。
+func set_esc_hint(on: bool, progress: float = 1.0) -> void:
+	if _esc_label == null:
+		return
+	_esc_label.visible = on
+	_esc_track.visible = on
+	_esc_fill.visible = on
+	_esc_fill.size = Vector2(ESC_BAR.x * clampf(progress, 0.0, 1.0), ESC_BAR.y)
 
 # ---------------------------------------------------------------- 渲染
 
@@ -353,15 +388,30 @@ func _ensure_hp_cells(hp_max: int) -> void:
 		_hp_cells[side] = cells
 
 func _render_hp(battle: Battle) -> void:
+	var faded_at: int = battle.cable_cut_at()
 	for side in 2:
 		var hp := int(battle.hp[side])
 		var cells: Array = _hp_cells[side]
 		var accent := Color(0.86, 0.32, 0.30) if side == Rules.PLAYER else Color(0.52, 0.60, 0.78)
+		var cut := faded_at > 0 and hp <= faded_at
 		for i in cells.size():
 			var cell: Panel = cells[i]
 			var alive := i < hp
+			## 褪色电量 = 最后熄灭的 2 格。血格是「从右往左掉」，所以最后剩下的就是最左边那 2 格：
+			## 标记必须打在这里，否则标记的那 2 格反而是最先没的，和「最后的底牌」正好说反。
+			var faded := faded_at > 0 and i < faded_at
 			var bg := accent if alive else Color(0.15, 0.15, 0.18)
 			var border := accent.lightened(0.25) if alive else Color(0.30, 0.30, 0.34)
+			if faded and alive:
+				if cut:
+					## 缆线已断：这两格就是全部，必须亮着喊人，而不是压暗
+					bg = accent
+					border = Color(1.0, 0.87, 0.45)
+				else:
+					bg = accent.darkened(0.30)                                     ## 暗一档：这是底牌，不是本钱
+					border = Color(0.68, 0.56, 0.30)
+			elif faded:
+				bg = Color(0.11, 0.11, 0.14)
 			cell.add_theme_stylebox_override("panel", _flat(bg, border, 2))
 
 ## 玩家对这一条「确实知道」的真假；-1 = 不知道。
@@ -884,18 +934,23 @@ func play_damage(side: int, damage: int, hp_after: int) -> void:
 		return
 	var cells: Array = _hp_cells[side]
 	var flashed: Array = []
+	var tweens: Array = []
 	var at := _cat_center(side) + Vector2(-40, 26)
 	for i in damage:
 		var idx := hp_after + i
 		if idx < 0 or idx >= cells.size():
 			continue
 		var cell: Panel = cells[idx]
-		_flash_cell(cell)
+		tweens.append(_flash_cell(cell))
 		flashed.append(cell)
 		var rect := cell.get_global_rect()
 		at = rect.position - _root.global_position + Vector2(rect.size.x * 0.5 - 40.0, -30.0)
 	await _float_text(at, "-%d" % damage, Color(0.92, 0.36, 0.34))
-	for node in flashed:                 # 复原，别把半截动画留给下一次 render
+	for i in flashed.size():             # 复原，别把半截动画留给下一次 render
+		var tw: Tween = tweens[i]
+		if tw != null and tw.is_valid():
+			tw.kill()                    # 先掐掉没跑完的缩放 / 淡出，否则它会在复原之后再写一次
+		var node = flashed[i]
 		if not is_instance_valid(node):  # 换局 / 重开会按新血量上限重建血格，旧的已经 free
 			continue
 		var panel: Panel = node
@@ -903,12 +958,14 @@ func play_damage(side: int, damage: int, hp_after: int) -> void:
 		panel.scale = Vector2.ONE
 
 ## 掉血那一格：闪白 → 缩没（着色由随后的 _refresh 重做，这里只负责消失的动作）。
-func _flash_cell(cell: Panel) -> void:
+## 返回 tween：调用方复原样式前必须 kill()，不然这截动画会在复原之后又把它写回 0.35 / 全透明。
+func _flash_cell(cell: Panel) -> Tween:
 	cell.pivot_offset = CELL * 0.5
 	cell.add_theme_stylebox_override("panel", _flat(Color(1.0, 0.96, 0.86), Color(1.0, 0.92, 0.70), 2))
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(cell, "scale", Vector2(0.35, 0.35), DMG_T * 0.7).set_delay(DMG_T * 0.3)
 	tw.tween_property(cell, "modulate:a", 0.0, DMG_T * 0.6).set_delay(DMG_T * 0.4)
+	return tw
 
 ## 飘字：向上飘 + 淡出（掉血写 -N，空包弹写「空」）。
 func _float_text(at: Vector2, text: String, color: Color) -> void:

@@ -1,10 +1,17 @@
 extends Control
 ## 流程编排（2D 版升级后）：连接 Battle 状态机与 BattleUI，负责节拍、AI 回合循环与冒烟测试。
 ## 本文件不含任何规则判断，规则全部在 Battle / Ai / Loader / MatchFlow 中。
+## 长按 Esc 回主界面：只发一个信号 + 切场景，同样不碰规则。
 
 const PAUSE_READ := 0.45      ## 普通播报后的停留
 const PAUSE_TELL := 0.80      ## AI 演出停留（让玩家有时间读破绽）
 const PAUSE_ITEM := 0.30
+const GameSession = preload("res://scripts/game_session.gd")
+const MENU_SCENE := "res://scenes/StartMenu.tscn"
+const ESC_HOLD := 0.9         ## 长按 Esc 多久算「要回主界面」（短按 / 误触不算）
+const ESC_HINT := 0.25        ## 按住多久才浮出提示（点一下不会闪一行字）
+
+signal home_requested         ## 长按 Esc 要回主界面：先发信号，再切场景（测试 / 截图据此断言）
 
 var match_flow: MatchFlow
 var ui: BattleUI
@@ -12,10 +19,12 @@ var _busy := false
 var _autoplay := false
 var _auto_rng := RandomNumberGenerator.new()
 var _gen := 0                    ## 代际号：重开 / 换局时 +1，旧协程恢复后直接退出
+var esc_hold_sec := ESC_HOLD     ## 长按阈值（测试可以调小）
+var go_to_menu := true           ## 测试 / 截图时关掉，免得真的切场景
+var _esc_held := 0.0             ## 这一轮已经按住多久（松开即清零）
 
 func _ready() -> void:
-	var mode: RunRules = RunRules.endless() if _has_arg("--endless") else RunRules.classic()
-	match_flow = MatchFlow.new(Rules.make_rng(_int_arg("--seed=")), mode)
+	match_flow = MatchFlow.new(Rules.make_rng(_int_arg("--seed=")), _pick_mode())
 	ui = BattleUI.new()
 	ui.position = Vector2.ZERO
 	add_child(ui)
@@ -40,7 +49,7 @@ func _ready() -> void:
 	if _has_arg("--logopen"):
 		ui.toggle_log()
 
-	ui.show_notice("第 1 %s开始：双方 %d 点生命。按 H 看规则。" % [match_flow.round_word(), match_flow.hp_max()])
+	ui.show_notice("第 1 %s开始：双方 %d 点生命。" % [match_flow.round_word(), match_flow.hp_max()])
 	ui.push_log("第 1 %s · 双方 %d 点生命" % [match_flow.round_word(), match_flow.hp_max()])
 
 	# 截图：--shotslow 时先开拍（--shotdelay 从装填演出开始计时），否则等演出结束再拍
@@ -134,6 +143,7 @@ func _on_shoot(target: int) -> void:
 		return
 
 	var res := b.request_shoot(target)
+	dealt = int(res.get("damage", dealt))          # 断缆那一发是「剩下的全部」，不是 1 点
 	await ui.play_shot(actor, victim, suit, dealt, int(b.hp[victim]))
 	if gen != _gen:
 		return
@@ -141,7 +151,7 @@ func _on_shoot(target: int) -> void:
 		await _play_load()
 		if gen != _gen:
 			return
-	ui.show_notice(_shot_text(actor, target, suit, dmg))
+	ui.show_notice(_shot_notice(_shot_text(actor, target, suit, dmg), res))
 	ui.set_busy(false)
 	await _after_skips(res)          # 黄油把谁的回合抹掉了：先化掉那块，再补一句
 	if gen != _gen:
@@ -291,6 +301,7 @@ func _ai_turn_loop() -> void:
 		if gen != _gen:
 			return
 		var shot := b.request_shoot(int(decision.target))
+		dealt = int(shot.get("damage", dealt))     # 断缆那一发是「剩下的全部」，不是 1 点
 		await ui.play_shot(actor, victim, suit, dealt, int(b.hp[victim]))
 		if gen != _gen:
 			return
@@ -298,7 +309,7 @@ func _ai_turn_loop() -> void:
 			await _play_load()
 			if gen != _gen:
 				return
-		ui.show_notice(_shot_text(actor, int(decision.target), suit, dmg))
+		ui.show_notice(_shot_notice(_shot_text(actor, int(decision.target), suit, dmg), shot))
 		ui.set_busy(false)
 		await _after_skips(shot)
 		if gen != _gen:
@@ -328,6 +339,15 @@ func _shot_text(actor: int, target: int, suit: int, damage: int) -> String:
 	if at_self:
 		return "新鲜。%s 自己嚼了，再来一次。" % who
 	return "新鲜。%s 的回合结束。" % who
+
+## 断缆的两个瞬间要跟在开枪那句后面说清：刚被剪线（回血失效、下一发致命）、
+## 以及真的被剪线打死（这一发是命，不是「掉 1 点」）。
+func _shot_notice(text: String, res: Dictionary) -> String:
+	if bool(res.get("lethal", false)):
+		return text + " 缆线已断 —— 这一发就是命。"
+	if int(res.get("cut", -1)) >= 0:
+		return text + " 缆线被剪断：之后一发过期就致命，口香糖也不再回血。"
+	return text
 
 ## 黄油把谁的回合整个抹掉了：先让耳朵上那块抖一下就化掉，再补一句「回合作废」。
 ##
@@ -511,7 +531,51 @@ func _use_slot(index: int) -> void:
 	if id != "":
 		_on_item(id)
 
+# ---------------------------------------------------------------- 长按 Esc 回主界面
+
+## 轮询按键状态，而不是等「按下 / 松开」成对到达：echo、窗口失焦、别的节点吃掉事件，
+## 都不会让它卡在「按住」上。松开那一刻清零，短按就等于什么都没发生。
+func _process(delta: float) -> void:
+	_update_esc_hold(Input.is_key_pressed(KEY_ESCAPE), delta)
+
+func _update_esc_hold(held: bool, delta: float) -> void:
+	if ui == null:
+		return
+	if not held:
+		if _esc_held > 0.0:
+			_esc_held = 0.0
+			ui.set_esc_hint(false)
+		return
+	_esc_held += delta
+	ui.set_esc_hint(_esc_held >= ESC_HINT, _esc_held / maxf(esc_hold_sec, 0.01))
+	if _esc_held < esc_hold_sec:
+		return
+	_esc_held = 0.0
+	ui.set_esc_hint(false)
+	request_home()
+
+## 回主界面：先发信号，再切场景。go_to_menu 关掉时只发信号（测试 / 截图不切场景）。
+func request_home() -> void:
+	home_requested.emit()
+	if not go_to_menu:
+		return
+	_autoplay = false
+	_gen += 1                    # 正在跑的协程恢复后自己退场，别跟新场景抢 UI
+	get_tree().change_scene_to_file(MENU_SCENE)
+
 # ---------------------------------------------------------------- 命令行参数
+
+## 模式从哪来：命令行 > 开始页的选择（GameSession）> 经典。
+## 这样 --autoplay / --shot / 直接跑 Main.tscn 都不受开始页影响，行为与以前一致。
+func _pick_mode() -> RunRules:
+	var kind := -1
+	if _has_arg("--endless"):
+		kind = RunRules.Kind.ENDLESS
+	elif _has_arg("--classic"):
+		kind = RunRules.Kind.CLASSIC
+	if kind < 0:
+		kind = GameSession.mode
+	return RunRules.endless() if kind == RunRules.Kind.ENDLESS else RunRules.classic()
 
 func _args() -> Array:
 	var out: Array = []

@@ -5,6 +5,8 @@ extends RefCounted
 ##
 ## 规则基线对齐《恶魔轮盘》：生命 2/4/6；装填 2~8 条薄荷（必含新鲜与过期）；
 ## 过期扣 1 点并换人；新鲜打自己拿到额外回合；弹尽重装。
+## 第 3 局最后 2 格是「褪色电量」：只剩这 2 格时缆线被剪断 —— 回血道具失效，
+## 之后任何一发过期不看剩几格、直接致命（原版 sudden death）。
 ## 纸巾 = 手锯（下一枪 +1，打自己也加，打完失效）；大红叉 = 啤酒（弹出当前并公开，回合不结束）。
 
 signal state_changed(state: int)
@@ -65,6 +67,17 @@ func draw_min() -> int:
 
 func draw_max() -> int:
 	return rules.draw_max(round_index, hp_max) if rules != null else Rules.DRAW_MAX
+
+## 本局最后几格算「褪色电量」（经典第 3 局 = 2）；前两局 / 无尽 / 单局夹具 = 0。
+func cable_cut_at() -> int:
+	return rules.cable_cut_at(round_index) if rules != null else 0
+
+## 该侧是否已断缆（只剩褪色电量）：断缆后回血无效、再挨一发过期就死。
+## 用 hp 派生而不另存标记 —— 口香糖在阈值以下被闸死，血量只降不升，状态天然粘住；
+## 测试夹具直接改 hp 也能正确复现。
+func in_sudden_death(side: int) -> bool:
+	var at := cable_cut_at()
+	return at > 0 and int(hp[side]) <= at
 
 ## 装填后的先手：规则说定就按规则（无尽偏向玩家），否则沿用上一发结果。
 func _reload_first(fallback: int) -> int:
@@ -169,10 +182,18 @@ func request_shoot(target: int) -> Dictionary:
 	var victim := -1
 	var damage := 0
 	var extra_turn := false
+	var lethal := false
+	var cut_before := [in_sudden_death(0), in_sudden_death(1)]   ## 这一枪之前谁已经断缆
 	if suit == Rules.Suit.EXPIRED:
 		victim = actor if target == Rules.Target.SELF else 1 - actor
-		damage = Rules.DAMAGE + (Rules.TISSUE_BONUS if sawed[actor] else 0)
-		hp[victim] = maxi(0, int(hp[victim]) - damage)
+		if in_sudden_death(victim):
+			## 缆线已被剪断：不看还剩几格，这一发就是命（原版 sudden death）
+			lethal = true
+			damage = maxi(1, int(hp[victim]))
+			hp[victim] = 0
+		else:
+			damage = Rules.DAMAGE + (Rules.TISSUE_BONUS if sawed[actor] else 0)
+			hp[victim] = maxi(0, int(hp[victim]) - damage)
 	else:
 		if target == Rules.Target.SELF:
 			next_actor = actor               ## 新鲜打自己 → 额外回合
@@ -181,6 +202,17 @@ func request_shoot(target: int) -> Dictionary:
 	_reset_knowledge()
 	sawed[actor] = false                ## 手锯只加成这一枪，打完失效
 
+	## 刚被打跨进褪色电量：这一枪之后缆线就被剪断（回血失效、之后一发致命）
+	var cut_side := -1
+	for side in 2:
+		if int(hp[side]) > 0 and in_sudden_death(side) and not bool(cut_before[side]):
+			cut_side = side
+			break
+	if cut_side >= 0:
+		logged.emit("%s 断缆 · 只剩 %d 格褪色电量：之后一发过期就致命，口香糖也不再回血" % [
+			Rules.side_tag(cut_side), cable_cut_at(),
+		])
+
 	fired.emit({
 		"actor": actor,
 		"target": target,
@@ -188,21 +220,28 @@ func request_shoot(target: int) -> Dictionary:
 		"damage": damage,
 		"victim": victim,
 		"extra_turn": extra_turn,
+		"lethal": lethal,
+		"cut": cut_side,
 		"hp": hp.duplicate(),
 	})
 	# 日志流水一行一件事：谁 → 谁、结果、还剩多少。空包不扣血所以不带括号。
 	var arrow := " 自射" if target == Rules.Target.SELF else " → %s" % Rules.side_tag(1 - actor)
 	if suit == Rules.Suit.EXPIRED:
-		logged.emit("%s%s · 过期 −%d（%s %d/%d）" % [
+		logged.emit("%s%s · 过期 −%d（%s %d/%d）%s" % [
 			Rules.side_tag(actor), arrow, damage,
 			Rules.side_tag(victim), int(hp[victim]), hp_max,
+			" · 断缆致命" if lethal else "",
 		])
 	else:
 		logged.emit("%s%s · 新鲜（空）" % [Rules.side_tag(actor), arrow])
 
 	state = Rules.State.CHECK
 	state_changed.emit(state)
-	return _after_check(next_actor)
+	var res := _after_check(next_actor)
+	res["damage"] = damage              ## 断缆那一发是「剩下的全部」，不是 1 点
+	res["lethal"] = lethal
+	res["cut"] = cut_side
+	return res
 
 # ---------------------------------------------------------------- 道具（不占行动）
 
@@ -280,6 +319,8 @@ func item_usable(side: int, id: String) -> Dictionary:
 			if sawed[side]:
 				return {"ok": false, "reason": "下一枪已经加过伤了"}
 		Rules.GUM:
+			if in_sudden_death(side):
+				return {"ok": false, "reason": "缆线已断：回血不再生效"}
 			if int(hp[side]) >= hp_max:
 				return {"ok": false, "reason": "生命已满"}
 		Rules.GLOVES:

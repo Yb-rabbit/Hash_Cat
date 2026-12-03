@@ -6,6 +6,28 @@ func _initialize() -> void:
 	_run()
 
 func _run() -> void:
+	# 开始页三层各拍一张：主页 → 匹配邀请 → 设置浮层。拍完就释放，免得和下面的对局截图叠在一起
+	var menu_packed := load("res://scenes/StartMenu.tscn") as PackedScene
+	if menu_packed != null:
+		var menu = menu_packed.instantiate()
+		menu.go_to_game = false
+		menu.persist_settings = false        ## 截图不许写玩家的 settings.cfg
+		get_root().add_child(menu)
+		await process_frame
+		await process_frame
+		await _shot("shots/2d_start_menu.png")
+		menu.start_button.pressed.emit()     ## 第 2 层：无尽匹配邀请（原版晕车药的位置）
+		await process_frame
+		await process_frame
+		await _shot("shots/2d_start_invite.png")
+		menu.show_main_page()
+		menu.settings_button.pressed.emit()  ## 第 3 层：设置浮层（盖在主页上）
+		await process_frame
+		await process_frame
+		await _shot("shots/2d_start_settings.png")
+		menu.queue_free()
+		await process_frame
+
 	var packed := load("res://scenes/Main.tscn") as PackedScene
 	var g = packed.instantiate()
 	get_root().add_child(g)

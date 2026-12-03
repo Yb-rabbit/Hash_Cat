@@ -2,6 +2,8 @@ extends SceneTree
 ## headless 2D 场景自检（极简界面）：godot --headless --path . --script res://tests/test_main_scene.gd
 ## 退出码 0 = 全部通过。
 
+const GameSession = preload("res://scripts/game_session.gd")
+
 var fails := 0
 var checks := 0
 var _done_at := -1        ## 后台协程跑到哪一刻结束（用来测「停留被按键跳过」）
@@ -78,6 +80,15 @@ func _run() -> void:
 	_check(not str(g.ui._log_lines[0]).contains("按 H 看规则"), "日志里不写操作说明：按 H 看规则 只留给帮助面板")
 	_check(str(g.ui._log_lines[0]).contains("第 1"), "日志第一行是局数与生命（%s）" % str(g.ui._log_lines[0]))
 	_check(g.ui._shoot_self.disabled == false, "轮到玩家时发射按钮可用")
+
+	# 界面不写操作说明：按键（空格 / 回车）与「纸巾加成」这类细节只留在说明面板里
+	_check(g.ui._shoot_self.tooltip_text.is_empty(), "对自己按钮不挂按键说明")
+	_check(g.ui._shoot_enemy.tooltip_text.is_empty(), "对敌人按钮不挂「回车 / 纸巾加成」说明")
+	_check(g.ui._help_button.text == "说明", "说明按钮不带「· H」后缀")
+	_check(g.ui._log_button.text == "日志", "日志按钮不带「· L」后缀")
+	_check(g.ui._help_label.text.contains("长按 Esc"), "说明面板写了长按 Esc 回主界面")
+	_check(not g.ui._notice_label.text.contains("按 H"), "开场播报不写按键（按 H 看规则 只在说明面板）")
+	_check(g.ui._esc_label != null and not g.ui._esc_label.visible, "长按提示默认不画（平时屏幕上零文字）")
 
 	# 私知只点亮「该亮的那几条」：手套 = 当前一条，耳机 = 报过的那条。
 	# 曾经的 bug：knows_current 被当成整排的钥匙 → 戴一次手套整排薄荷全透。
@@ -549,5 +560,40 @@ func _run() -> void:
 		"装填中途换短枪膛：圆点数组与计数始终一致（%d）" % g.ui._dots.size())
 	_check(g.ui._dots.size() >= Rules.CHAMBER_MIN and g.ui._dots.size() <= Rules.CHAMBER_MAX,
 		"装填中途换短枪膛：最后落在合法枪膛长度（%d）" % g.ui._dots.size())
+
+	# 长按 Esc 回主界面：按住不到阈值什么也不发生（防误触），松开清零，按住够久只发一次信号。
+	# go_to_menu 关掉时只发信号、不真的切场景（测试 / 截图都这么用）。
+	_check(g.go_to_menu, "默认真的会切回主界面（go_to_menu 默认开）")
+	var home_hits := [0]
+	g.home_requested.connect(func() -> void: home_hits[0] += 1)
+	g.go_to_menu = false
+	g._update_esc_hold(true, 0.3)
+	_check(home_hits[0] == 0, "长按 Esc 不够久：不回主界面（防误触）")
+	_check(g.ui._esc_label.visible, "按住 Esc 浮出「回主界面」提示")
+	_check(g.ui._esc_fill.visible and g.ui._esc_fill.size.x > 1.0, "按住 Esc 光条开始填充")
+	var esc_fill_1: float = g.ui._esc_fill.size.x
+	g._update_esc_hold(true, 0.3)
+	_check(g.ui._esc_fill.size.x > esc_fill_1, "按住越久光条越长（%.0f → %.0f）" % [esc_fill_1, g.ui._esc_fill.size.x])
+	g._update_esc_hold(false, 0.0)
+	_check(not g.ui._esc_label.visible and not g.ui._esc_fill.visible, "松开 Esc 提示与光条一起消失")
+	_check(is_zero_approx(g._esc_held), "松开 Esc 计时清零")
+	g._update_esc_hold(true, g.esc_hold_sec)
+	_check(home_hits[0] == 1, "长按 Esc 到位：请求回主界面（只发一次）")
+	_check(g.is_inside_tree(), "go_to_menu 关掉时只发信号、不切场景")
+
+	# 开始页（scenes/StartMenu.tscn）选过的模式要能传进对局；--endless / --classic 仍然优先。
+	GameSession.mode = RunRules.Kind.ENDLESS
+	var g2 = packed.instantiate()
+	get_root().add_child(g2)
+	await process_frame
+	await process_frame
+	_check(g2.match_flow.rules.rounds == -1, "开始页选无尽 → 对局不限局数")
+	_check(g2.match_flow.battle.hp_max == 3,
+		"开始页选无尽 → 首轮 3 点生命（实际 %d）" % g2.match_flow.battle.hp_max)
+	_check(g2.ui._round_label.text.begins_with("第 1 轮"), "开始页选无尽 → 顶栏说「第 1 轮」")
+	_check(g2.match_flow.battle.cable_cut_at() == 0, "开始页选无尽 → 没有断缆")
+	GameSession.mode = RunRules.Kind.CLASSIC
+	g2.queue_free()
+	await process_frame
 
 	_finish()

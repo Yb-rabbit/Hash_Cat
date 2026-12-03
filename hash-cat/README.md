@@ -6,32 +6,96 @@ Godot 4.7 纯脚本实现的双猫俄罗斯轮盘。**2D 版已升级到《恶�
 三局全胜才算通关。3D 版仍是独立的「火锅盘」玩法。
 
 美术全部是几何占位节点（Polygon2D / Label / ColorRect / Panel），**不使用图片、动画、音效、shader**；
-唯一的外部资源是 `theme/cat_theme.tres` 里的 `SystemFont`（用于中文显示）。
+外部资源只有两个主题文件（`theme/cat_theme.tres` 的全局 `SystemFont`、`theme/start_menu.tres` 的开始页样式）
+和一份音频总线布局（`audio/default_bus_layout.tres`：`Master ← Music / SFX`）。
+**现在游戏里一个音频节点都没有**，两条总线是给以后加音乐 / 音效预留的通道。
 
 ## 运行
 
 ```powershell
-# 用配置好的 Godot 可执行文件直接跑项目
+# 用配置好的 Godot 可执行文件直接跑项目（先进开始页）
 & $env:GODOT_PATH --path .
 ```
 
-或用 Godot 编辑器打开本目录，按 F5（主场景是 3D 可玩场景 `res://scenes/Table3DGame.tscn`）。
+或用 Godot 编辑器打开本目录，按 F5。**主场景是开始页 `res://scenes/StartMenu.tscn`**：
+`开始游戏` → 匹配邀请页（接受 = 无尽 / 婉拒 = 经典）→ 进 2D 对局；`设置` 是盖在主页上的浮层；`退出` 直接关游戏。
+3D 火锅盘那套仍要显式指定场景（见后文）。
 
-窗口 1280×720，`canvas_items` 拉伸。
+窗口 1280×720（切回窗口模式时也恢复成这个尺寸并居中），`canvas_items` 拉伸。
+
+画面模式由 `scripts/settings.gd` 的 `apply_display()` 负责：先请求全屏、**读回 `window_get_mode()` 确认**，
+引擎不收（部分显卡 / 驱动组合会静默失败）就退成「无边框铺满」，保证窗口真的会变；
+回窗口模式时显式恢复 1280×720 并居中（不这么做窗口会赖在左上角，看着像「按了没反应」）。
+
+> **在编辑器里按 F5 且开着内嵌窗口（Game Embed）时，引擎只允许窗口模式** ——
+> 日志里会出现 `Embedded window only supports Windowed mode.`，任何全屏请求都会被丢掉。
+> 这时设置页底部那行小字会直接写明原因。验证全屏请独立运行（命令行 / 导出），不要用内嵌窗口。
+
+## 开始页（`scenes/StartMenu.tscn`，外观归你们）
+
+开始页是**纯场景资产，不是代码搭的**。一个场景装了**三层**，脚本只负责切 `visible`：
+
+1. **主页面**：标题 + 副标题 + 三个竖排按钮 `开始游戏` / `设置` / `退出`；
+2. **匹配邀请**：点「开始游戏」后才出现 —— 一张药片卡，`接受邀请` = 无尽、`婉拒` = 经典三局。
+   这就是原版那颗「晕车药」的位置，只是换成"要不要接这份无尽匹配"；
+3. **设置浮层**：点「设置」，盖在主页上的小窗 —— 画面（窗口化 / 全屏）+ 音乐 / 音效两条音量，
+   底部一行小字回报真实状态（「当前：窗口 1280×720」「当前：全屏 2560×1600」，切不动时说明原因）。
+
+- **你们改什么**
+  - 文案与字号：`Layout/MainPage/Title`、`Tagline`、`Layout/ModePage/ModeTitle`、
+	`InviteCard/InviteRow/InviteText`、`ModeHint`；想加署名 / 版权行就往对应 `VBox` 里再丢一个 `Label`；
+  - 按钮尺寸：`StartButton` / `SettingsButton` / `QuitButton`（默认 320×72）、
+	`ModeRow/AcceptCard` / `DeclineCard`（默认 300×72）、`MainPage` / `ModePage` 的 `separation`；
+  - 药片：`InviteCard/InviteRow/Pill`（64×26 圆角条 + 中间那道 `Split` 刻痕），换图或调宽高都行；
+  - 设置浮层：`SettingsWindow/Center/Panel` 的 `custom_minimum_size`（默认 560 宽）、行距、字号；
+  - 背景：`Background` 是 `ColorRect`，换成 `TextureRect` 塞图或叠一层渐变都行；
+  - 配色：`theme/start_menu.tres` —— 按钮 normal / hover / pressed / focus、浮层 `PanelContainer/styles/panel`、
+	音量条 `HSlider/styles/*`。
+- **哪些别动**
+  - 三个容器名 `Layout/MainPage`、`Layout/ModePage`、`SettingsWindow` 与各按钮节点名。
+	真要改名（或把 `Button` 换成 `TextureButton + VBox`），到根节点 Inspector 把对应引用重指一遍即可
+	（脚本里 `FALLBACK_PATHS` 还有一层兜底），脚本本身不用改。
+- **脚本只管连接**（`scripts/ui/start_menu.gd`，约 200 行，无任何视觉代码）
+  - 三层切换、记模式（`scripts/game_session.gd` 的 `GameSession.mode`）、
+	`change_scene_to_packed(game_scene)`、退出、设置的读写；
+  - `go_to_game` 关掉时不切场景也不退出（测试 / 截图用）；`persist_settings` 关掉时不写玩家配置。
+- **键位只有 `Esc`**（关设置 / 从邀请页退回主页）。其余靠 Godot 自带焦点导航：
+  `↑↓` 或 `Tab` 切按钮，`Enter` / `Space` 按下 —— 焦点顺序就是容器里的节点顺序，不用写代码。
+- **设置**在 `scripts/settings.gd`（`fullscreen` / `music` / `sfx`），存 `user://settings.cfg`
+  （Windows 实际路径 `%APPDATA%\Godot\app_userdata\恶猫转盘\settings.cfg`），删掉即恢复默认，改一项立刻生效并记盘。
+  - `apply_display()`：请求全屏 → 读回 `window_get_mode()` 确认 → 不认就降级「无边框铺满」（`last_mode = borderless`）；
+	回窗口模式时显式 `window_set_size(1280×720)` + 屏幕居中，所以来回切一定能看出窗口在变。
+  - 两个画面按钮共用 `ButtonGroup`（`allow_unpress = false`），永远只有一个亮着，不会两个都灰。
+  - `Engine.is_embedded_in_editor()` 为真时（编辑器内嵌窗口）不去白试，设置页那行小字直接说清原因。
+  - 窗口尺寸不再由 `project.godot` 的 `window_width_override` 钉死，一律交给 `apply_display()`。
+  **音量现在调不出声音**：游戏里还没有任何 `AudioStreamPlayer`，两条总线只是先把通道接好，
+  以后加音效时把 `AudioStreamPlayer.bus` 设成 `"Music"` 或 `"SFX"` 就自动受控。
+- **模式粘住**：进对局之后 `R` 重开、「再来一场」都保持当前模式（无尽输了还是无尽）；要换模式就重开游戏。
+- **改完看成品**：`& $env:GODOT_PATH --path . --script res://tests/shot_demo.gd -- --noanim` →
+  `shots/2d_start_menu.png`、`shots/2d_start_invite.png`、`shots/2d_start_settings.png`。
+- `tests/test_start_menu.gd`（69 项）守着这份契约：三层节点在不在、`@export` 引用接没接上、
+  点「开始游戏」不写模式、接受 / 婉拒记对模式、设置浮层开关、两个滑块真的改了对应总线音量、
+  两个画面按钮共用 `ButtonGroup`（永远只有一个亮着）、headless 下 `apply_display()` 不发窗口命令、
+  1280×720 与 1600×900 下按钮列仍居中且在画面内、`run/main_scene` 是否还是开始页。
 
 ## 2D 场景（升级版）：美味薄荷
 
-`scenes/Main.tscn` 是升级后的 2D 场景（F5 跑的是 3D 玩法，2D 要显式指定场景）：
+`scenes/Main.tscn` 是对局场景（从开始页点进来就是它；也可以直接指定它跳过开始页）：
 
 ```powershell
 & $env:GODOT_PATH --path . res://scenes/Main.tscn
 
-# 无尽模式：首轮 3 点生命，之后每轮 ±1（夹在 2~5），道具每两轮解锁一张，只有输才结束
+# 直接进无尽（跳过开始页；首轮 3 点生命，之后每轮 ±1 夹在 2~5，道具每两轮解锁一张，只有输才结束）
 & $env:GODOT_PATH --path . res://scenes/Main.tscn -- --endless
+
+# 显式指定经典（同样跳过开始页，自动化里用得上）
+& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --classic
 ```
 
-- 顶栏只有三样：`第 1 / 3 局　比分`（无尽模式显示 `第 N 轮`）、中央行动 pill（你的回合 / 对方回合 / 本局结束）、右上「说明 · H」。
-- 对峙区：两只猫 + 各自血格（22px 方块，按本局生命上限重建，2~6 格都支持），中间一排 22px 圆点枪膛 + 一行 `剩 N　新鲜 x · 过期 y`。
+模式来源优先级：命令行 `--endless` / `--classic` > 开始页选的 > 经典。
+
+- 顶栏只有三样：`第 1 / 3 局　比分`（无尽模式显示 `第 N 轮`）、中央行动 pill（你的回合 / 对方回合 / 本局结束）、右上「说明」。
+- 对峙区：两只猫 + 各自血格（22px 方块，按本局生命上限重建，2~6 格都支持），中间一排 22px 圆点枪膛 + 一行 `剩 N`。
 - 枪膛圆点：实心＝过期、空心＝新鲜、灰＝未知、金圈＝当前；已打出的降透明度，私知（手套 / 火腿肠 / 耳机）也会点亮。
 - 行动区：左边你的牌、中间两颗按钮（**伤害数字直接写在按钮上**，纸巾加成后变 2）、右边它的牌；空格子直接不画。
 - 结果只有一行 24px 大字，AI 台词一行灰字；**日志与使用说明默认收起**，按 `L` / `H` 打开。
@@ -48,12 +112,14 @@ Godot 4.7 纯脚本实现的双猫俄罗斯轮盘。**2D 版已升级到《恶�
 
 | 操作 | 键 |
 | --- | --- |
+| 开始页选模式 | `1` 经典 / `2` 无尽 / `Enter` 经典 |
 | 对自己发射 | `空格` |
 | 对敌人发射 | `回车` |
 | 用第 1~8 张道具 | `1` ~ `8`（或点按钮） |
 | 使用说明 | `H` |
 | 日志 | `L` |
 | 重开 | `R` |
+| 回主界面 | 长按 `Esc`（按住 0.9 秒，提示下那条光条填满即退；短按无效、松开取消） |
 
 ```powershell
 # 冒烟：自动打完 2 场后 quit(0)
@@ -205,6 +271,9 @@ HUD 只剩「能点的地方」：手牌按钮、`自己吃 / 夹给它`、出�
   → 第 3 局 **7 张**（大红叉 / 耳机 / 火腿肠 一起上）。
 - 对应地每次装填抽到的道具张数也是固定的 **0 / 2 / 4**：第 1 局 0 张、第 2 局各 2 张、第 3 局各 4 张。
 - 「脆局多抽 1 张」只留在**无尽**模式（生命 ≤ 2 的轮次 2~4 → 3~5）；经典血量写死，不需要这条保险。
+- **第 3 局断缆**（对齐原版 sudden death）：6 格 = **4 正常 + 2 褪色电量**。只剩那 2 格时除颤器
+  缆线被剪断 —— 此后口香糖不再回血（**且不可恢复**），任何一发过期**不看剩几格、直接致命**。
+  前两局没有缆线，无尽也没有（原版 Double or Nothing 同样没有）。
 
 ### 无尽模式（`RunRules.endless()`，启动加 `-- --endless`）
 
@@ -222,10 +291,12 @@ HUD 只剩「能点的地方」：手牌按钮、`自己吃 / 夹给它`、出�
   - 新鲜（空包弹）：打自己得到额外回合，打对面则换人。
   - 弹尽但无人死亡：重新装填，行动权按上一发结果（无尽模式例外：永远是玩家）。
 - 生命 ≤ 0：该方「哈尽了」，本局结束。
+- **断缆**（只限经典第 3 局）：掉到只剩最后 2 格褪色电量 → 缆线被剪断 → 回血失效、
+  再挨一发过期**直接致命**（一发把剩下的血格全清空，UI 飘 `-2`）。
 - 七张道具（每次装填双方各抽 —— 经典 0 / 2 / 4 张、无尽 2~4 张 —— 正面朝上，每席位上限 8 格；
   用牌不占行动权，手里有几张就能用几张；手里同名最多 3 张，免得小池抽成一片同名牌）：
   - 纸巾（= 手锯）：下一枪伤害 +1，**打自己也一样**，开完枪失效 —— 基础四张
-  - 风味口香糖：回 1 点生命（不超过本局上限）—— 基础四张
+  - 风味口香糖：回 1 点生命（不超过本局上限）；第 3 局断缆后失效，牌仍留在手里 —— 基础四张
   - 黄油：对方跳过整个回合（围住只到这个弹匣为止，重装即解围；它还没真的行动过就不能再围（防连围锁死））—— 基础四张
   - 手套：查看当前这一条是否过期（私知，只点亮这一条，不会透视整排）—— 基础四张
   - 大红叉拒绝（= 啤酒）：**弹出当前这一条并公开真假**，回合不结束 —— 经典第 3 局 / 无尽第 3 轮起
@@ -287,6 +358,11 @@ HUD 只剩「能点的地方」：手牌按钮、`自己吃 / 夹给它`、出�
 圆点图例、血格上的「2 / 4」、「你的牌 / 它的牌」标题都去掉了，枪膛那行只留「剩 N」，配比交给圆点数。
 保留：局数比分、回合 pill、结果大字、演出文字、按钮上的伤害数字。
 
+说明书式的东西一律只留一个入口：
+- 早先两条 tooltip（「空格：过期会扣自己的血」「回车：过期就打掉对方 1 点（纸巾加成后 2 点）」）已经删掉；
+- `说明 · H` / `日志 · L` / `知道了 · H` / `收起 · L` 的按键后缀收成「说明」「日志」「知道了」「收起」，键位只在说明面板里列一次；
+- 开场播报不再喊「按 H 看规则」，屏幕上任何时候都不出现按键提示（长按 `Esc` 的提示只在按住时才浮出来）。
+
 ### 日志
 
 按 `L` 打开的日志面板只记**决策流水**，一行一件事（12 行约 5 个回合）：
@@ -322,10 +398,13 @@ HUD 只剩「能点的地方」：手牌按钮、`自己吃 / 夹给它`、出�
 
 ```
 project.godot
-theme/cat_theme.tres       # SystemFont 中文字体
-scenes/Main.tscn           # 2D 主场景（独立），根节点挂 main.gd
+audio/default_bus_layout.tres # 音频总线：Master ← Music / SFX（现在还没有音频节点，先把通道留好）
+theme/cat_theme.tres       # SystemFont 中文字体（全局）
+theme/start_menu.tres      # 开始页样式（按钮四态 / 设置浮层面板 / 音量条）
+scenes/StartMenu.tscn      # 开始页（run/main_scene）：三层纯场景节点，外观归美术 / 策划
+scenes/Main.tscn           # 2D 对局场景（独立），根节点挂 main.gd
 scenes/Table3D.tscn        # 3D 灰盒场景（独立），根节点挂 diorama.gd
-scenes/Table3DGame.tscn    # 3D 可玩场景（run/main_scene）= Table3D + HUD
+scenes/Table3DGame.tscn    # 3D 可玩场景 = Table3D + HUD
 scenes/HotpotPreview.tscn  # Blender 火锅店 v5 的实时预览（独立，只读美术数据）
 assets/hotpot/             # HashCat_Hotpot_v5.glb（152 节点 / 16 灯 / 4 相机 / 1 条运镜）
 scripts/
@@ -336,6 +415,8 @@ scripts/
   ai.gd                    # 生命-预算表决策 + 七张道具优先级
   tell.gd                  # 演出文案表 + 诈术替换
   match.gd                 # 轮次推进、局分、通关判定（经典三局 / 无尽）
+  game_session.gd          # 跨场景的一点点状态：开始页选了哪个模式（static var）
+  settings.gd              # 玩家设置：画面模式 + 音乐 / 音效音量（静态值 + user://settings.cfg 存取）
   main.gd                  # 流程编排（节拍、AI 回合循环、--autoplay/--endless/--seed/--shot）
   scene3d/diorama.gd       # 3D 总装：桌 / 锅 / 静态托盘 / 猫 / 灯 / 截图 CLI
   scene3d/cat_rig_3d.gd    # 几何猫 + 与 CatView 同一套表情 key
@@ -349,6 +430,7 @@ scripts/
   scene3d/hotpot_preview.gd # Blender v5 场景预览：环境 / 材质修正 / 自由飞行 / 运镜回放
   ui/cat_view.gd           # 几何猫 + 5 种表情
   ui/battle_ui.gd          # 状态条 / 生命格 / 弹药条 / 道具 2×4×2 / 日志 / 使用说明 / 遮罩
+  ui/start_menu.gd         # 开始页的连接层：三层切换 / 模式记账 / 设置 → 全屏与两条总线（无视觉代码）
   game3d/effects.gd        # 效果算子表（set_content / mark_seasoned / insert_plate …）
   game3d/card_spec.gd      # 一张道具的数据（Resource）
   game3d/card_db.gd        # 注册表：register / load_all / get_card / can_apply
@@ -361,7 +443,8 @@ data/cards/*.tres          # 11 张内置道具（由 tools/make_cards.gd 生成
 tools/make_cards.gd        # 内置道具源表 → .tres
 tests/test_rules.gd        # headless 2D 规则自检
 tests/test_main_scene.gd    # headless 2D 场景自检
-tests/shot_demo.gd          # 2D 演出截图辅助（揭晓 / 弹出 / 装填分堆，不参与游戏）
+tests/test_start_menu.gd    # headless 开始页自检（三层结构 / 连接 / 布局安全区 / 设置与总线）
+tests/shot_demo.gd          # 2D 演出截图辅助（开始页三层 / 揭晓 / 弹出 / 装填分堆，不参与游戏）
 tests/test_scene3d.gd      # headless 3D 灰盒结构自检
 tests/test_game3d.gd       # headless 3D 玩法自检（P0）
 tests/test_game3d_scene.gd # headless 3D 可玩场景自检（P1）
@@ -377,13 +460,16 @@ shots/p2_nohud.png         # 关掉 2D 层后的验收图（--shot --demo2 --noh
 ## 测试
 
 ```powershell
-# 2D 规则自检（161 项）
+# 2D 规则自检（184 项）
 & $env:GODOT_PATH --headless --path . --script res://tests/test_rules.gd
 
-# 2D 场景自检（158 项：圆点枪膛 / 血格重建 / 空格不画 / 按钮伤害数字 / pill / 日志流水与说明开合 / 局终遮罩 / 演出只读与输入锁 / 停留 3 秒与按键跳过 / 开火四拍 / 道具标识与黄油生命周期、化掉演出）
+# 开始页自检（69 项：三层结构 / @export 引用 / 点按钮与 Esc / 设置浮层与两条总线 / 画面按钮互斥 / 布局安全区与缩放居中）
+& $env:GODOT_PATH --headless --path . --script res://tests/test_start_menu.gd
+
+# 2D 场景自检（178 项：圆点枪膛 / 血格重建 / 空格不画 / 按钮伤害数字 / 界面不写操作说明 / 长按 Esc 回主界面（防误触 + 光条进度）/ pill / 日志流水与说明开合 / 局终遮罩 / 演出只读与输入锁 / 停留 3 秒与按键跳过 / 开火四拍 / 道具标识与黄油生命周期、化掉演出 / 开始页选无尽后的入口）
 & $env:GODOT_PATH --headless --path . --script res://tests/test_main_scene.gd
 
-# 2D 无头全流程冒烟（自动打完两场后退出）
+# 2D 无头全流程冒烟（自动打完两场后退出；不经过开始页）
 & $env:GODOT_PATH --headless --path . res://scenes/Main.tscn --autoplay
 
 # 3D 灰盒结构自检
@@ -396,8 +482,19 @@ shots/p2_nohud.png         # 关掉 2D 层后的验收图（--shot --demo2 --noh
 & $env:GODOT_PATH --headless --path . --script res://tests/test_game3d_scene.gd
 ```
 
-五套脚本共 548 项检查，全部退出码 0 表示绿灯：
-`test_rules` 161 / `test_main_scene` 158 / `test_scene3d` 81 / `test_game3d` 112 / `test_game3d_scene` 36。
+2D 三套共 431 项检查，全部退出码 0 表示绿灯（3D 那几套与进度无关，纪律见 `AGENTS.md`）：
+`test_rules` 184 / `test_main_scene` 178 / `test_start_menu` 69。
+
+`tests/test_start_menu.gd` 覆盖：`StartMenu.tscn` 可加载、`run/main_scene` 仍指向它、根节点是 `Control`、
+`Layout/MainPage`（标题 + `StartButton` / `SettingsButton` / `QuitButton`）、`Layout/ModePage`
+（`InviteCard` 里的药片 `Pill`、`ModeHint`、`AcceptCard` / `DeclineCard`）、`SettingsWindow`
+（`Backdrop` 遮罩 + `Panel`）都在（**改外观可以，删节点或改名会红**）、所有 `@export` 引用都接上了、
+点「开始游戏」只换页**不写模式不发信号**、接受 → 无尽 / 婉拒 → 经典、
+设置浮层开关与 Esc、全屏与窗口化按钮的状态、两个画面按钮共用 `ButtonGroup`（互斥、不允许两个都灭）、
+headless 下 `apply_display()` 收手（`last_mode = headless`，不发窗口命令）、`window_width_override` 没再钉死窗口尺寸、
+两个滑块真的改了 `Music` / `SFX` 总线音量（0 = 静音）、
+设置能存盘再读回（用临时文件，不碰玩家配置）、点「退出」只发 `quit_requested` 不会真的退出测试、
+1280×720 与 1600×900 下按钮列仍居中且在画面内。
 
 `tests/test_rules.gd` 覆盖：装填 2~8 与「必含新鲜 + 过期」（含不合格重抽与兜底）、
 规则层（经典首局固定 2 且遮罩预告不撒谎、无尽首轮 3 与 2~5 游走、2 血长期占比约 1/7、
@@ -406,7 +503,8 @@ shots/p2_nohud.png         # 关掉 2D 层后的验收图（--shot --demo2 --noh
 四格射击结算与额外回合、弹尽重装行动权、纸巾（手锯）双向加伤且开枪后失效、大红叉（啤酒）弹出并公开、
 手套私知只覆盖当前一条（大红叉弹出后立刻作废，AI 不会拿旧值决策）、其余道具的生效与禁用理由、
 黄油围住只买一个回合（重装即解围，不会一张牌收两回合）、被围住时不能再围、
-道具上限 8 与局间清空、
+道具上限 8 与局间清空、**第 3 局断缆**（褪色电量阈值、口香糖被闸、一发致命、剪线只播一次、
+不泄漏到第 2 局与无尽）、
 AI 决策边界、诈术率抽样、三局全胜与输一局判负、300 场自动对局不变量。
 
 `tests/test_main_scene.gd` 覆盖：圆点数量与血格重建（首局固定 2）、局数标签、第 1 局双方空手（空桌）、
@@ -420,10 +518,15 @@ AI 决策边界、诈术率抽样、三局全胜与输一局判负、300 场自�
 分堆与揭晓各停 3 秒、`hold_sec = 0` 时不停、覆盖值真的生效、停留中按任意键立刻跳过、`anim` 关闭时停留只等一帧（headless 不被 3 秒拖慢）、
 开火四拍（准星锁到目标身上 / 自射锁自己且不做额外亮度、命中那一拍准星收起、飞行与命中不改战局、
 血格与猫的亮度/位置复原、临时节点全部回收、`anim` 关闭时只等一帧）、
-开枪不改 pill 文案只淡化、血量 1 时「对自己」不再额外变红框。
+开枪不改 pill 文案只淡化、血量 1 时「对自己」不再额外变红框、
+开始页选过的模式能传进对局（选无尽 → 不限局数 / 首轮 3 点 / 顶栏说「第 1 轮」/ 没有断缆，`--endless` 仍然优先）。
 
 ## 调参位置
 
+- 开始页外观（标题 / 三个按钮 / 药片邀请卡 / 设置浮层 / 背景 / 配色）：`scenes/StartMenu.tscn` + `theme/start_menu.tres`（编辑器里改，不用动代码）
+- 开始页行为（Esc、切层、模式记账、切哪个场景、`go_to_game` / `persist_settings`）：`scripts/ui/start_menu.gd`
+- 设置默认值与存取（默认音量 80、默认窗口化、`user://settings.cfg`）：`scripts/settings.gd`
+- 音频通道（`Master ← Music / SFX`）：`audio/default_bus_layout.tres`（在编辑器的「音频」面板里也能改）
 - 模式与曲线（经典三局 / 无尽、血量游走、道具阶梯、装填曲线、换弹先手）：`scripts/run_rules.gd`
 - 数值（装填 2~8、上限 8、伤害与纸巾加成、无尽抽牌 2~4 与脆局阈值 `HP_THIN`、同名上限 `ITEM_SAME_CAP`、仓库配比、重抽上限）：`scripts/rules.gd`
   （经典的固定抽张数 0 / 2 / 4 在 `scripts/run_rules.gd` 的 `_classic_draw()`）

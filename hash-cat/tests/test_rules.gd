@@ -13,6 +13,7 @@ func _initialize() -> void:
 	_test_loader()
 	_test_hp_by_round()
 	_test_run_rules()
+	_test_sudden_death()
 	_test_settlement()
 	_test_reload_keeps_turn()
 	_test_items()
@@ -56,6 +57,25 @@ func _pin(b: Battle, chamber: Array) -> void:
 	b.hp = [b.hp_max, b.hp_max]
 	b.state = Rules.State.ACTION_SELECT
 	b.current = Rules.PLAYER
+
+## 经典第 N 局的干净对局：带上本场规则（断缆、道具池、血量全按规则来），生命回满。
+func _classic_battle(round_index: int) -> Battle:
+	var gen := RandomNumberGenerator.new()
+	gen.seed = 20261200 + round_index
+	var rules := RunRules.classic()
+	rules.begin_run(gen)
+	var b := Battle.new(gen)
+	b.setup(rules, round_index)
+	b.start()
+	return b
+
+## 数一数流水里有几行含某个词（用来断言「只播一次」）。
+func _count_with(lines: Array, needle: String) -> int:
+	var n := 0
+	for line in lines:
+		if str(line).find(needle) >= 0:
+			n += 1
+	return n
 
 # ---------------------------------------------------------------- 装填
 
@@ -272,6 +292,109 @@ func _test_run_rules() -> void:
 	c3.start()
 	_check(c3.item_pool().size() == 7, "经典第 3 局的道具池全开 7 张")
 	_check(c3.items[0].size() == 4 and c3.items[1].size() == 4, "经典第 3 局开局双方各 4 张")
+
+# ---------------------------------------------------------------- 断缆（sudden death）
+
+func _test_sudden_death() -> void:
+	print("[断缆：第 3 局褪色电量 → 回血失效 + 一发致命]")
+	var classic := RunRules.classic()
+	classic.begin_run(rng)
+	_check(classic.cable_cut_at(1) == 0 and classic.cable_cut_at(2) == 0, "经典前两局没有缆线")
+	_check(Rules.HP_FADED == 2 and classic.cable_cut_at(3) == 2, "经典第 3 局的断缆线 = 最后 2 格褪色电量")
+	_check(classic.cable_cut_at(4) == 0, "经典没有第 4 局，缆线也归零")
+	_check(classic.items_for_round(3).has(Rules.GUM), "第 3 局道具池里仍发口香糖（只废不删）")
+
+	var endless_rules := RunRules.endless()
+	endless_rules.begin_run(rng)
+	_check(endless_rules.cable_cut_at(3) == 0 and endless_rules.cable_cut_at(9) == 0,
+		"无尽没有缆线（原版 Double or Nothing 也没有）")
+
+	# 第 3 局 6 血：扣到 3 还没断，扣到 2 就断
+	var b := _classic_battle(3)
+	_pin(b, [1, 1, 1, 0, 0, 0])
+	_check(b.cable_cut_at() == Rules.HP_FADED, "带规则的第 3 局认得断缆线")
+	b.hp = [3, 6]
+	b.items = [[Rules.GUM], []]
+	_check(not b.in_sudden_death(Rules.PLAYER), "3/6 还没断缆")
+	_check(b.item_usable(Rules.PLAYER, Rules.GUM).ok, "断缆前口香糖照常可用")
+
+	b.hp = [2, 6]
+	_check(b.in_sudden_death(Rules.PLAYER), "掉到 2/6 = 只剩褪色电量，已断缆")
+	var gum := b.item_usable(Rules.PLAYER, Rules.GUM)
+	_check(not gum.ok and str(gum.reason).find("缆线已断") >= 0, "断缆后口香糖被闸掉，理由写明缆线已断")
+	var used := b.use_item(Rules.GUM)
+	_check(not used.ok and b.items[Rules.PLAYER].has(Rules.GUM) and int(b.hp[Rules.PLAYER]) == 2,
+		"硬用也不生效：牌还在手里，生命不动")
+
+	# 断缆后一发过期直接致命（自射 / 射对面都一样）
+	b = _classic_battle(3)
+	_pin(b, [1, 0, 0, 0])
+	b.hp = [2, 6]
+	var res := b.request_shoot(Rules.Target.SELF)
+	_check(int(b.hp[Rules.PLAYER]) == 0, "断缆后自射过期：2 点血一把打空")
+	_check(int(res.get("damage", 0)) == 2 and bool(res.get("lethal", false)),
+		"致命那一发上报 damage = 剩余血量、lethal = true")
+	_check(bool(res.get("round_over", false)) and int(res.result.winner) == Rules.AI,
+		"断缆后被打死：本局立刻结束，判负")
+
+	b = _classic_battle(3)
+	_pin(b, [1, 0, 0, 0])
+	b.hp = [6, 2]
+	res = b.request_shoot(Rules.Target.ENEMY)
+	_check(int(b.hp[Rules.AI]) == 0 and bool(res.get("round_over", false)), "断缆后射对面：同样一发致命")
+	_check(int(res.result.winner) == Rules.PLAYER, "对面断缆被打死：本局判胜")
+
+	b = _classic_battle(3)
+	_pin(b, [0, 1, 0, 0])
+	b.hp = [2, 6]
+	res = b.request_shoot(Rules.Target.SELF)
+	_check(int(b.hp[Rules.PLAYER]) == 2 and not bool(res.get("round_over", false)),
+		"断缆后打自己一发新鲜：不掉血，也不结束")
+
+	# 剪线那一刻：只播一次，且进流水
+	var log_lines: Array = []
+	b = _classic_battle(3)
+	b.logged.connect(func(t: String) -> void: log_lines.append(t))
+	_pin(b, [1, 1, 0, 0, 0, 0])
+	b.hp = [3, 6]
+	res = b.request_shoot(Rules.Target.SELF)
+	_check(int(res.get("cut", -1)) == Rules.PLAYER, "刚跨进褪色电量：结果里带上是哪一侧断缆")
+	_check(_count_with(log_lines, "褪色电量") == 1, "断缆那一刻流水只记一条")
+	b.current = Rules.PLAYER
+	b.state = Rules.State.ACTION_SELECT
+	b.request_shoot(Rules.Target.SELF)          ## 断缆后再挨一发：致命，但不该再宣布一次「剪线」
+	_check(_count_with(log_lines, "褪色电量") == 1 and _count_with(log_lines, "· 断缆致命") == 1,
+		"致命那一发只写「断缆致命」，不重复宣布剪线")
+
+	# 规则不许泄漏到第 2 局和无尽
+	var r2 := _classic_battle(2)
+	_pin(r2, [1, 1, 1, 1])
+	r2.hp = [2, 4]
+	r2.items = [[Rules.GUM], []]
+	_check(not r2.in_sudden_death(Rules.PLAYER) and r2.item_usable(Rules.PLAYER, Rules.GUM).ok,
+		"第 2 局打到 2/4 照样能回血（断缆只属于最后一局）")
+
+	var gen := RandomNumberGenerator.new()
+	gen.seed = 20261205
+	var erules := RunRules.endless()
+	erules.begin_run(gen)
+	var eb := Battle.new(gen)
+	eb.setup(erules, 9)
+	eb.start()
+	_pin(eb, [1, 1, 1, 1])
+	eb.hp = [1, eb.hp_max]
+	eb.items = [[Rules.GUM], []]
+	_check(not eb.in_sudden_death(Rules.PLAYER) and eb.item_usable(Rules.PLAYER, Rules.GUM).ok,
+		"无尽第 9 轮薄血照样能回血（无尽没有缆线）")
+
+	# 猫也不会对着断缆的一方嚼口香糖
+	b = _classic_battle(3)
+	_pin(b, [1, 0, 0, 0])
+	b.hp = [6, 2]
+	b.items = [[], [Rules.GUM]]
+	b.current = Rules.AI
+	var d := Ai.next_decision(b, rng)
+	_check(d.action != "item" or str(d.item) != Rules.GUM, "断缆后 AI 不会去嚼那张没用的口香糖")
 
 # ---------------------------------------------------------------- 结算表
 
