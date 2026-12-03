@@ -82,11 +82,16 @@ static func remaining(chamber: Array, from_index: int) -> Dictionary:
 
 ## 抽道具。current 是已有道具（只读）；超出 ITEM_CAP 的部分直接丢弃。
 ## 同名最多 max_same 张（软限制：重抽几次仍撞就认了，免得小池抽成一片同名牌）。
+## 池子为空（经典第 1 局）时一张都抽不出来：按「全部丢弃」返回，不会掉进 randi_range(0, -1)。
 ## 返回 {added: Array[String], discarded: int}
 static func draw_items(rng: RandomNumberGenerator, pool: Array, current: Array, count: int,
 		max_same := Rules.ITEM_SAME_CAP) -> Dictionary:
 	var added: Array = []
 	var discarded := 0
+	if count <= 0:
+		return {"added": added, "discarded": discarded}
+	if pool.is_empty():
+		return {"added": added, "discarded": count}
 	for i in count:
 		var id := _pick(rng, pool, current, added, max_same)
 		if current.size() + added.size() >= Rules.ITEM_CAP:
@@ -95,9 +100,11 @@ static func draw_items(rng: RandomNumberGenerator, pool: Array, current: Array, 
 			added.append(id)
 	return {"added": added, "discarded": discarded}
 
-## 从池里抽一张；手里同名已达上限就重抽。
+## 从池里抽一张；手里同名已达上限就重抽。空池返回 ""（调用方已先拦一次）。
 static func _pick(rng: RandomNumberGenerator, pool: Array, current: Array, added: Array,
 		max_same: int) -> String:
+	if pool.is_empty():
+		return ""
 	var id: String = pool[rng.randi_range(0, pool.size() - 1)]
 	if max_same <= 0:
 		return id

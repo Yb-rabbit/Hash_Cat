@@ -113,10 +113,16 @@ func _test_loader() -> void:
 	var res := Loader.draw_items(gen, Rules.ITEM_POOL, seven, 4)
 	_check(res.added.size() == 1 and int(res.discarded) == 3, "持有 7 张再抽 4 张：入包 1、丢弃 3（上限 8）")
 
+	# 空池（经典第 1 局就是这个局面）：抽 0 张什么都不做，误传正数也只是全丢弃，不能崩
+	var none := Loader.draw_items(gen, [], [], 0)
+	_check(none.added.is_empty() and int(none.discarded) == 0, "空池抽 0 张：不入包、不丢弃")
+	var over := Loader.draw_items(gen, [], [], 4)
+	_check(over.added.is_empty() and int(over.discarded) == 4, "空池误抽 4 张：不崩，全部计为丢弃")
+
 # ---------------------------------------------------------------- 每局生命
 
 func _test_hp_by_round() -> void:
-	print("[每局生命：2 或 3 / 4 / 6]")
+	print("[每局生命：2 / 4 / 6，首局固定 2]")
 	_check(Rules.hp_max_for_round(1) == 2, "默认曲线第 1 局 2")
 	_check(Rules.hp_max_for_round(2) == 4, "默认曲线第 2 局 4")
 	_check(Rules.hp_max_for_round(3) == 6, "默认曲线第 3 局 6")
@@ -125,8 +131,8 @@ func _test_hp_by_round() -> void:
 	var flow := MatchFlow.new(gen)
 	flow.start_match()
 	var first := flow.hp_max()
-	_check(flow.round_index == 1 and (first == 2 or first == 3),
-		"开局第 1 局、生命上限 2 或 3（实际 %d）" % first)
+	_check(flow.round_index == 1 and first == 2,
+		"开局第 1 局、生命上限固定 2（实际 %d）" % first)
 	_check(flow.battle.hp_max == first, "对局血量 = MatchFlow 报的上限")
 	_check(flow.battle.hp[0] == first and flow.battle.hp[1] == first, "双方生命都回满且相等")
 	_check(flow.battle.current == Rules.PLAYER, "每局玩家先手（猫是后手，负责装填）")
@@ -143,37 +149,33 @@ func _test_run_rules() -> void:
 	classic.begin_run(gen)
 	var seq := classic.hp_sequence()
 	_check(seq.size() == 3, "经典开局就把三局血量排好")
-	_check(seq[0] == 2 or seq[0] == 3, "经典首局 2 或 3（实际 %d）" % seq[0])
+	_check(seq[0] == 2, "经典首局固定 2（实际 %d）" % seq[0])
 	_check(seq[1] == 4 and seq[2] == 6, "经典第 2/3 局固定 4 / 6")
 	_check(classic.next_hp_preview(1) == seq[1], "遮罩预告的「下一局上限」不是瞎猜")
 	_check(classic.next_hp_preview(3) == -1, "最后一局之后没有下一局预告")
 	_check(classic.rounds == 3 and classic.wins_needed == 3, "经典：三局、三局全胜才算通关")
 	_check(classic.reload_first == -1, "经典：换弹后沿用上一发结果")
-	_check(classic.draw_min(2) == 3 and classic.draw_max(2) == 5, "2 血局双方各多抽 1 张（3~5）")
-	_check(classic.draw_min(4) == 2 and classic.draw_max(4) == 4, "3 血以上仍是 2~4 张")
 	_check(classic.chamber_min(3) == 2 and classic.chamber_max(3) == 8, "经典装填始终 2~8")
 
-	# 经典首局两种血量都出现过
-	var seen := {}
-	for i in 200:
-		var r := RunRules.classic()
-		r.begin_run(gen)
-		seen[int(r.hp_sequence()[0])] = true
-	_check(seen.has(2) and seen.has(3), "200 场里首局 2 和 3 都出现过")
+	# 抽张数固定 0 / 2 / 4：第 1 局空手，血量高低也不再临时加牌
+	_check(classic.draw_min(1, 2) == 0 and classic.draw_max(1, 2) == 0, "经典第 1 局抽 0 张")
+	_check(classic.draw_min(2, 4) == 2 and classic.draw_max(2, 4) == 2, "经典第 2 局固定 2 张")
+	_check(classic.draw_min(3, 6) == 4 and classic.draw_max(3, 6) == 4, "经典第 3 局固定 4 张")
+	_check(classic.draw_max(1, 2) == classic.draw_max(1, 6), "经典抽张数不看血量（已无脆局加成）")
 
-	# 经典道具阶梯：4 → 5 → 7
-	_check(classic.items_for_round(1).size() == 4, "经典第 1 局只有 4 张道具")
-	_check(classic.items_for_round(2).size() == 5, "经典第 2 局解锁到 5 张")
+	# 经典道具池：空 → 基础四张 → 全开七张
+	_check(classic.items_for_round(1).is_empty(), "经典第 1 局桌上一张道具都没有")
+	_check(classic.items_for_round(2).size() == 4, "经典第 2 局只有基础四张")
 	_check(classic.items_for_round(3).size() == 7, "经典第 3 局全开 7 张")
-	var base_pool: Array = classic.items_for_round(1)
+	var base_pool: Array = classic.items_for_round(2)
 	_check(base_pool.has(Rules.TISSUE) and base_pool.has(Rules.GLOVES)
 		and base_pool.has(Rules.GUM) and base_pool.has(Rules.BUTTER),
 		"基础四张 = 纸巾 / 手套 / 口香糖 / 黄油")
-	_check(not base_pool.has(Rules.RED_CROSS), "第 1 局还没有大红叉")
-	_check(classic.items_for_round(2).has(Rules.RED_CROSS)
-		and not classic.items_for_round(2).has(Rules.HEADPHONES), "第 2 局只加了大红叉")
+	_check(not base_pool.has(Rules.RED_CROSS) and not base_pool.has(Rules.HEADPHONES),
+		"第 2 局还没有大红叉与耳机")
 	_check(classic.items_for_round(3).has(Rules.SAUSAGE)
-		and classic.items_for_round(3).has(Rules.HEADPHONES), "第 3 局耳机与火腿肠都在")
+		and classic.items_for_round(3).has(Rules.HEADPHONES)
+		and classic.items_for_round(3).has(Rules.RED_CROSS), "第 3 局三张解锁牌全在")
 	var unlock: Array = Rules.ITEM_UNLOCK
 	_check(unlock[0] == Rules.RED_CROSS and unlock[1] == Rules.HEADPHONES
 		and unlock[2] == Rules.SAUSAGE, "解锁顺序：大红叉 → 耳机 → 火腿肠")
@@ -213,6 +215,9 @@ func _test_run_rules() -> void:
 	_check(endless.items_for_round(7).size() == 7, "无尽第 7 轮全开")
 	_check(endless.chamber_min(1) == 2 and endless.chamber_max(1) == 8, "无尽第 1 轮装填 2~8")
 	_check(endless.chamber_min(7) == 5, "无尽第 7 轮装填下限抬到 5")
+	# 无尽仍是 2~4 的区间，且薄血轮次各多抽 1 张（脆局保护只留在无尽）
+	_check(endless.draw_min(1, 3) == 2 and endless.draw_max(1, 3) == 4, "无尽 3 血轮抽 2~4 张")
+	_check(endless.draw_min(1, 2) == 3 and endless.draw_max(1, 2) == 5, "无尽 2 血轮各多抽 1 张（3~5）")
 
 	# 同名上限：小池里不会堆成一片同名牌
 	var it := RandomNumberGenerator.new()
@@ -252,10 +257,21 @@ func _test_run_rules() -> void:
 	cr.begin_run(bgen)
 	cb.setup(cr, 1)
 	cb.start()
-	_check(cb.item_pool().size() == 4, "经典第 1 局的对局里只有 4 张道具池")
+	_check(cb.item_pool().is_empty(), "经典第 1 局的对局里道具池是空的")
+	_check(cb.items[0].is_empty() and cb.items[1].is_empty(), "经典第 1 局开局双方都没有道具")
+	_check(cb.draw_min() == 0 and cb.draw_max() == 0, "经典第 1 局抽 0 张（空池不会崩）")
 	_check(cb.chamber_min() == Rules.CHAMBER_MIN and cb.chamber_max() == Rules.CHAMBER_MAX,
 		"经典装填区间仍是 2~8")
 	_check(cb._reload_first(Rules.AI) == Rules.AI, "经典：换弹后沿用上一发结果")
+
+	# 第 3 局：全开七张池、开局各 4 张 —— 冒烟常在第 1 局就判负，这条把最后一段补上
+	var c3 := Battle.new(bgen)
+	var cr3 := RunRules.classic()
+	cr3.begin_run(bgen)
+	c3.setup(cr3, 3)
+	c3.start()
+	_check(c3.item_pool().size() == 7, "经典第 3 局的道具池全开 7 张")
+	_check(c3.items[0].size() == 4 and c3.items[1].size() == 4, "经典第 3 局开局双方各 4 张")
 
 # ---------------------------------------------------------------- 结算表
 
@@ -494,7 +510,7 @@ func _test_item_limits() -> void:
 	flow.score = [1, 0]
 	_check(flow.next_round(), "1:0 后可以进入下一局")
 	_check(flow.round_index == 2 and flow.battle.hp_max == 4, "第 2 局生命上限 4")
-	_check(flow.battle.items[Rules.PLAYER].size() <= Rules.DRAW_MAX, "局间清空道具后重新发 2~4 张")
+	_check(flow.battle.items[Rules.PLAYER].size() == 2, "局间清空道具后第 2 局固定发 2 张")
 
 # ---------------------------------------------------------------- 猫的决策
 

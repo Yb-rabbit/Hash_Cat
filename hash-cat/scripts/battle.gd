@@ -18,7 +18,7 @@ signal round_ended(result: Dictionary)          ## {winner, hp, hp_max, chamber}
 
 var rng: RandomNumberGenerator
 
-var hp_max: int = Rules.HP_DEFAULT          ## 本局生命上限（经典 2/3、4、6；无尽 2~5）
+var hp_max: int = Rules.HP_DEFAULT          ## 本局生命上限（经典 2、4、6；无尽 2~5）
 var hp: Array = [0, 0]
 var rules: RunRules = null                      ## 本场规则；null = 单局夹具（测试直接 new Battle）
 var round_index := 1                            ## 第几轮（1 起），规则按它给装填/道具阶梯
@@ -61,10 +61,10 @@ func item_pool() -> Array:
 	return rules.items_for_round(round_index) if rules != null else Rules.ITEM_POOL
 
 func draw_min() -> int:
-	return rules.draw_min(hp_max) if rules != null else Rules.DRAW_MIN
+	return rules.draw_min(round_index, hp_max) if rules != null else Rules.DRAW_MIN
 
 func draw_max() -> int:
-	return rules.draw_max(hp_max) if rules != null else Rules.DRAW_MAX
+	return rules.draw_max(round_index, hp_max) if rules != null else Rules.DRAW_MAX
 
 ## 装填后的先手：规则说定就按规则（无尽偏向玩家），否则沿用上一发结果。
 func _reload_first(fallback: int) -> int:
@@ -91,7 +91,8 @@ func start(p_hp_max := 0) -> void:
 	_load()
 	_begin_turn()
 
-## 装填：后手抽 2~8 条薄荷（校验 + 重抽），再给双方各抽 2~4 张道具。
+## 装填：后手抽 2~8 条薄荷（校验 + 重抽），再按本轮规则给双方抽道具
+## （经典 0 / 2 / 4 张，无尽 2~4 张；第 1 局池子为空，一张都不发）。
 func _load() -> void:
 	var stage := Loader.draw_stage(rng, warehouse, chamber_min(), chamber_max())
 	chamber = stage.chamber

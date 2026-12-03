@@ -2,7 +2,7 @@ class_name RunRules
 extends RefCounted
 ## 一场对局的规则配置：局数、血量序列、道具阶梯、装填曲线、换弹先手。
 ##
-## 经典三局 = classic()（对齐《恶魔轮盘》：生命 2/3 · 4 · 6、逐轮放宽道具池）；
+## 经典三局 = classic()（对齐《恶魔轮盘》：生命 2 · 4 · 6、道具 空 → 4 → 7）；
 ## 无尽       = endless()（首轮 3、之后 ±1 游走夹在 2~5、封顶 5 保住压力）；
 ## 以后新的玩法（例如自定义难度）都从这层派生，Battle / MatchFlow 只认这份配置。
 ##
@@ -13,7 +13,7 @@ enum Kind { CLASSIC, ENDLESS }
 const HP_ENDLESS_FIRST := 3          ## 无尽首轮血量（开场不至于被 2 血暴死）
 const HP_ENDLESS_CAP := 5            ## 无尽血量封顶：再高就只是拖长，压力反而被稀释
 const HP_ENDLESS_FLOOR := 2          ## 无尽血量下限
-const HP_FIRST_CHOICES := [2, 3]     ## 经典首局在 2 / 3 之间随机（三局全胜制下这点新鲜感够用）
+const HP_CLASSIC_FIRST := 2          ## 经典首局固定 2 点（原版第 1 局只够挨一发，逼你先读懂弹序）
 const HP_CLASSIC_TAIL := [4, 6]      ## 经典的 2、3 局
 
 var kind: int = Kind.CLASSIC
@@ -26,13 +26,13 @@ var _hp_seq: Array[int] = []         ## 已经定下来的每轮血量（经典�
 # ---------------------------------------------------------------- 生命周期
 
 ## 开一场：经典一次把三局血量排好（遮罩里的「下一局上限」才有得说），无尽只定首轮。
-func begin_run(rng: RandomNumberGenerator) -> void:
+## 两套预设的血量都是确定值，rng 暂时只作签名占位（以后自定义难度可能要用）。
+func begin_run(_rng: RandomNumberGenerator) -> void:
 	_hp_seq.clear()
 	if kind == Kind.ENDLESS:
 		_hp_seq.append(HP_ENDLESS_FIRST)
 		return
-	var first: int = int(HP_FIRST_CHOICES[rng.randi_range(0, HP_FIRST_CHOICES.size() - 1)])
-	_hp_seq.append(first)
+	_hp_seq.append(HP_CLASSIC_FIRST)
 	for cap in HP_CLASSIC_TAIL:
 		_hp_seq.append(int(cap))
 
@@ -77,21 +77,34 @@ func next_hp_preview(current_round: int) -> int:
 # ---------------------------------------------------------------- 道具阶梯
 
 ## 本局道具池：4 张基础（攻 / 看 / 守 / 控）+ 按轮次解锁（大红叉 → 耳机 → 火腿肠）。
-## 经典：4 → 5 → 7；无尽：每两轮加一张，第 7 轮起全开。
+## 经典：空 → 4 → 7（第 1 局桌上一张道具都没有，先用薄荷分胜负）；
+## 无尽：4 → 5 → 6 → 7，每两轮加一张，第 7 轮起全开。
 func items_for_round(i: int) -> Array:
-	var extra := 0
+	var r: int = maxi(1, i)
 	if kind == Kind.ENDLESS:
-		extra = clampi(int((maxi(1, i) - 1) / 2), 0, Rules.ITEM_UNLOCK.size())
-	else:
-		extra = [0, 1, 3][clampi(i - 1, 0, 2)]
-	return Rules.ITEM_BASE + Rules.ITEM_UNLOCK.slice(0, extra)
+		var extra: int = clampi(int((r - 1) / 2), 0, Rules.ITEM_UNLOCK.size())
+		return Rules.ITEM_BASE + Rules.ITEM_UNLOCK.slice(0, extra)
+	if r <= 1:
+		return []                                  ## 第 1 局：空桌
+	var unlock: int = 3 if r >= 3 else 0            ## 第 2 局只放基础四张，第 3 局全开
+	return Rules.ITEM_BASE + Rules.ITEM_UNLOCK.slice(0, unlock)
 
-## 抽取张数：脆局（≤ HP_THIN）双方各多抽 1 张 —— 薄血不该只剩祈祷。
-func draw_min(hp_max: int) -> int:
+## 每次装填各抽几张。
+## 经典：0 / 2 / 4（第 1 局空手 —— 原版就是纯薄荷对射）；
+## 无尽：2~4，且 ≤ HP_THIN 的薄血局各多抽 1 张（薄血不该只剩祈祷）。
+func draw_min(i: int, hp_max: int) -> int:
+	if kind == Kind.CLASSIC:
+		return _classic_draw(i)
 	return Rules.DRAW_MIN + (1 if hp_max <= Rules.HP_THIN else 0)
 
-func draw_max(hp_max: int) -> int:
+func draw_max(i: int, hp_max: int) -> int:
+	if kind == Kind.CLASSIC:
+		return _classic_draw(i)
 	return Rules.DRAW_MAX + (1 if hp_max <= Rules.HP_THIN else 0)
+
+## 经典的固定抽张数：第 1 局不给、第 2 局 2 张、第 3 局 4 张。
+func _classic_draw(i: int) -> int:
+	return [0, 2, 4][clampi(i - 1, 0, 2)]
 
 # ---------------------------------------------------------------- 装填曲线
 

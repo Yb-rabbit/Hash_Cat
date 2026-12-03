@@ -46,7 +46,7 @@ func _run() -> void:
 	_check(g.match_flow != null and g.match_flow.battle != null, "开局即创建对局")
 	_check(g.ui != null, "界面层已挂载")
 	var b: Battle = g.match_flow.battle
-	_check(b.hp_max == 2 or b.hp_max == 3, "第 1 局生命上限 2 或 3（实际 %d）" % b.hp_max)
+	_check(b.hp_max == 2, "第 1 局生命上限固定 2（实际 %d）" % b.hp_max)
 	_check(g.match_flow.hp_max() == b.hp_max, "MatchFlow 报的上限与对局一致")
 	_check(g.ui._round_label.text.begins_with("第 1 / 3 局"), "局数标签：第 1 / 3 局")
 
@@ -70,11 +70,8 @@ func _run() -> void:
 	_check(b.chamber.size() >= Rules.CHAMBER_MIN and b.chamber.size() <= Rules.CHAMBER_MAX, "装填条数落在 2~8")
 	_check(g.ui._item_buttons[0].size() == Rules.ITEM_CAP, "玩家道具格 8 个")
 	_check(g.ui._item_buttons[1].size() == Rules.ITEM_CAP, "猫的道具格 8 个")
-	var base_only := true
-	for id in b.items[Rules.PLAYER]:
-		if not Rules.ITEM_BASE.has(id):
-			base_only = false
-	_check(base_only, "第 1 局手牌只来自基础四张（大红叉/耳机/火腿肠还没解锁）")
+	_check(b.items[Rules.PLAYER].is_empty() and b.items[Rules.AI].is_empty(),
+		"第 1 局双方都没有道具（空桌，纯薄荷对射）")
 	_check(g.ui._shoot_self.text == "对自己 1", "按钮直接写伤害（默认 1 点）")
 	_check(g.ui._pill_label.text == "你的回合", "行动 pill 显示你的回合")
 	_check(g.ui._log_lines.size() > 0, "开场就写入日志（面板收起也留痕）")
