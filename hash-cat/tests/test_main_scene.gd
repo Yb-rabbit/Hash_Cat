@@ -239,7 +239,6 @@ func _run() -> void:
 	b.chamber_index = 0
 	b.state = Rules.State.ACTION_SELECT
 	b.current = Rules.PLAYER
-	b.used_this_turn = [{}, {}]
 	g._refresh()
 	g._on_shoot(Rules.Target.SELF)
 	g._on_shoot(Rules.Target.SELF)
@@ -260,7 +259,6 @@ func _run() -> void:
 	b.chamber_index = 0
 	b.state = Rules.State.ACTION_SELECT
 	b.current = Rules.PLAYER
-	b.used_this_turn = [{}, {}]
 	b.sawed = [false, false]
 	g._refresh()
 	var log_before: int = g.ui._log_lines.size()
@@ -287,7 +285,6 @@ func _run() -> void:
 	b.items[Rules.AI] = [Rules.GLOVES]
 	b.chamber = [Rules.Suit.FRESH, Rules.Suit.EXPIRED]
 	b.chamber_index = 0
-	b.used_this_turn = [{}, {}]
 	b.state = Rules.State.ACTION_SELECT
 	b.knows_current = [false, false]
 	b.known_suit = [-1, -1]
@@ -300,7 +297,6 @@ func _run() -> void:
 	_check(not log_ai.contains("新鲜") and not log_ai.contains("过期"), "对面用手套：日志里漏不出真假")
 
 	b.current = Rules.PLAYER
-	b.used_this_turn = [{}, {}]
 	b.knows_current = [false, false]
 	b.known_suit = [-1, -1]
 	var res_me := b.use_item(Rules.GLOVES)
@@ -311,7 +307,6 @@ func _run() -> void:
 	# 道具：口香糖（文本 / 空格隐藏 / 生效）
 	b.hp[Rules.PLAYER] = 1
 	b.items[Rules.PLAYER] = [Rules.GUM]
-	b.used_this_turn = [{}, {}]
 	b.state = Rules.State.ACTION_SELECT
 	b.current = Rules.PLAYER
 	g._refresh()
@@ -323,11 +318,10 @@ func _run() -> void:
 	g._on_item(Rules.GUM)
 	await create_timer(0.4).timeout
 	_check(int(b.hp[Rules.PLAYER]) == 2, "点道具即生效（回 1 点）")
-	_check(b.used_count(Rules.PLAYER, Rules.GUM) == 1, "同一张牌本回合记为已用")
+	_check(b.items[Rules.PLAYER].is_empty(), "用掉的道具离开手牌")
 
 	# 纸巾（手锯）：按钮伤害数字立刻变 2，且不可叠加
 	b.items[Rules.PLAYER] = [Rules.TISSUE, Rules.TISSUE]
-	b.used_this_turn = [{}, {}]
 	b.sawed = [false, false]
 	b.state = Rules.State.ACTION_SELECT
 	b.current = Rules.PLAYER

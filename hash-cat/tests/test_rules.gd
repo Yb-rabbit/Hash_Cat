@@ -49,8 +49,8 @@ func _pin(b: Battle, chamber: Array) -> void:
 	b.knows_current = [false, false]
 	b.known_suit = [-1, -1]
 	b.known_pos = [{}, {}]
-	b.used_this_turn = [{}, {}]
 	b.skip_next = [false, false]
+	b.buttered = [false, false]
 	b.skipped = []
 	b.sawed = [false, false]
 	b.hp = [b.hp_max, b.hp_max]
@@ -325,7 +325,6 @@ func _test_items() -> void:
 	b.items[Rules.PLAYER] = [Rules.TISSUE]
 	_check(b.use_item(Rules.TISSUE).ok, "纸巾可用")
 	_check(b.sawed[Rules.PLAYER] == true, "纸巾：下一枪进入加伤状态")
-	b.used_this_turn[Rules.PLAYER] = {}
 	_check(not b.item_usable(Rules.PLAYER, Rules.TISSUE).ok, "已加伤时纸巾禁用（不能叠加）")
 	b.request_shoot(Rules.Target.ENEMY)
 	_check(b.hp[Rules.AI] == 4, "打对面：过期 2 点（6 → 4）")
@@ -346,7 +345,6 @@ func _test_items() -> void:
 	b.items[Rules.PLAYER] = [Rules.GUM]
 	_check(b.use_item(Rules.GUM).ok, "口香糖可用")
 	_check(b.hp[Rules.PLAYER] == 3, "口香糖回 1 点生命")
-	b.used_this_turn[Rules.PLAYER] = {}
 	b.hp[Rules.PLAYER] = 4
 	b.items[Rules.PLAYER] = [Rules.GUM]
 	_check(not b.item_usable(Rules.PLAYER, Rules.GUM).ok, "满血时口香糖禁用")
@@ -362,6 +360,23 @@ func _test_items() -> void:
 	_check(b.skipped == [Rules.AI], "黄油：被跳过的人记进 skipped，播报权交给 main")
 	b.request_shoot(Rules.Target.SELF)      ## 第 2 发没跳过谁，名单要清空
 	_check(b.skipped.is_empty(), "黄油：跳过名单不跨回合累积")
+
+	# 黄油不能连围：跳过对面之后、它还没真的行动，这段时间内不能再围它 ——
+	# 否则「跳过 → 自己多一回合 → 再围 → 再跳过」能把对面锁到弹匣打空。
+	b = _new_battle(37, 6)
+	_pin(b, [1, 1, 1, 1])
+	b.items[Rules.PLAYER] = [Rules.BUTTER, Rules.BUTTER]
+	_check(b.use_item(Rules.BUTTER).ok, "黄油：围住对面")
+	_check(b.buttered[Rules.AI], "黄油：围困记录挂上")
+	b.request_shoot(Rules.Target.ENEMY)              ## 猫被跳过，回到玩家
+	var late := b.item_usable(Rules.PLAYER, Rules.BUTTER)
+	_check(not late.ok, "黄油：它还没行动，不能再围（%s）" % late.reason)
+	b.request_shoot(Rules.Target.ENEMY)              ## 这一枪猫真的接回合
+	_check(b.current == Rules.AI, "黄油：跳过只买一回合，第二枪后确实换人")
+	_check(b.buttered[Rules.AI] == false, "黄油：它动过了，围困记录作废")
+	b.request_shoot(Rules.Target.ENEMY)              ## 猫开枪，回到玩家
+	_check(b.current == Rules.PLAYER, "黄油：一枪换回玩家")
+	_check(b.item_usable(Rules.PLAYER, Rules.BUTTER).ok, "黄油：对面行动过，可以重新围")
 
 	# 规则层不再自己播「被黄油围住」：这句原先在 request_shoot() 内部发出，
 	# 紧跟其后的「开枪结果」会当场覆盖，玩家一帧都看不到（现在由 main._after_skips 播）。
@@ -455,15 +470,15 @@ func _test_items() -> void:
 # ---------------------------------------------------------------- 道具规则
 
 func _test_item_limits() -> void:
-	print("[道具规则：同名单回合一次 / 上限 8 / 局间清空]")
+	print("[道具规则：牌是消耗品可连用 / 上限 8 / 局间清空]")
 	var b := _new_battle(41, 4)
 	_pin(b, [0, 1, 0, 0])
 	b.hp[Rules.PLAYER] = 2
 	b.items[Rules.PLAYER] = [Rules.GUM, Rules.GUM]
 	_check(b.use_item(Rules.GUM).ok, "第一张口香糖可用")
 	var second := b.use_item(Rules.GUM)
-	_check(not second.ok and second.reason.contains("本回合"), "同一张牌本回合不能连用")
-	_check(b.items[Rules.PLAYER].size() == 1, "被拒绝时不消耗道具")
+	_check(second.ok and int(b.hp[Rules.PLAYER]) == 4, "口香糖能连吃：2 → 4")
+	_check(b.items[Rules.PLAYER].size() == 0, "两颗都吃掉了")
 
 	var full: Array = []
 	for i in Rules.ITEM_CAP:
@@ -489,7 +504,6 @@ func _test_ai_decisions() -> void:
 	_pin(b, [1, 0, 0])
 	b.current = Rules.AI
 	b.items = [[], []]
-	b.used_this_turn = [{}, {}]
 	var d := Ai.next_decision(b, rng)
 	_check(d.action == "shoot" and int(d.target) == Rules.Target.SELF, "6 血、P=1/3 ≤ 50%：敢赌，自射")
 

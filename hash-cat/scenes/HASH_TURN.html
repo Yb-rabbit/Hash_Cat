@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小鱼干轮盘 · 猫用计分仪 MK-II</title>
+<style>
+  :root{
+    --bg:#0c0a07; --panel:#17120d; --panel2:#1f1810; --line:#2c2216;
+    --amber:#ffb347; --amber-dim:#6b5330; --red:#ff5a3c; --green:#7dd97a;
+    --screen:#0b0906; --txt:#e8d9b8;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 800px at 50% 20%, #161009, var(--bg) 70%);
+    color:var(--txt);
+    font-family:"Courier New",ui-monospace,"PingFang SC","Microsoft YaHei",monospace;
+    min-height:100vh;display:flex;flex-direction:column;align-items:center;
+    padding:16px 10px 30px;
+  }
+  body.shake{animation:shake .35s}
+  @keyframes shake{
+    0%,100%{transform:translate(0,0)}
+    20%{transform:translate(-6px,3px)}40%{transform:translate(5px,-2px)}
+    60%{transform:translate(-4px,-3px)}80%{transform:translate(3px,2px)}
+  }
+  #stage{width:100%;max-width:560px}
+  #machine{
+    background:linear-gradient(180deg,var(--panel2),var(--panel));
+    border:1px solid var(--line);border-radius:10px;
+    box-shadow:0 18px 50px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,200,120,.08);
+    padding:14px 14px 16px;
+  }
+  .plate{
+    text-align:center;font-size:11px;letter-spacing:3px;color:#8a744e;
+    border:1px solid var(--line);border-radius:4px;padding:5px 0;margin-bottom:12px;
+    background:linear-gradient(180deg,#221a11,#191309);
+  }
+  #screen{
+    position:relative;background:var(--screen);border:1px solid #000;border-radius:6px;
+    box-shadow:inset 0 0 30px rgba(0,0,0,.9), inset 0 0 6px rgba(255,179,71,.06);
+    padding:12px 12px 10px;overflow:hidden;
+  }
+  #screen::after{
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px);
+    mix-blend-mode:multiply;
+  }
+  #scorebar{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:start}
+  .side{
+    border:1px solid var(--line);border-radius:5px;padding:8px 8px 6px;
+    background:rgba(255,179,71,.03);transition:border-color .3s, box-shadow .3s;
+  }
+  .side.active{border-color:var(--amber);box-shadow:0 0 12px rgba(255,179,71,.25), inset 0 0 10px rgba(255,179,71,.08)}
+  .who{font-size:11px;color:#9a8258;letter-spacing:2px;margin-bottom:6px}
+  .fishes{display:flex;gap:6px;min-height:22px}
+  .fslot{display:inline-block;width:30px;height:14px;color:var(--amber-dim);transition:color .25s}
+  .fslot.on{color:var(--amber);filter:drop-shadow(0 0 4px rgba(255,179,71,.6))}
+  .fslot svg{width:100%;height:100%;display:block}
+  .side.crit .fslot{transform:scaleY(.55);animation:critBlink 1s infinite}
+  @keyframes critBlink{0%,100%{opacity:1}50%{opacity:.45}}
+  .flatwrap{display:none;flex-direction:column;align-items:center;gap:3px;color:#a05a44;font-size:11px;letter-spacing:2px}
+  .flatwrap svg{width:64px;height:24px;fill:#8a4a3a;animation:deadIn .8s ease-out}
+  @keyframes deadIn{from{opacity:0;transform:scaleY(1.6)}to{opacity:1;transform:scaleY(1)}}
+  .side.dead .fishes{display:none}
+  .side.dead .flatwrap{display:flex}
+  .side.dead{border-color:#5a2c20}
+  #mid{text-align:center;padding-top:2px}
+  #roundLab{font-size:13px;color:var(--amber);letter-spacing:2px;text-shadow:0 0 6px rgba(255,179,71,.4)}
+  .warn{font-size:10px;margin-top:6px;letter-spacing:1px;min-height:14px}
+  .warn.on{color:var(--red);animation:critBlink .8s infinite;text-shadow:0 0 8px rgba(255,90,60,.5)}
+  .warn.crit{color:var(--red)}
+  #wheelBox{position:relative;width:170px;height:170px;margin:12px auto 4px}
+  #wheel{position:absolute;inset:0;border:1px solid var(--line);border-radius:50%;
+    background:radial-gradient(circle at 50% 40%, #1a130b, #0e0a06 75%);
+    box-shadow:inset 0 0 20px rgba(0,0,0,.8)}
+  #hub{position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;
+    border-radius:50%;background:#3a2c1a;border:1px solid var(--amber-dim)}
+  .cell{
+    position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;
+    background:#241a0e;border:1px solid #3a2c1a;transition:all .25s;cursor:default;
+  }
+  .cell.pending{background:#7a5a28;border-color:var(--amber-dim)}
+  .cell.load{background:var(--amber);box-shadow:0 0 8px rgba(255,179,71,.7)}
+  .cell.current{background:#2a1f10;border:2px solid #fff2d0;box-shadow:0 0 12px rgba(255,242,208,.6)}
+  .cell.spec{border-color:var(--red);box-shadow:0 0 8px rgba(255,90,60,.5)}
+  .cell.firing{background:#fff;border-color:#fff;box-shadow:0 0 20px #fff}
+  .cell.spent{background:#12100b;border-color:#221a12;opacity:.5}
+  .cell.peek-live{background:var(--red);border-color:var(--red);box-shadow:0 0 10px rgba(255,90,60,.7)}
+  .cell.peek-blank{background:var(--green);border-color:var(--green);box-shadow:0 0 10px rgba(125,217,122,.6)}
+  .cell.pickable{cursor:pointer;animation:critBlink 1.2s infinite}
+  #ammoLab{text-align:center;font-size:12px;color:#c9a868;letter-spacing:1px;margin-top:6px;min-height:16px}
+  #ammoLab.counts{color:var(--amber);text-shadow:0 0 6px rgba(255,179,71,.4)}
+  #saybox{
+    margin-top:12px;border:1px solid var(--line);border-radius:5px;
+    background:#0e0b07;padding:10px 12px;min-height:64px;font-size:14px;line-height:1.7;
+    color:#ffd9a0;text-shadow:0 0 5px rgba(255,179,71,.25);
+  }
+  #cursor{animation:cur .9s steps(1) infinite;color:var(--amber)}
+  @keyframes cur{50%{opacity:0}}
+  #controls{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;min-height:52px;align-content:flex-start}
+  .btn{
+    flex:1 1 auto;min-width:120px;background:linear-gradient(180deg,#2a2013,#1d150b);
+    border:1px solid #4a3a20;border-radius:6px;color:var(--amber);
+    padding:9px 10px;font-size:14px;cursor:pointer;text-align:center;
+    font-family:inherit;transition:transform .05s, box-shadow .2s;
+    box-shadow:0 3px 0 #0c0906;
+  }
+  .btn .lb{display:block;letter-spacing:2px}
+  .btn .sub{display:block;font-size:10px;color:#8a744e;margin-top:3px;letter-spacing:0}
+  .btn:not(:disabled):active{transform:translateY(3px);box-shadow:none}
+  .btn.main{border-color:var(--amber-dim);text-shadow:0 0 6px rgba(255,179,71,.4)}
+  .btn.danger{border-color:var(--red);color:var(--red);text-shadow:0 0 6px rgba(255,90,60,.4)}
+  .btn.item{min-width:90px;flex:0 1 auto;font-size:13px}
+  .btn.small{min-width:90px;flex:0 1 auto;font-size:12px}
+  .btn.num{min-width:56px;flex:0 1 auto;font-size:20px;padding:10px 0}
+  .btn:disabled{opacity:.35;cursor:not-allowed}
+  #foot{margin-top:14px;font-size:10px;color:#5c4d34;text-align:center;letter-spacing:1px}
+  #flash{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:50}
+  #flash.go{animation:flashGo .3s ease-out}
+  @keyframes flashGo{0%{opacity:.85}100%{opacity:0}}
+  #overlay{
+    position:fixed;inset:0;background:rgba(5,3,1,.92);z-index:100;
+    display:flex;align-items:center;justify-content:center;padding:16px;
+  }
+  #overlay.hidden{display:none}
+  .card{
+    width:100%;max-width:460px;background:var(--panel);border:1px solid var(--line);
+    border-radius:10px;padding:24px 22px;box-shadow:0 20px 60px rgba(0,0,0,.8);
+  }
+  .ovTitle{font-size:20px;color:var(--amber);letter-spacing:4px;text-align:center;text-shadow:0 0 10px rgba(255,179,71,.4);margin-bottom:4px}
+  .ovTitle small{display:block;font-size:11px;color:#8a744e;letter-spacing:2px;margin-top:5px}
+  .safety{list-style:none;margin:18px 0;font-size:12px;line-height:2;color:#b39b6d}
+  .safety li::before{content:"· ";color:var(--amber-dim)}
+  .sig{font-size:11px;color:#6b5a3c;text-align:right;margin-bottom:18px;letter-spacing:1px}
+  .ovSub{font-size:13px;color:#9a8258;text-align:center;margin:10px 0 18px;line-height:1.8}
+  @media (max-width:480px){
+    #wheelBox{width:150px;height:150px}
+    .fslot{width:24px}
+    .btn{min-width:100px}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="machine">
+    <div class="plate">猫用轮盘仪 · 小鱼干计分型 MK-II</div>
+    <div id="screen">
+      <div id="scorebar">
+        <div class="side" id="pSide">
+          <div class="who">你</div>
+          <div class="fishes" id="pFishBox"></div>
+          <div class="flatwrap">
+            <svg viewBox="0 0 24 9"><path d="M1 8.5 Q2.5 4.5 6 4 L7.5 1.2 L10 3.4 L12 3.2 L14 3.4 L16.5 1.2 L18 4 Q21.5 4.5 23 8.5 Z"/></svg>
+            <div>已饿扁</div>
+          </div>
+        </div>
+        <div id="mid">
+          <div id="roundLab">—</div>
+          <div class="warn" id="warnLab"></div>
+        </div>
+        <div class="side" id="dSide">
+          <div class="who">庄家</div>
+          <div class="fishes" id="dFishBox"></div>
+          <div class="flatwrap">
+            <svg viewBox="0 0 24 9"><path d="M1 8.5 Q2.5 4.5 6 4 L7.5 1.2 L10 3.4 L12 3.2 L14 3.4 L16.5 1.2 L18 4 Q21.5 4.5 23 8.5 Z"/></svg>
+            <div>已饿扁</div>
+          </div>
+        </div>
+      </div>
+      <div id="wheelBox">
+        <div id="wheel"></div>
+        <div id="hub"></div>
+      </div>
+      <div id="ammoLab">—</div>
+    </div>
+    <div id="saybox"><span id="sayText"></span><span id="cursor">▌</span></div>
+    <div id="controls"></div>
+  </div>
+  <div id="foot">小鱼干均为虚拟道具 · 「饿扁」为演出效果 · 枪内无实弹</div>
+</div>
+<div id="flash"></div>
+
+<div id="overlay">
+  <div class="card" id="ovCard">
+    <div class="ovTitle">猫用轮盘仪<small>小鱼干计分型 · MK-II</small></div>
+    <ul class="safety">
+      <li>本机不含真实枪械、真实电流与真实恶意；</li>
+      <li>「小鱼干」为虚拟计分道具，不可食用；</li>
+      <li>「饿扁」为演出效果，如有雷同，纯属猫胖；</li>
+      <li>本游戏只有一个存档位：你的胆量；</li>
+      <li>若中途不适，请合眼深呼吸——鱼干会等你。</li>
+    </ul>
+    <div class="sig">—— 猫用娱乐设备管理办公室</div>
+    <button id="startBtn" class="btn main">我已阅读（并接受被饿扁的可能）</button>
+  </div>
+</div>
+
+<script>
+/* ================= 工具 ================= */
+const $=s=>document.querySelector(s);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const other=w=>w==='player'?'dealer':'player';
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+
+/* ================= 音效 ================= */
+let AC=null;
+function audioInit(){try{
+  if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();
+  if(AC.state==='suspended')AC.resume();
+}catch(e){}}
+function tone(f,d,type='square',v=.2,slide=null,delay=0){
+  if(!AC)return;const t=AC.currentTime+delay;
+  const o=AC.createOscillator(),g=AC.createGain();
+  o.type=type;o.frequency.setValueAtTime(f,t);
+  if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+d);
+  g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);
+  o.connect(g).connect(AC.destination);o.start(t);o.stop(t+d+.05);
+}
+function noise(d,v=.5,fc=1000){
+  if(!AC)return;const t=AC.currentTime;
+  const len=Math.max(1,Math.floor(AC.sampleRate*d));
+  const buf=AC.createBuffer(1,len,AC.sampleRate);
+  const ch=buf.getChannelData(0);
+  for(let i=0;i<len;i++)ch[i]=(Math.random()*2-1)*(1-i/len);
+  const src=AC.createBufferSource();src.buffer=buf;
+  const f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=fc;
+  const g=AC.createGain();g.gain.value=v;
+  src.connect(f).connect(g).connect(AC.destination);src.start(t);
+}
+const sfx={
+  click(){noise(.07,.6,1600);tone(130,.07,'square',.2);},
+  bang(){noise(.4,.9,600);tone(60,.35,'sine',.7,38);},
+  skybang(){noise(.32,.7,850);tone(80,.28,'sine',.45,50);},
+  load(){noise(.03,.3,3000);tone(320,.03,'square',.12);},
+  dial(){tone(210,.05,'square',.1);},
+  fishOut(){tone(500,.16,'triangle',.2,300);},
+  fishIn(){tone(340,.16,'triangle',.2,540);},
+  alarm(){tone(880,.08,'square',.1);tone(660,.08,'square',.08,0,.12);},
+  bell(){[660,880,660,880].forEach((f,i)=>tone(f,.18,'square',.16,0,i*.22));},
+  purr(){tone(90,.5,'sawtooth',.12,70);},
+  listen(){tone(920,.5,'sine',.08,760);tone(1240,.5,'sine',.05,980,.15);},
+};
+
+/* ================= 常量与状态 ================= */
+const FISH='<svg viewBox="0 0 10 4"><path d="M0.6 2 L2.6 0.7 L6.4 0.7 L8 0.2 L9.4 2 L8 3.8 L6.4 3.3 L2.6 3.3 Z"/></svg>';
+const ITEMS={
+  glass:{name:'放大镜',desc:'看穿当前仓的底细'},
+  head:{name:'耳机',desc:'听出剩余某发的真假（仅你可知）'},
+  fish:{name:'小鱼干袋',desc:'回充 1 条鱼干'},
+  mint:{name:'猫薄荷',desc:'解除「必须朝自己」'},
+};
+const ITEM_POOL=['glass','head','fish','mint'];
+const HOLD_NORMAL=380, HOLD_TEACH=2000;
+let S=null;
+function freshState(){return{
+  pFish:4,dFish:4,round:0,
+  start:0,cyl:[],ci:0,
+  specSeq:-1,specOwner:null,
+  pubLive:0,pubBlank:0,
+  showCounts:false,
+  forced:false,
+  turn:'player',first:'player',roundFirst:'player',
+  pItems:[],dItems:[],
+  revealedP:null,revealedD:null,
+  headP:{},headD:{},
+  over:false,demo:false,critSaid:false,calledIt:false,
+};}
+let alarmIv=null;
+function startAlarm(){if(alarmIv)return;alarmIv=setInterval(()=>sfx.alarm(),4000);}
+function stopAlarm(){clearInterval(alarmIv);alarmIv=null;}
+
+/* ================= 渲染 ================= */
+const wheelEl=$('#wheel');const cells=[];
+const cellOf=seq=>(S.start+seq)%6;
+function buildWheel(){
+  for(let i=0;i<6;i++){
+    const c=document.createElement('div');c.className='cell';
+    const ang=(i*60-90)*Math.PI/180;
+    c.style.left=(50+Math.cos(ang)*44)+'%';
+    c.style.top=(50+Math.sin(ang)*44)+'%';
+    c.addEventListener('click',()=>{
+      if(cellPickResolver){const r=cellPickResolver;cellPickResolver=null;clearPick();r(i);}
+    });
+    wheelEl.appendChild(c);cells.push(c);
+  }
+}
+let cellPickResolver=null;
+function clearPick(){cells.forEach(c=>c.classList.remove('pickable'));}
+function renderWheel(){
+  cells.forEach((c,i)=>{
+    c.className='cell';
+    if(!S.cyl.length)return;
+    const seq=(i-S.start+6)%6;
+    if(seq<S.ci)c.classList.add('spent');
+    else if(seq===S.ci){
+      c.classList.add('current');
+      if(S.turn==='player'&&S.revealedP!==null)c.classList.add(S.revealedP?'peek-live':'peek-blank');
+    }
+    else{
+      c.classList.add('pending');
+      if(S.headP[seq]!==undefined)c.classList.add(S.headP[seq]?'peek-live':'peek-blank');
+    }
+    if(seq===S.specSeq&&S.specOwner==='player'&&seq>=S.ci)c.classList.add('spec');
+  });
+}
+function renderFish(){
+  [['p',S.pFish,'#pFishBox'],['d',S.dFish,'#dFishBox']].forEach(([k,n,id])=>{
+    const box=$(id);box.innerHTML='';
+    for(let i=0;i<4;i++){
+      const w=document.createElement('span');
+      w.className='fslot'+(i<n?' on':'');w.innerHTML=FISH;box.appendChild(w);
+    }
+    const side=$(k==='p'?'#pSide':'#dSide');
+    side.classList.toggle('crit',n>0&&n<=2);
+    side.classList.toggle('dead',n<=0);
+  });
+}
+function renderAmmo(){
+  const lab=$('#ammoLab');
+  if(S.showCounts){
+    lab.classList.add('counts');
+    lab.textContent=`实弹 ${'●'.repeat(S.pubLive)}×${S.pubLive} ｜ 空包 ${'○'.repeat(S.pubBlank)}×${S.pubBlank}`;
+  }else{
+    lab.classList.remove('counts');
+    lab.textContent=S.cyl.length?`剩余 ${6-S.ci} 发`:'—';
+  }
+  const w=$('#warnLab');
+  if(S.forced){w.textContent='▲ 规矩：这发必须朝自己';w.className='warn on';}
+  else if(S.pFish<=2||S.dFish<=2){w.textContent='▲ 临界';w.className='warn crit';}
+  else{w.textContent='';w.className='warn';}
+  $('#roundLab').textContent=S.demo?'演示局':(S.round>0?`第 ${S.round} 轮`:'—');
+}
+function renderAll(){renderFish();renderWheel();renderAmmo();}
+function flash(color){
+  const f=$('#flash');f.style.background=color;
+  f.classList.remove('go');void f.offsetWidth;f.classList.add('go');
+}
+function shake(){document.body.classList.remove('shake');void document.body.offsetWidth;document.body.classList.add('shake');}
+
+/* ================= 台词 ================= */
+function say(txt,hold=HOLD_NORMAL){
+  return new Promise(res=>{
+    const el=$('#sayText');el.textContent='';let i=0;
+    const iv=setInterval(()=>{
+      el.textContent+=txt[i++];
+      if(i>=txt.length){clearInterval(iv);setTimeout(res,hold);}
+    },48);
+  });
+}
+
+/* ================= 按钮 ================= */
+function waitChoice(btns){
+  return new Promise(res=>{
+    const box=$('#controls');box.innerHTML='';
+    btns.forEach(b=>{
+      const el=document.createElement('button');
+      el.className='btn '+(b.cls||'');
+      el.innerHTML=`<span class="lb">${b.label}</span>`+(b.sub?`<span class="sub">${b.sub}</span>`:'');
+      if(b.disabled)el.disabled=true;
+      el.onclick=()=>{box.innerHTML='';res({act:b.act});};
+      box.appendChild(el);
+    });
+  });
+}
+function waitPickCell(){
+  return new Promise(res=>{
+    cellPickResolver=res;
+    cells.forEach(c=>c.classList.add('pickable'));
+  });
+}
+
+/* ================= 核心结算 ================= */
+async function fire(who,dir,opts={}){
+  const val=S.cyl[S.ci];
+  const seq=S.ci;
+  const curCell=cellOf(seq);
+  $(who==='player'?'#pSide':'#dSide').classList.add('active');
+  $(other(who)==='player'?'#pSide':'#dSide').classList.remove('active');
+  cells[curCell].classList.add('firing');
+  await sleep(420);
+  cells[curCell].classList.remove('firing');
+  if(val){
+    if(dir==='sky'){sfx.skybang();flash('rgba(255,233,192,.35)');}
+    else{sfx.bang();flash('rgba(255,64,32,.5)');shake();}
+  }else sfx.click();
+  if(val)S.pubLive--;else S.pubBlank--;
+  S.ci++;
+  delete S.headP[seq];delete S.headD[seq];
+  let over=false;
+  if(dir==='self'){
+    if(val){
+      await loseFish(who);
+      S.forced=false;
+      if((who==='player'?S.pFish:S.dFish)<=0){await gameOver(other(who));over=true;}
+      else S.turn=other(who);
+    }else{S.forced=false;S.turn=who;}
+  }else{S.turn=other(who);S.forced=true;}
+  S.revealedP=S.revealedD=null;
+  renderAll();
+  if(!over&&!opts.noTalk){
+    const t=fireComment(who,dir,val);
+    if(t)await say(t);
+    if(val&&dir==='self'&&seq===S.specSeq){
+      if(S.specOwner==='dealer')await say('（庄家慢慢眨了下眼。）这颗，是我钉的。');
+      else await say('（庄家咳了一声。）……你钉的那颗，中了个正着。');
+    }
+  }
+  return over?'over':'ok';
+}
+function fireComment(who,dir,val){
+  if(dir==='self'&&val){
+    return who==='player'
+      ?pick(['砰！——一条鱼干，没了。','中了。别看我，枪不认人。','这一枪很响，你的鱼干很轻。'])
+      :pick(['咕……（爪子收紧）','……记下了。','（舔了舔爪子）不疼。']);
+  }
+  if(dir==='sky'&&val){
+    return who==='player'?'排掉了。可惜——规矩你得认。':'排掉了。接下来那发，对脑袋。';
+  }
+  return null;
+}
+async function loseFish(who){
+  if(who==='player')S.pFish--;else S.dFish--;
+  sfx.fishOut();if(who==='dealer')sfx.purr();
+  renderFish();
+  await sleep(650);
+  if(!S.critSaid&&S.pFish>0&&S.dFish>0&&(S.pFish<=2||S.dFish<=2)){
+    S.critSaid=true;
+    await say('红灯亮了。这张桌上，快有一只猫要扁了。');
+    startAlarm();
+  }
+}
+
+/* ================= 道具 ================= */
+function giveItems(who){
+  const bag=who==='player'?S.pItems:S.dItems;
+  const n=1+(Math.random()<0.4?1:0);
+  for(let i=0;i<n;i++)if(bag.length<4)bag.push(pick(ITEM_POOL));
+}
+async function useItem(who,idx){
+  const bag=who==='player'?S.pItems:S.dItems;
+  const it=bag.splice(idx,1)[0];
+  if(it==='glass'){
+    const val=S.cyl[S.ci];
+    if(who==='player'){S.revealedP=val;await say(`镜片底下看得分明：当前仓，${val?'是实弹。':'是空包。'}`);}
+    else{S.revealedD=val;await say('（庄家举起放大镜，眯眼看了很久……）');}
+  }else if(it==='head'){
+    const rem=[];for(let s=S.ci;s<6;s++)rem.push(s);
+    const seq=pick(rem);const val=S.cyl[seq];
+    sfx.listen();
+    if(who==='player'){
+      if(seq===S.ci){S.revealedP=val;await say(`（戴上耳机——颤音就在眼前：当前这发，${val?'是实弹。':'是空包。'}）`);}
+      else{
+        S.headP[seq]=val;
+        await say(`（戴上耳机——金属的颤音来自 ${cellOf(seq)+1} 号仓：${val?'实弹。':'空包。'}）`);
+        renderWheel();
+      }
+    }else{
+      S.headD[seq]=val;
+      await say('（庄家戴上耳机，侧耳听了很久。它听到了什么，只有它知道。）');
+    }
+  }else if(it==='fish'){
+    if(who==='player')S.pFish=Math.min(4,S.pFish+1);else S.dFish=Math.min(4,S.dFish+1);
+    sfx.fishIn();renderFish();
+    await say(who==='player'?'（撕开小鱼干袋）一条鱼干，回来了。':'（庄家撕开袋子。咕噜，咕噜。）');
+  }else if(it==='mint'){
+    S.forced=false;
+    await say(who==='player'?'（猫薄荷下肚）规矩松了——这发，随便打。':'（庄家嚼了口猫薄荷）规矩？什么规矩。');
+  }
+  renderAll();
+}
+
+/* ================= AI ================= */
+function dealerDecide(){
+  const rem=S.pubLive+S.pubBlank;
+  const p=rem?S.pubLive/rem:0;
+  let known=null;
+  if(S.specOwner==='dealer'&&S.specSeq===S.ci)known=true;
+  else if(S.revealedD!==null)known=S.revealedD;
+  else if(S.headD[S.ci]!==undefined)known=S.headD[S.ci];
+  const has=k=>S.dItems.includes(k);
+  if(S.forced){
+    if(has('mint')&&Math.random()<0.85)return{type:'item',itemKey:'mint'};
+    return{type:'fire',dir:'self'};
+  }
+  if(has('fish')&&S.dFish<4&&Math.random()<0.75)return{type:'item',itemKey:'fish'};
+  if(known===true)return{type:'fire',dir:'sky'};
+  if(known===false)return{type:'fire',dir:'self'};
+  if(has('glass')&&p>0.15&&p<0.9&&Math.random()<0.7)return{type:'item',itemKey:'glass'};
+  if(has('head')&&Math.random()<0.45)return{type:'item',itemKey:'head'};
+  if(p>=0.45)return{type:'fire',dir:Math.random()<0.85?'sky':'self'};
+  return{type:'fire',dir:Math.random()<0.55?'sky':'self'};
+}
+
+/* ================= 回合 ================= */
+async function playerTurn(){
+  while(!S.over){
+    const btns=[];
+    btns.push({label:'朝自己击发',act:'self',cls:'main'+(S.forced?' danger':''),
+      sub:S.forced?'规矩：这发必须朝自己':'空包无事且继续 · 实弹扣一条'});
+    btns.push({label:'朝天排弹',act:'sky',cls:'main',
+      sub:'排掉这发 · 下一发必须朝自己',disabled:!!S.forced});
+    S.pItems.forEach((it,i)=>{
+      btns.push({label:ITEMS[it].name,act:'item-'+i,cls:'item',sub:ITEMS[it].desc,
+        disabled:(it==='mint'&&!S.forced)||(it==='fish'&&S.pFish>=4)});
+    });
+    const c=await waitChoice(btns);
+    if(c.act.startsWith('item-')){await useItem('player',+c.act.slice(5));continue;}
+    await fire('player',c.act);
+    return;
+  }
+}
+async function dealerTurn(){
+  await sleep(500);
+  if(Math.random()<0.4)await say(pick(['……','让我听听。','（转轮轻响）','别催。']));
+  else await sleep(300);
+  while(!S.over){
+    const act=dealerDecide();
+    if(act.type==='item'){await useItem('dealer',S.dItems.indexOf(act.itemKey));continue;}
+    await fire('dealer',act.dir);
+    return;
+  }
+}
+
+/* ================= 装填 ================= */
+function makeCyl(live,specSeq){
+  const a=Array(6).fill(false);
+  const idx=shuffle([...Array(6).keys()].filter(i=>i!==specSeq));
+  if(specSeq>=0){a[specSeq]=true;for(let i=0;i<live-1;i++)a[idx[i]]=true;}
+  else{for(let i=0;i<live;i++)a[idx[i]]=true;}
+  return a;
+}
+async function loadoutAnim(){
+  for(let i=0;i<6;i++){cells[cellOf(i)].classList.add('load');sfx.load();await sleep(90);}
+  await sleep(160);
+  for(let k=0;k<5;k++){const c=pick(cells);c.classList.add('load');sfx.dial();await sleep(60);}
+  cells.forEach(c=>c.classList.remove('load'));
+}
+async function loadoutPhase(live){
+  S.cyl=Array(6).fill(false);S.ci=0;S.forced=false;S.specSeq=-1;S.specOwner=null;
+  S.revealedP=S.revealedD=null;S.headP={};S.headD={};
+  S.pubLive=live;S.pubBlank=6-live;
+  renderAll();
+  await say(`第 ${S.round} 轮。机器装弹，数量保密——装完只亮一次。`);
+  await loadoutAnim();
+  S.showCounts=true;renderAmmo();sfx.bell();
+  await sleep(4000);
+  S.showCounts=false;renderAmmo();
+  const back=other(S.first);
+  if(S.round>1){
+    if(back==='player'){
+      await say('指定权归你：点转轮上的一个仓，机器把一颗实弹钉死在那。位置，只有你自己看得见。');
+      const cell=await waitPickCell();
+      const seq=(cell-S.start+6)%6;
+      S.cyl=makeCyl(live,seq);S.specSeq=seq;S.specOwner='player';
+      sfx.load();renderAll();
+      await say('钉好了。屏上那圈红边，是给你一个人的地图。');
+    }else{
+      // 庄家指定：全随机，位置不报、无标记
+      const seq=Math.floor(Math.random()*6);
+      S.cyl=makeCyl(live,seq);S.specSeq=seq;S.specOwner='dealer';
+      sfx.load();renderAll();
+      await say('指定权归我。（一根爪指在机器上按了一下。）钉好了——哪一仓？不告诉你。');
+    }
+    await sleep(300);
+  }else S.cyl=makeCyl(live,-1);
+  giveItems('player');giveItems('dealer');
+  if(S.round===1)await say('机器附赠了点零碎——放大镜：看穿当前仓；耳机：听出剩余某发的真假，只有你自己知道；小鱼干袋：回一条命；猫薄荷：解除「必须朝自己」。道具不耗回合。',HOLD_TEACH+500);
+  else await say('补给到位。开打。');
+}
+
+/* ================= 主流程 ================= */
+async function pickPhase(){
+  await say('欢迎光临。这桌只玩一个游戏，赌注是你的鱼干。');
+  await say('老规矩，先报号：1 到 6，报你心里最安全的那一个。喊中了，第一轮先手归你。');
+  const btns=[];
+  for(let n=1;n<=6;n++)btns.push({label:String(n),act:String(n),cls:'num'});
+  btns.push({label:'让老天决定',act:'rand',cls:'small'});
+  const c=await waitChoice(btns);
+  const n=c.act==='rand'?1+Math.floor(Math.random()*6):+c.act;
+  if(c.act==='rand')await say(`不敢选？行，老天替你报了：${n} 号。`);
+  else await say(`${n} 号……嗯。我记下了。`);
+  await sleep(300);
+  const m=1+Math.floor(Math.random()*6);
+  if(m===n){
+    S.calledIt=true;
+    await say(`……嘿。我转到的也是 ${m} 号。喊中了——第一轮，先手归你。`);
+  }else{
+    S.calledIt=false;
+    await say(`我转到 ${m} 号仓。没喊中——第一轮，先手归我。转轮不认人情，认手气。`);
+  }
+  S.start=m-1;
+  renderWheel();
+}
+async function demoPhase(){
+  S.demo=true;S.cyl=[false,true,false,false,true,false];
+  S.ci=0;S.pubLive=2;S.pubBlank=4;S.specSeq=-1;S.specOwner=null;S.forced=false;S.turn='dealer';
+  S.headP={};S.headD={};
+  renderAll();
+  await say('开场先看一遍规矩——我来打，你看着。弹是我装的：六发，两实四空。顺序，不告诉你。',HOLD_TEACH);
+  await loadoutAnim();renderAll();
+  await say('看好了，这叫「听」。',HOLD_TEACH);
+  await say('第一发……我听着，是空的。转过来。',HOLD_TEACH);
+  await fire('dealer','self',{noTalk:true});
+  await say('咔哒——脆响。记住，这就是空包。',HOLD_TEACH);
+  await say('这一发……有铁味。朝天。',HOLD_TEACH);
+  await fire('dealer','sky',{noTalk:true});
+  await say('砰——排掉了。不挨枪，但是——',HOLD_TEACH);
+  await say('——规矩：朝天之后，下一发必须对着脑袋。',HOLD_TEACH);
+  await fire('dealer','self',{noTalk:true});
+  await say('呼。空的。今天命硬。',HOLD_TEACH);
+  await say('还剩三发，一实两空。排一发，赔一发脑袋，不划算——赌了。转过来。',HOLD_TEACH);
+  await fire('dealer','self',{noTalk:true});
+  await say('空。赚了一发。',HOLD_TEACH);
+  await say('这发铁味冲鼻子。这回，必须朝天了。',HOLD_TEACH);
+  await fire('dealer','sky',{noTalk:true});
+  await say('两颗雷，全进河里。',HOLD_TEACH);
+  await say('最后一发，我听得出是空的。规矩说该对着我……演示局，规矩我说了算——这发给你。',HOLD_TEACH);
+  await waitChoice([{label:'扣下扳机（朝自己）',act:'self',cls:'main danger',sub:'第一次扣扳机，别眨眼'}]);
+  await fire('player','self',{noTalk:true});
+  await say('记住这声脆响。正式局里，它就是你的命。',HOLD_TEACH);
+  await say('正式局：弹由机器装、机器封存，数量只在装完时亮一次。轮到谁没有先手，谁就有一次指定权——私下钉一颗真的。钉在哪，只有钉的人知道。',HOLD_TEACH);
+  S.demo=false;renderAll();
+}
+async function mainGame(){
+  S.first=S.calledIt?'player':'dealer';
+  while(!S.over){
+    S.round++;
+    const live=S.round===1?2:(Math.random()<0.5?2:3);
+    await loadoutPhase(live);
+    S.roundFirst=S.first;S.turn=S.first;
+    while(S.ci<6&&!S.over){
+      renderAll();
+      if(S.turn==='player')await playerTurn();
+      else await dealerTurn();
+    }
+    if(S.over)break;
+    S.first=other(S.roundFirst);
+    await say('六发打完。装新的。');
+    await sleep(400);
+  }
+}
+async function gameOver(winner){
+  S.over=true;stopAlarm();sfx.bell();
+  renderFish();
+  await sleep(900);
+  await say(winner==='player'
+    ?'……鱼干归零的是我。这局是你的。别喂太胖，下局我还来。'
+    :'扁了。规矩同情不过猫。——要再来，机器随时装弹。');
+  showOverlay(winner==='player'
+    ?{title:'你赢下了这桌鱼干',sub:'庄家的耳朵耷拉了一整晚。'}
+    :{title:'你被饿扁了',sub:'下桌之前，记得揣一把猫薄荷。'});
+}
+function showOverlay(o){
+  $('#ovCard').innerHTML=`
+    <div class="ovTitle">${o.title}</div>
+    <div class="ovSub">${o.sub}</div>
+    <button id="againBtn" class="btn main">再来一局</button>`;
+  $('#overlay').classList.remove('hidden');
+  $('#againBtn').onclick=async()=>{
+    $('#overlay').classList.add('hidden');
+    S=freshState();cells.forEach(c=>c.className='cell');
+    stopAlarm();renderAll();
+    await say('规矩你都懂了，直接开。报号。');
+    await pickPhase();
+    await mainGame();
+  };
+}
+
+/* ================= 启动 ================= */
+buildWheel();
+$('#startBtn').onclick=async()=>{
+  audioInit();
+  $('#overlay').classList.add('hidden');
+  S=freshState();renderAll();
+  await pickPhase();
+  await demoPhase();
+  await mainGame();
+};
+</script>
+</body>
+</html>

@@ -29,8 +29,8 @@ var chamber_index := 0
 var current := Rules.PLAYER
 var state: int = Rules.State.LOAD
 
-var used_this_turn: Array = [{}, {}]            ## {side: {item_id: count}}，同名单回合 1 次
 var skip_next: Array = [false, false]           ## 黄油：跳过整个回合
+var buttered: Array = [false, false]            ## 黄油：围过它、但它还没真的行动 —— 这期间不能再围
 var sawed: Array = [false, false]               ## 纸巾（手锯）：下一枪 +1，打自己也加
 var knows_current: Array = [false, false]       ## 手套：是否已知当前这一条
 var known_suit: Array = [-1, -1]                ## 手套结果，-1 未知
@@ -83,8 +83,8 @@ func start(p_hp_max := 0) -> void:
 	hp = [hp_max, hp_max]
 	items = [[], []]
 	current = Rules.PLAYER
-	used_this_turn = [{}, {}]
 	skip_next = [false, false]
+	buttered = [false, false]
 	sawed = [false, false]
 	_reset_knowledge()
 	warehouse = Loader.make_warehouse(rng)
@@ -97,6 +97,7 @@ func _load() -> void:
 	chamber = stage.chamber
 	chamber_index = 0
 	skip_next = [false, false]      ## 黄油只买到这一个弹匣里的一个回合，重装即解围
+	buttered = [false, false]       ## 围困记录同样只算这一个弹匣
 	_reset_knowledge()
 	state = Rules.State.LOAD
 	state_changed.emit(state)
@@ -132,7 +133,6 @@ func _begin_turn() -> void:
 	while true:
 		state = Rules.State.TURN_START
 		state_changed.emit(state)
-		used_this_turn[current] = {}
 		if skip_next[current]:
 			skip_next[current] = false
 			skipped.append(current)
@@ -141,6 +141,10 @@ func _begin_turn() -> void:
 			guard += 1
 			if guard < 4:
 				continue
+			break
+		## 它真的要行动了：身上那条「已经被围过」的记录作废 —— 之后才能再围它。
+		## 被跳过的人走的是上面的 continue，到不了这里，所以要等它真的动过才行。
+		buttered[current] = false
 		break
 	state = Rules.State.ACTION_SELECT
 	state_changed.emit(state)
@@ -175,7 +179,6 @@ func request_shoot(target: int) -> Dictionary:
 
 	_reset_knowledge()
 	sawed[actor] = false                ## 手锯只加成这一枪，打完失效
-	used_this_turn[actor] = {}
 
 	fired.emit({
 		"actor": actor,
@@ -209,7 +212,6 @@ func use_item(id: String) -> Dictionary:
 		return check
 	var actor := current
 	items[actor].erase(id)
-	used_this_turn[actor][id] = used_count(actor, id) + 1
 
 	match id:
 		Rules.TISSUE:
@@ -224,6 +226,7 @@ func use_item(id: String) -> Dictionary:
 			_log_item(actor, id, "· 回 1（%d/%d）" % [int(hp[actor]), hp_max])
 		Rules.BUTTER:
 			skip_next[1 - actor] = true
+			buttered[1 - actor] = true
 			notice.emit("%s 抹开黄油：对方被围住，整个回合作废。" % Rules.side_name(actor))
 			_log_item(actor, id)                ## 跳过本身等下一回合的 logged 那行去记
 		Rules.GLOVES:
@@ -269,8 +272,6 @@ func item_usable(side: int, id: String) -> Dictionary:
 		return {"ok": false, "reason": "还没轮到你"}
 	if not items[side].has(id):
 		return {"ok": false, "reason": "没有这张道具牌"}
-	if used_count(side, id) >= 1:
-		return {"ok": false, "reason": "这张牌本回合已经用过了"}
 	if chamber_index >= chamber.size():
 		return {"ok": false, "reason": "枪膛里没有薄荷"}
 	match id:
@@ -284,16 +285,12 @@ func item_usable(side: int, id: String) -> Dictionary:
 			if knows_current[side]:
 				return {"ok": false, "reason": "已经知道这一条了"}
 		Rules.BUTTER:
-			if skip_next[1 - side]:
-				return {"ok": false, "reason": "对方已经被围住"}
+			if buttered[1 - side]:
+				return {"ok": false, "reason": "对方已经被围过一次了 —— 等它真的行动完再说"}
 		Rules.HEADPHONES:
 			if _unknown_indices(side).is_empty():
 				return {"ok": false, "reason": "已经没有未知的薄荷"}
 	return {"ok": true, "reason": ""}
-
-func used_count(side: int, id: String) -> int:
-	var bag: Dictionary = used_this_turn[side]
-	return int(bag.get(id, 0))
 
 ## 某侧持有的道具清单（按种类聚合），供 UI 渲染道具格。
 func available_items(side: int) -> Array:
