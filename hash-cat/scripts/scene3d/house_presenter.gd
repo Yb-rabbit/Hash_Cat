@@ -37,6 +37,8 @@ signal step_finished(id: StringName)
 @export var hud: NodePath = ^"../Hud"
 ## 顶灯（入场时往暗走一点，起点必须是场景里的原亮度）。
 @export var main_spot: NodePath = ^"../Lights/MainSpot"
+## 补光（对面挨打时和顶灯一起压暗 —— 只压顶灯的话墙角会先亮起来，闪得很脏）。
+@export var fill_spot: NodePath = ^"../Lights/FillSpot"
 ## 环境光（同上，只动 ambient_light_energy）。
 @export var world_environment: NodePath = ^"../WorldEnvironment"
 ## 炮口火光（平时关着，开炮那一瞬间亮起）。
@@ -132,12 +134,23 @@ signal step_finished(id: StringName)
 @export_group("玩家被打中（黑屏 → 醒来 → 计分板特写）")
 ## 这一段**只**在「玩家被过期弹打中」时才走：闭眼 / 全黑停 / 睁眼（秒）。
 @export var black_in := 0.06
-@export var black_hold := 0.10
+## 全黑停住。**2.10** = 原来 0.10 的基础上按用户要求 +2 秒：
+## 挨了实弹要有一整段「什么都看不见」的时间，那才是惩罚；一闪而过的黑屏等于没罚。
+@export var black_hold := 2.10
 @export var black_out := 0.18
 ## 睁开眼之后相机还要"噩梦醒来"一样抖多久。
 @export var wake_t := 0.55
 ## 计分板特写里数字落账之后停多久（这是全场唯一会改你这个数字的地方）。
 @export var count_hold := 0.9
+
+@export_group("对面被打中（灯闪暗，不黑屏）")
+## 灯光压到原来的多少倍。0.5 = 暗一半。
+@export_range(0.1, 1.0, 0.01) var foe_dim := 0.5
+## 比玩家那一段**多**停几秒。玩家黑屏总长 = black_in + black_hold + black_out
+## = 0.06 + 2.10 + 0.18 = 2.34s → 对面 3.34s。
+@export_range(0.0, 5.0, 0.1) var foe_extra := 1.0
+## 暗下去 / 亮回来用多久（秒）。0 = 硬切（别用）。
+@export_range(0.0, 1.0, 0.01) var foe_dim_t := 0.16
 
 @export_group("交接（换手）")
 ## 抬头看对面多少度（正数 = 抬头）。
@@ -168,17 +181,10 @@ signal step_finished(id: StringName)
 @export var deal_step := 0.35
 
 @export_group("弹药盒（装填的实体版）")
-## 打开 = 装填时探身看桌上那只盒子：一发一发按进槽位 → 停一下 → 打乱一次。
-## **灯那一套原样保留**，这个只是加一层实体感；觉得多余 / 看不清就关掉，
-## 关掉之后的流程和没有它的时候一模一样（不改任何已有节拍）。
+## 打开 = 装填时**切到你的 CamAmmo 机位**，把盒盖翻开给你看一盒子弹，然后合上。
+## **灯那一套原样保留**（灯说配比、盒子说封存），两段演出前后分开、互不顶替。
+## 关掉就跳过盒子这一段，灯照演。
 @export var use_ammo_box := true
-## 看盒子时推近多少（fov 变化，负数 = 推近）。-32 ≈ 视野从 56° 收到 24°：
-## 盒子在座位上只有 60px 宽，不推到这个程度，8 发子弹就是一排灰点点。
-@export var ammo_fov := -32.0
-## 看盒子时前探多少米（真的往前够一下，不是只拉近）。
-@export var ammo_dolly := 0.18
-## 探身过去 / 回座位用多久。
-@export var ammo_move_t := 0.55
 
 var _dir: ShotDirector = null
 var _rig: CamRig = null
@@ -187,6 +193,7 @@ var _turret: HouseTurret = null
 var _hud: HouseHud = null
 var _ammo = null                 ## HouseAmmo（走 preload，见文件头的 AmmoScript）
 var _spot: SpotLight3D = null
+var _fill: SpotLight3D = null
 var _ambient_env: Environment = null
 var _flash_light: OmniLight3D = null
 var _shuffle: AudioStreamPlayer = null
@@ -207,6 +214,7 @@ func _ready() -> void:
 	_turret = get_node_or_null(turret) as HouseTurret
 	_hud = get_node_or_null(hud) as HouseHud
 	_spot = get_node_or_null(main_spot) as SpotLight3D
+	_fill = get_node_or_null(fill_spot) as SpotLight3D
 	var we := get_node_or_null(world_environment) as WorldEnvironment
 	if we != null:
 		_ambient_env = we.environment
@@ -220,6 +228,7 @@ func _ready() -> void:
 	# 弹药盒：运行时挂在演出总控下面（**不往 Room 里加节点、不改场景**）。
 	_ammo = AmmoScript.new()
 	_ammo.name = "Ammo"
+	_ammo.anim = anim        # 关掉演出时盖子也要瞬开瞬合（headless 自检用）
 	add_child(_ammo)
 
 ## 演出过程中按任意键 / 点一下 = 跳过当前这一停。
@@ -490,7 +499,9 @@ func camera_stats() -> String:
 ##   2. 中间那块先是 "-"（还没开局），停一拍让人看见
 ##   3. "-" → 本局局号（1 / 2 / 3），砸一下
 ##   4. 两侧血量 0 → 本局上限（滚上去，不跳）
-##   5. 停住 —— 接着 present_load(from_board = true) 在同一台机位点灯
+##   5. **局号淡出消失** —— 它是「初始化工具」，不是常驻数字：
+##      把两侧血格点亮之后就没它的事了，留在板子上只会浮在机器前面挡视线
+##   6. 停住 —— 接着 present_load(from_board = true) 在同一台机位点灯
 ##
 ## 之后每一局都走这里（第 2 局是 "1"→"2"）；一场归零重开时先 set_round("-") 再进来。
 func present_round_start(round_index: int, hp_max: int) -> void:
@@ -507,17 +518,21 @@ func present_round_start(round_index: int, hp_max: int) -> void:
 		_board.roll_hp(Rules.AI, hp_max)
 		print("[板] 局=%d 生命 0→%d 灯=0/%d" % [round_index, hp_max, _board.lamp_count()])
 	await _tick(count_hold)
+	if _board != null:
+		_board.fade_round(0.0 if not anim else -1.0)                    # 初始化完了，收走
 	step_finished.emit(&"board")
 
 
 ## 被救回来（经典第 1、2 局输掉）：黑屏 → 电极（睁眼那一下相机在抖）→ 探身看板 →
 ## 血量重新 0 → X。**局号不动**：还是这一局，只是从头再打。
+## 局号也要重新点亮一次（它同样是「初始化工具」，点完血格就收走）。
 func present_revive(hp_max: int) -> void:
 	step_started.emit(&"revive")
 	await _blackout_beat()
 	if _dir != null:
 		await _dir.play(&"count")
 	if _board != null:
+		_board.set_round(_board.round_text(), true)
 		_board.set_hp(Rules.PLAYER, 0)
 		_board.set_hp(Rules.AI, 0)
 		await _tick(0.3)
@@ -525,6 +540,8 @@ func present_revive(hp_max: int) -> void:
 		_board.roll_hp(Rules.AI, hp_max)
 		print("[板] 被救回来：局=%s 生命 0→%d" % [_board.round_text(), hp_max])
 	await _tick(count_hold)
+	if _board != null:
+		_board.fade_round(0.0 if not anim else -1.0)
 	step_finished.emit(&"revive")
 
 
@@ -594,11 +611,16 @@ func present_load(total: int, fresh: int, expired: int, short := false,
 	for k in i:
 		_board.lamp_neutral(k)
 		await _tick(settle_step)
-	# 实体版：探身看盒子，一发一发按进槽位，然后打乱一次（可关，灯那一套不动）。
+	# 实体版：**切到你摆的 CamAmmo 机位**（不是原地转头敷衍）→ 开盖 → 停 → 合盖。
+	# 这一拍和灯是两段独立演出：灯说配比（几蓝几红），盒子说「封存了，你看一眼」。
 	if use_ammo_box and _ammo != null and _ammo.ok() and n_total > 0:
-		await _face(_ammo.box_point(), ammo_fov, ammo_dolly, ammo_move_t)
-		await _ammo.present_fill(n_total, short)
-		await _sit(ammo_move_t)
+		if _dir != null and _dir.has_shot(&"ammo"):
+			await _dir.play(&"ammo")
+		var hold_save: float = _ammo.lid_hold
+		if short:
+			_ammo.lid_hold = minf(hold_save, 1.2)      # 换弹匣别让盒子再站满 4 秒
+		await _ammo.present_sealed(n_total, n_fresh, n_expired)
+		_ammo.lid_hold = hold_save
 	await _hold(load_out * (0.6 if short else 1.0))
 	if _dir != null:
 		await _dir.play(&"player")
@@ -728,6 +750,10 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 	# ⑤ 落账。
 	if live and victim == Rules.PLAYER:
 		await _player_hit_beat(hp_after)
+	elif live and victim == Rules.AI:
+		# 它挨实弹：灯暗一半、停得比你多一秒（你的黑屏 2.34s + 1s）——
+		# 这一拍自己含「停住」，不再叠 dmg_t / result_hold，别罚站两遍。
+		await _foe_hit_beat(hp_after)
 	else:
 		_ledger(victim, hp_after)
 		await _tick(dmg_t)
@@ -747,6 +773,46 @@ func _player_hit_beat(hp_after: int) -> void:
 		await _dir.play(&"count")
 	_ledger(Rules.PLAYER, hp_after)
 	await _tick(count_hold)
+
+
+## 对面吃到实弹：**灯闪暗片刻**（不黑屏 —— 你看得见，只是那一下屋子暗了）。
+## 时长 = 玩家那一段黑屏的总长 + foe_extra，也就是「它挨的那一下比你多一秒」。
+func _foe_hit_beat(hp_after: int) -> void:
+	_ledger(Rules.AI, hp_after)
+	var hold := black_in + black_hold + black_out + foe_extra
+	print("[3d] 它挨了一下 → 灯暗到 %.2f 倍，停 %.2fs" % [foe_dim, hold])
+	var s0: float = _spot.light_energy if _spot != null else 0.0
+	var f0: float = _fill.light_energy if _fill != null else 0.0
+	var a0: float = _ambient_env.ambient_light_energy if _ambient_env != null else 0.0
+	await _lerp_lights(s0 * foe_dim, f0 * foe_dim, a0 * foe_dim, foe_dim_t)
+	await _tick(hold)
+	await _lerp_lights(s0, f0, a0, foe_dim_t)
+
+
+## 灯光从**当前值**补间到 (顶灯, 补光, 环境光) —— 乘倍率之前先记住基准，恢复才回得去。
+func _lerp_lights(s1: float, f1: float, a1: float, t: float) -> void:
+	var s0: float = _spot.light_energy if _spot != null else 0.0
+	var f0: float = _fill.light_energy if _fill != null else 0.0
+	var a0: float = _ambient_env.ambient_light_energy if _ambient_env != null else 0.0
+	if t <= 0.0 or not anim:
+		_set_lights(s1, f1, a1)
+		await get_tree().process_frame
+		return
+	var tw := create_tween()
+	tw.tween_method(
+		func(w: float) -> void:
+			_set_lights(lerpf(s0, s1, w), lerpf(f0, f1, w), lerpf(a0, a1, w)),
+		0.0, 1.0, t)
+	await tw.finished
+
+
+func _set_lights(s: float, f: float, a: float) -> void:
+	if _spot != null:
+		_spot.light_energy = s
+	if _fill != null:
+		_fill.light_energy = f
+	if _ambient_env != null:
+		_ambient_env.ambient_light_energy = a
 
 
 ## 落账：写数字 + 让数字"被砸一下"（值由调用方算好，这里不判规则）。

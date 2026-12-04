@@ -4,53 +4,73 @@ extends Node3D
 ##
 ## 场景里的真实结构（tools/dump_nodes.gd 打出来的，别猜）：
 ##   AMMO_BOX_Root        世界 (0.90, 0.75, 0.052)
-##     AMMO_BOX_Lid       局部 (0, 0.038, -0.064)      ← 你摆的时候盖子是抬起的
-##     AMMO_ROUND_1..8    局部 x = ±0.045/±0.015, y = 0  ← **8 发挤成一行**（5-8 压在 1-4 上）
-##     AMMO_SLOT_1..8     局部 (±0.045/±0.015, 0.021, ±0.029)  ← 空标记：两排四格
+##     AMMO_BOX_Lid       局部 (0, 0.038, -0.064)
+##                        **原点就在铰链上**（网格从原点往 +z 长 0.128、厚 0.005）
+##                        → 开盖 = 绕自己的 X 轴转，绕着后缘翻起来，不会飞
+##     AMMO_BOX_Inset     内衬顶面 y = 0.008（子弹坐在这上面）
+##     AMMO_ROUND_1..8    **横躺的圆柱**：AABB (0.026, 0.026, 0.052)
+##                        网格中心 (0, 0.021, ±0.029) —— 正好是槽位点
+##                        1..4 = MAT_Shell_Live（红）/ 5..8 = MAT_Shell_Blank（蓝），纯色无贴图
+##     AMMO_SLOT_1..8     (±0.045/±0.015, 0.021, ±0.029) = 2 排 × 4 列
 ##
-## 所以这里只做一件事：**把子弹一发一发按进槽位**（2D 的「圆点逐颗落位」），
-## 中间停住让人数清，再打乱一次（黄灯那一拍的实体版）。
-## 一颗子弹和另一颗长得一模一样，所以打乱**不泄题** —— 它只说明"顺序被打乱了"。
+## 所以这里只做一件事：**把子弹竖起来插进槽位 → 开盖给你看 → 合上**。
 ##
-## 规矩：不搬桌子上的东西、不改材质、不加子节点；纯 tween 已有零件的 position / visible。
-## 找不到零件就整体降级成"什么都不做"（打印一行原因，绝不崩）。
+## 为什么必须竖起来：横躺时子弹**长度 0.052 > 列距 0.030**，一发跨两格，怎么摆都会
+## 互相穿、顶出盒壁（以前那版「穿模」的真身，不是参数没调好）。
+## 竖起来之后占位 0.026 × 0.026（高 0.052），一发一格、间隙 4mm，永远不碰。
+##
+## 盒子里看到的是**配比**（几蓝几红），不是顺序（谁在第几发）—— 颜色是打乱的，不泄题。
+##
+## 规矩：不搬桌子上的东西、不改 glb、不加子节点；只动已有零件的 transform / visible /
+## material_override。找不到零件就整体降级成「什么都不做」（打印一行原因，绝不崩）。
 
 ## 盒子根（其余零件都按名字在它下面找）。
 @export var box_path: NodePath = ^"../Room/AMMO_BOX_Root"
 ## 子弹 / 槽位名字的前缀，按 1..N 顺序配对（缺号就断在那儿）。
 @export var round_prefix := "AMMO_ROUND_"
 @export var slot_prefix := "AMMO_SLOT_"
+## 盖子节点名（相对盒子根）。
+@export var lid_name := "AMMO_BOX_Lid"
 
-@export_group("节拍（秒）")
-## 每发子弹之间隔多久（对齐 2D 的 CHIP_POP = 0.045）。
-@export var fill_step := 0.06
-## 一发子弹落位用多久。
-@export var rise_t := 0.20
-## 子弹从槽位**上方**多少米落下来。
-## **必须是正数**：以前这里是 0.030 的「从下方升起」，而槽位本身就在盒底附近，
-## 于是子弹从盒子外面穿进来 —— 5~8 发还挤在前 4 发身上（玩家报的「穿模」）。
-## 现在只在盒内上方 1cm 落位，永远不出盒壁。
-@export var rise_from := 0.010
-## 子弹出现时的缩放（从这么小长到原尺寸）—— 0.55 = 半颗子弹"冒"出来。
-@export_range(0.05, 1.0, 0.01) var pop_from := 0.55
-## 全部落位之后停住，让人数清几发。
-## **不要给到 3 秒**：分堆那 3 秒（pile_hold）已经在灯上吃过了，这里再吃一次就是重复罚站。
-@export var ammo_hold := 0.8
-## 打乱：整体用多久 / 每发之间错开多久。
-@export var shuffle_t := 0.55
-@export var shuffle_step := 0.03
+@export_group("姿态")
+## 关掉 = 开合 / 停顿全部瞬完（headless / 自检 / 截图）。
+@export var anim := true
+
+## 竖立角度（度，绕零件自己的 X 轴）。-90 = 把原来躺着的那根轴立起来。
+@export_range(-180.0, 180.0, 1.0) var stand_pitch := -90.0
+## 子弹**底面**坐在多高（米，相对盒子根）。内衬顶面实测 y = 0.008。
+@export var floor_y := 0.008
+
+@export_group("翻盖（秒 / 度）")
+## 开盖转到多少度（负数 = 向后上方翻）。
+@export_range(-170.0, -30.0, 1.0) var lid_open_deg := -100.0
+## 开盖用多久。
+@export_range(0.0, 2.0, 0.01) var lid_open_t := 0.45
+## **开盖之后停多久**：给玩家数清这一盒（4 秒 = 和计分板那 8 颗灯呼应）。
+@export_range(0.0, 12.0, 0.1) var lid_hold := 4.0
+## 合盖用多久。
+@export_range(0.0, 2.0, 0.01) var lid_close_t := 0.45
+
+@export_group("颜色")
+## 新鲜（空包弹）—— 模型自带那两个材质都取不到时的兜底色。
+@export var fresh_color := Color(0.42, 0.72, 1.0)
+## 过期（实弹）—— 同上。
+@export var expired_color := Color(1.0, 0.36, 0.3)
 
 var _rounds: Array[MeshInstance3D] = []
 var _slots: Array[Node3D] = []
-var _round_scale: Array[Vector3] = []    ## 每发子弹的原尺寸（pop 完必须回到它）
+var _lid: Node3D = null
+var _live_mat: Material = null      ## 实弹（红）：模型里 AMMO_ROUND_1 那份
+var _blank_mat: Material = null     ## 空包（蓝）：模型里 AMMO_ROUND_5 那份
 var _box: Node3D = null
+var _lid_tw: Tween = null
 var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	_rng.seed = 0x5EED
 	_resolve()
-	_reset_rounds()
+	reset()
 	if not ok():
 		print("[ammo] 没接上（%s）：这一拍跳过" % str(box_path))
 
@@ -85,11 +105,10 @@ func _find_box() -> Node3D:
 	return _box
 
 
-## 把 1..N 的子弹和槽位按编号配对。数量以"两边都有的编号"为准。
+## 把 1..N 的子弹和槽位按编号配对，顺便把盖子和两种材质收进来。
 func _resolve() -> void:
 	_rounds.clear()
 	_slots.clear()
-	_round_scale.clear()
 	var box := _find_box()
 	if box == null:
 		return
@@ -101,88 +120,148 @@ func _resolve() -> void:
 			break
 		_rounds.append(r)
 		_slots.append(s)
-		_round_scale.append(r.scale)
 		i += 1
-	if not _rounds.is_empty():
-		print("[ammo] 子弹 %d 发 / 槽位 %d 个" % [_rounds.size(), _slots.size()])
-		_reset_rounds()      # 刚接上的这批先收进槽位藏好（没装弹的盒子是空的）
+	if _rounds.is_empty():
+		return
+	_lid = box.get_node_or_null(lid_name) as Node3D
+	# 两种材质直接从模型上取（用户调好的亮度和质感，比我新建的贴场景）。
+	# 1 号是实弹（红）、5 号是空包（蓝）—— 这是 Blender 里的分配，dump 出来的，别猜。
+	_live_mat = _mat_of(_rounds[0])
+	if _rounds.size() >= 5:
+		_blank_mat = _mat_of(_rounds[4])
+	if _live_mat == null:
+		_live_mat = _flat(expired_color)
+	if _blank_mat == null:
+		_blank_mat = _flat(fresh_color)
+	print("[ammo] 子弹 %d 发 / 槽位 %d 个 / 盖子%s" % [
+		_rounds.size(), _slots.size(), "有" if _lid != null else "没找到",
+	])
+	reset()
 
 
-## 静息状态：子弹全部**收进槽位、藏起来**（没装弹的盒子看起来就该是空的）。
-func _reset_rounds() -> void:
-	for k in _rounds.size():
-		_rounds[k].position = _slots[k].position
-		if k < _round_scale.size():
-			_rounds[k].scale = _round_scale[k]
-		_rounds[k].visible = false
+## 取一个零件身上那份材质（override 优先，否则从网格资源里拿第 0 面）。
+func _mat_of(mi: MeshInstance3D) -> Material:
+	if mi == null:
+		return null
+	if mi.material_override != null:
+		return mi.material_override
+	if mi.mesh == null or mi.mesh.get_surface_count() <= 0:
+		return null
+	return mi.mesh.surface_get_material(0)
 
 
-## 装弹那一拍：一发一发按进槽位 → 停住数清 → 打乱一次。
-## total 由规则层给（这里不算配比、不判真假）。
-## quick = 一局中间的换弹：停短一点、不打乱（别让一局被装弹拖死）。
-##
-## 落位只在**盒内**做：从槽位上方 rise_from 落下来 + 从小长到原尺寸。
-## 位置走完了 `to` 就立刻钉死，绝不停在两个槽位之间的半路上（那就是"挤在一起"）。
-func present_fill(total: int, quick := false) -> void:
+## 兜底纯色材质（模型上取不到时才用）。
+func _flat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.42
+	m.metallic = 0.05
+	return m
+
+
+## 静息：子弹全隐藏 + 姿态复位 + 材质还原，盖子合上。
+## 没装弹的盒子看起来就该是空的、关着的。
+func reset() -> void:
+	_kill_lid_tw()
+	for r in _rounds:
+		r.visible = false
+		r.transform = Transform3D(Basis(), Vector3.ZERO)
+		r.material_override = null
+	if _lid != null:
+		_lid.rotation.x = 0.0
+
+
+## 装填那一拍：**子弹先摆好（在看不见的时候）→ 开盖 → 停 lid_hold → 合盖**。
+## 参数就是「数量公开，顺序隐藏」：这里只拿得到配比，拿不到真实排列，也不该去问。
+func present_sealed(total: int, fresh: int, expired: int) -> void:
 	if not ok():
 		return
-	_reset_rounds()
+	_arrange(total, fresh, expired)
+	await lid_open()
+	await _tick(lid_hold)
+	await lid_close()
+
+
+## 开盖。
+func lid_open() -> void:
+	await _lid_to(deg_to_rad(lid_open_deg), lid_open_t)
+
+
+## 合盖。
+func lid_close() -> void:
+	await _lid_to(0.0, lid_close_t)
+
+
+func _lid_to(rad: float, t: float) -> void:
+	if _lid == null:
+		await _tick(t)
+		return
+	_kill_lid_tw()
+	if t <= 0.0 or not anim:
+		_lid.rotation.x = rad
+		return
+	_lid_tw = create_tween()
+	_lid_tw.tween_property(_lid, "rotation:x", rad, t) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	await _lid_tw.finished
+
+
+func _kill_lid_tw() -> void:
+	if _lid_tw != null and _lid_tw.is_valid():
+		_lid_tw.kill()
+	_lid_tw = null
+
+
+## 摆子弹：前 N 个槽位一格一发，**颜色打乱**（=「顺序未知」的视觉说法）。
+func _arrange(total: int, fresh: int, expired: int) -> void:
+	reset()
 	var n := clampi(total, 0, mini(_rounds.size(), _slots.size()))
-	print("[3d] 装弹：%d 发进盒%s" % [n, "（换弹）" if quick else ""])
-	var step := fill_step * (0.7 if quick else 1.0)
-	var up := Vector3(0.0, maxf(rise_from, 0.0), 0.0)
+	if n <= 0:
+		return
+	var f := clampi(fresh, 0, n)
+	var e := clampi(expired, 0, n - f)
+	# 0 = 空包（蓝）/ 1 = 实弹（红），先排好再打乱 —— 打乱之后谁也读不出顺序。
+	var tags: Array[int] = []
+	for _k in f:
+		tags.append(0)
+	for _k in e:
+		tags.append(1)
+	while tags.size() < n:
+		tags.append(0)
+	_shuffle(tags)
 	for k in n:
 		var r: MeshInstance3D = _rounds[k]
-		var to: Vector3 = _slots[k].position
-		var base: Vector3 = _round_scale[k] if k < _round_scale.size() else r.scale
-		var pop := clampf(pop_from, 0.05, 1.0)
-		r.position = to + up
-		r.scale = base * pop
+		_stand(r, _slots[k])
+		r.material_override = _blank_mat if tags[k] == 0 else _live_mat
 		r.visible = true
-		var tw := create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(r, "position", to, rise_t) \
-			.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tw.tween_property(r, "scale", base, rise_t) \
-			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		await _tick(step)
-	await _tick(rise_t)
-	for k in n:
-		_rounds[k].position = _slots[k].position
-		if k < _round_scale.size():
-			_rounds[k].scale = _round_scale[k]
-	await _tick(ammo_hold * (0.5 if quick else 1.0))
-	if quick:
-		return
-	await shuffle(n)
 
 
-## 打乱：把这 n 发在**这 n 个槽位之间**重新分配一次（排列换位，不是随便乱飞）。
-## 只是"顺序被打乱了"的视觉说法 —— 每颗子弹长得一样，看不出谁是谁。
-func shuffle(n: int) -> void:
-	if not ok() or n <= 1:
-		return
-	var order: Array[int] = []
-	for k in n:
-		order.append(k)
-	# Fisher–Yates（种子固定 → 同一条推演每次跑出来一样，方便回归）。
-	for k in range(n - 1, 0, -1):
+## 一发子弹竖起来、落在槽位上：
+##   · 绕自己的 X 轴转 stand_pitch（横躺 → 竖立）
+##   · **绕网格中心转**（节点原点和网格中心差 (0, 0.021, ±0.029)，直接转会甩出去）
+##   · 底面贴到 floor_y，x / z 对齐槽位
+func _stand(r: MeshInstance3D, slot: Node3D) -> void:
+	var box := AABB()
+	if r.mesh != null:
+		box = r.mesh.get_aabb()
+	var b := Basis(Vector3.RIGHT, deg_to_rad(stand_pitch))
+	var rc: Vector3 = b * box.get_center()               # 旋转后的网格中心（相对节点原点）
+	var half_h: float = absf(box.size.z * 0.5)           # 竖立后的半高
+	var target := Vector3(slot.position.x, floor_y + half_h, slot.position.z)
+	r.transform = Transform3D(b, target - rc)
+
+
+## Fisher–Yates（种子固定 → 同一条推演每次跑出来一样，方便回归）。
+func _shuffle(arr: Array[int]) -> void:
+	for k in range(arr.size() - 1, 0, -1):
 		var j := _rng.randi_range(0, k)
-		var tmp := order[k]
-		order[k] = order[j]
-		order[j] = tmp
-	for k in n:
-		var r: MeshInstance3D = _rounds[k]
-		var to: Vector3 = _slots[order[k]].position
-		var tw := create_tween()
-		tw.tween_property(r, "position", to, shuffle_t) \
-			.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-		await _tick(shuffle_step)
-	await _tick(shuffle_t)
+		var tmp := arr[k]
+		arr[k] = arr[j]
+		arr[j] = tmp
 
 
 func _tick(t: float) -> void:
-	if t <= 0.0:
+	if t <= 0.0 or not anim:
 		await get_tree().process_frame
 		return
 	await get_tree().create_timer(t).timeout

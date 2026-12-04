@@ -77,10 +77,12 @@ func _moment(node: Node, board) -> bool:
 			var ammo = pres.get("_ammo")
 			if ammo == null:
 				return false
-			for r in ammo.get("_rounds"):
-				if (r as Node3D).visible:
-					return true
-			return false
+			# 等**盖子翻开**（不是「子弹可见」）：现在是先摆好 → 再开盖，
+			# 子弹一变可见就抓，拍到的还是合着的盒子。
+			var lid = ammo.get("_lid")
+			if lid == null:
+				return false
+			return absf((lid as Node3D).rotation.x) > 1.2
 	return false
 
 

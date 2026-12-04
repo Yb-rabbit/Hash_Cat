@@ -155,7 +155,6 @@ func _begin_round(replay := false) -> void:
 		# 但屏幕状态不会自己复原）。
 		_hud.set_blackout(0.0, 0.0)
 		_hud.set_tank_hint(false)
-		_hud.clear_info()
 	if not replay and _board != null and match_flow.round_index <= 1:
 		# 一场的第一局：板子从 "-" 起（换到第 2/3 局时留着上一个数字，直接翻成本局）
 		_board.set_round(HouseScoreboard.ROUND_EMPTY)
@@ -198,31 +197,18 @@ func _play_load(short := false, from_board := false) -> void:
 	print("[3d] 装填%s：%d 发（新鲜 %d / 过期 %d）" % [
 		"（换弹）" if short else "", total, fresh, expired,
 	])
-	_update_info()            # 信息卡先亮（下面镜头一推到盒子上，它已经在了）
-	await _cut_line(0.8)      # 「过期。掉一格。」这种结果字，先让玩家看清再切
+	await _cut_line(0.8)      # 上一句结果字先让玩家看清再切
 	t0 = _clock               # 计时从运镜真的开始算（不含"等字看完"）
-	# 台词挂在「镜头探到计分机、停稳」那个回调上 —— 在函数开头就喊的话，
-	# 整句都是打在滑动的画面上的（字钉在屏幕上、背景在动 = 看着像字在飘）。
-	await _pres.present_load(total, fresh, expired, short,
-		func() -> void: _say(&"reload", [total, fresh, expired]), from_board)
+	await _pres.present_load(total, fresh, expired, short, Callable(), from_board)
 	if gen != _gen:
 		return
 	print("[3d] 幕=装填 用时=%.2fs" % (_clock - t0))
 
 
 ## 左上角信息卡：局号 + 本局上限 / 本次配比 / 掉血规则（规则层给数，这里只排版）。
+## **已停用**：3D 有计分板，常驻三行文字只会挡视线（HouseHud 那边也默认关）。
 func _update_info() -> void:
-	var b := _battle()
-	if _hud == null or b == null or match_flow == null:
-		return
-	var info := b.stage_info()
-	_hud.set_info(
-		"第 %d %s · 生命 %d" % [
-			match_flow.round_index, match_flow.round_word(), match_flow.hp_max(),
-		],
-		"枪膛 %d 发 · 新鲜 %d / 过期 %d" % [
-			int(info.get("total", 0)), int(info.get("fresh", 0)), int(info.get("expired", 0)),
-		])
+	pass
 
 
 # ---------------------------------------------------------------- 幕 3：发牌 / 摆放
@@ -289,7 +275,6 @@ func _after_placement() -> void:
 	if b.current == Rules.PLAYER:
 		await _present_turn()
 		_set_idle(true)
-		_hint_aim()                    # 隔一拍说「点车。」
 		if _auto:
 			_auto_player_turn()
 	else:
@@ -311,8 +296,7 @@ func _on_tank_pressed() -> void:
 	_focus_side = -1
 	if _hud != null:
 		_hud.arm(true)
-		_hud.set_tank_hint(false)      # 已经点过车了，车身上的呼吸环收掉
-		_say(&"pick_target")
+		_hud.set_tank_hint(false)      # 已经点过车了，可点提示收掉
 	if _turret != null:
 		_turret.hold_ready()               # 准备攻击：抬到待发角，然后**停住不动**
 	if _cards != null:
@@ -359,12 +343,11 @@ func _set_idle(cards_clickable: bool, do_rest := true) -> void:
 ## 为什么要分开：两句挤在同一帧会互相顶掉（后一句直接替换前一句）；
 ## 更要紧的是**提示必须在玩家动手之前出现** —— 以前那句「点车，再点环。」是
 ## 点了车才说的，等于在事成之后才给说明书。
+##
+## **已停用**：两句都从台词表里删了（每回合都提醒 = 噪音）。函数体保留说明，
+## 真要恢复操作提示就在这里加一句 _say(&"aim_hint")，并把 key 加回 SAY_KEYS。
 func _hint_aim() -> void:
-	var gen := _gen
-	await _wait(1.2)
-	if gen != _gen or _armed or _busy or _dealing:
-		return
-	_say(&"aim_hint")
+	pass
 
 
 ## 焦点锁定：**只有一件事驱动炮口 —— 鼠标指到哪个环上**。
@@ -403,7 +386,6 @@ func _present_turn() -> void:
 		])
 		_busy = false
 	_pres.present_turn(b.current)
-	_say(&"your_turn" if b.current == Rules.PLAYER else &"ai_turn")
 
 
 # ---------------------------------------------------------------- 幕 5：开炮
@@ -448,7 +430,6 @@ func _shoot(actor: int, target: int, gen: int) -> Dictionary:
 					_say(&"ai_aim"))
 	if gen != _gen:
 		return res
-	await _say(&"hit" if suit == Rules.Suit.EXPIRED else &"blank")
 	if bool(res.get("reloaded", false)):
 		await _play_load(true)
 	return res
@@ -467,9 +448,8 @@ func _after_shot(res: Dictionary) -> void:
 		return
 	_busy = false
 	if b.current == Rules.PLAYER:
-		await _present_turn()      # 换手：回座位 + 铃 + 台词
+		await _present_turn()      # 换手：回座位 + 铃
 		_set_idle(true)
-		_hint_aim()
 		if _auto:
 			_auto_player_turn()
 	else:
@@ -557,7 +537,6 @@ func _ai_turn() -> void:
 		return
 	await _present_turn()
 	_set_idle(true)
-	_hint_aim()
 	if _auto:
 		_auto_player_turn()
 
@@ -612,7 +591,6 @@ func _advance_round() -> void:
 	_focus_side = -1
 	if _hud != null:
 		_hud.clear()
-		_hud.clear_info()
 
 
 ## 整场结算。**一个比分都不写，也不提「几局几胜」** —— 原版没有那一套：
@@ -623,8 +601,6 @@ func _advance_round() -> void:
 func _end_overlay() -> void:
 	if _pres != null:
 		print("[3d] 相机：%s" % _pres.camera_stats())
-	if _hud != null:
-		_hud.clear_info()
 	if match_flow.rules.rounds < 0:
 		print("[3d] 整场结束（无尽输）：回到起点，不摆结算幕")
 		await _wait(0.8)

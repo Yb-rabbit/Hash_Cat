@@ -6,8 +6,8 @@ extends SceneTree
 ##   ① 坐下 → 计分机：中间 "-" → 局号 → 双方 0 → X（血格不许是空的）→ 才装填
 ##   ② 第 1、2 局输掉 = **被救回来**重打同一局（局号不动、血量归位、不摆结算幕）
 ##   ③ 第 3 局输掉 = 结算幕（无比分）；点按钮回到第 1 局
-##   ④ 弹药盒：每一发都落进**某个槽位**（不再从盒底穿出来挤成一堆）
-##   ⑤ 信息卡三行：局号 + 配比 + 掉血规则
+##   ④ 弹药盒：子弹**竖立**插在槽位上（横躺 0.052 > 列距 0.030，必穿），底面贴内衬
+##   ⑤ 局号只是「初始化工具」：点亮两侧血格之后收走，不做常驻悬浮
 
 var fails := 0
 var checks := 0
@@ -66,30 +66,50 @@ func _run() -> void:
 	_check(board.hp_visible(Rules.PLAYER) and board.hp_visible(Rules.AI), "血量数字真的显示着（0 不是隐藏）")
 	var chamber: int = flow.battle.chamber.size()
 	_check(board.lit_count() == chamber, "灯 = 本次装填 %d 发" % chamber)
-	_check(hud.info_text().contains("生命 2"), "信息卡写了本局上限")
-	_check(hud.info_text().contains("装填") or hud.info_text().contains("枪膛"), "信息卡写了本次配比")
-	_check(hud.info_text().contains("过期打中谁"), "信息卡写了掉血规则")
+	_check(not board.round_visible(), "局号初始化完就收走（不常驻悬浮）")
 
-	# ---------------- ④ 弹药盒：子弹落在槽位上
+	# ---------------- ④ 弹药盒：子弹竖立在槽位上
+	var stage: Dictionary = flow.battle.stage_info()
+	var n_fresh := int(stage.get("fresh", 0))
+	var n_expired := int(stage.get("expired", 0))
 	var ammo = pres.get("_ammo")
 	_check(ammo != null and ammo.ok(), "弹药盒 8 发 / 8 槽全部接上")
 	if ammo != null and ammo.ok():
-		_check(float(ammo.get("rise_from")) >= 0.0, "落位从槽位上方开始（负值会穿盒底）")
 		var rounds: Array = ammo.get("_rounds")
 		var slots: Array = ammo.get("_slots")
+		var floor_y := float(ammo.get("floor_y"))
+		var live_mat = ammo.get("_live_mat")
 		var shown := 0
 		var off := 0.0
+		var low := 1.0e9
+		var high := -1.0e9
+		var n_blank := 0
+		var n_live := 0
 		for k in rounds.size():
-			if not (rounds[k] as Node3D).visible:
+			var r := rounds[k] as MeshInstance3D
+			if not r.visible:
 				continue
 			shown += 1
-			var p: Vector3 = (rounds[k] as Node3D).position
+			var box: AABB = r.mesh.get_aabb()
+			var c: Vector3 = r.transform * box.get_center()   # 旋转后的网格中心（盒子局部）
+			var half_h: float = absf(box.size.z * 0.5) * r.scale.y
+			low = minf(low, c.y - half_h)
+			high = maxf(high, c.y + half_h)
 			var best := 1.0e9
 			for s in slots:
-				best = minf(best, p.distance_to((s as Node3D).position))
+				var sp: Vector3 = (s as Node3D).position
+				best = minf(best, Vector2(c.x - sp.x, c.z - sp.z).length())
 			off = maxf(off, best)
-		_check(shown == chamber, "盒里显示 %d 发（= 本次装填）" % shown)
-		_check(off < 0.001, "每一发都落在某个槽位里（最大偏移 %.4f m）" % off)
+			if r.material_override != null and r.material_override == live_mat:
+				n_live += 1
+			else:
+				n_blank += 1
+		_check(shown == chamber, "盒里插着 %d 发（= 本次装填）" % shown)
+		_check(off < 0.001, "每一发都对准某个槽位（最大偏移 %.4f m）" % off)
+		_check(absf(low - floor_y) < 0.001, "子弹底面贴内衬（y=%.4f / 应为 %.4f）" % [low, floor_y])
+		_check(high > 0.038, "子弹顶出盒口（顶到 %.4f）→ 是竖立的，不是躺着" % high)
+		_check(n_blank == n_fresh and n_live == n_expired,
+			"颜色对得上配比（空包 %d / 实弹 %d）" % [n_blank, n_live])
 
 	# ---------------- ② 第 1 局输掉 = 被救回来
 	var b0 = flow.battle

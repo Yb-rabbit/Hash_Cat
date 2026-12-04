@@ -36,17 +36,22 @@ const ROUND_EMPTY := "-"
 ## 计分机正中间那块「第几局」的数字：glb 里没有这块板，运行时按两块血量数字的
 ## **中点**造一个 Label3D（同一字体、同一字号、同一朝向）——不往 Room 里加节点、
 ## 不改 glb、不改 tscn。字体/字号/像素比直接从血量数字上抄，所以永远一样大。
-@export var round_label_font_size := 84   ## 0 = 抄血量数字的字号
+##
+## **它是初始化工具，不是常驻数字**：显示本局局号 → 触发两侧血格 0→X → 淡出消失
+## （见 fade_round）。留在板子上只会浮在机器前面挡视线，而且那个位置本来就是空的。
+@export var round_label_font_size := 0   ## 0 = 抄血量数字的字号
 ## 局号颜色（暖白，和血量数字的白色区分开：它是「状态」，不是「生命」）。
 @export var round_label_color := Color(1.0, 0.86, 0.52, 1.0)
-## 局号往上挪多少米。**负值 = 往下**：两块门板中间的缝太窄（一个数字塞不下），
-## 机器下面那条黑色铭牌带才是真正空的、宽的、一直没人用的地方。
-@export var round_label_lift := -0.055
-## 局号沿它自己的**朝向**往外推多少米：机体正中间有机械件（旋钮 / 锁扣），
-## 和门板同深度的话数字会被它挡住 —— 推出来一点才看得见。
-@export var round_label_forward := 0.05
+## 局号在**两块血量数字中点**基础上再挪多少米（y）。0 = 正中间那条线上。
+@export var round_label_lift := 0.0
+## 局号沿它自己的朝向往外推多少米（正数 = 朝机器正面推出来）。
+## **必须 > 0**：机正中间是凹进去的（z=0 在机器肚子里），和两边门板同深度的话
+## 数字整个埋在机体里，一点都看不见。0.055 刚好浮在中央那块抽屉面板外面。
+@export var round_label_forward := 0.055
 ## 局号「被砸一下」时冲大多少倍。
 @export_range(1.0, 3.0, 0.05) var round_pop := 1.85
+## 收走时淡出用多久（秒）。0 = 直接消失。
+@export_range(0.0, 2.0, 0.01) var round_fade := 0.35
 
 @export_group("颜色")
 ## 新鲜（空包弹）：冷蓝。
@@ -347,6 +352,7 @@ func _make_round_label() -> void:
 
 ## 写局号（"-" = 还没开局；"1" / "2" / "3" = 第几局）。
 ## pop = 翻页那一下要冲大再落回（2D 那边是"第几局"标签换字，这里是同一个意思）。
+## 写完会重新点亮（上次可能已经被 fade_round 收走了）。
 func set_round(text: String, pop := false) -> void:
 	_round_text = text
 	if _round_label == null:
@@ -354,10 +360,35 @@ func set_round(text: String, pop := false) -> void:
 	if _round_tw != null and _round_tw.is_valid():
 		_round_tw.kill()
 	_round_label.scale = _round_rest_scale
+	_round_label.modulate = round_label_color
 	_round_label.text = text
 	_round_label.visible = true
 	if pop:
 		pop_round()
+
+
+## 局号淡出并藏起来 —— 它是「初始化工具」，把两侧血格点亮之后就收走。
+## 之后 set_round() 会把它重新点亮（下一局 / 被救回来重打）。
+func fade_round(t := -1.0) -> void:
+	if _round_label == null:
+		return
+	if _round_tw != null and _round_tw.is_valid():
+		_round_tw.kill()
+	var dur := round_fade if t < 0.0 else maxf(t, 0.0)
+	if dur <= 0.0 or not is_inside_tree():
+		_round_label.visible = false
+		_round_label.modulate = round_label_color
+		return
+	_round_tw = create_tween()
+	_round_tw.tween_property(_round_label, "modulate", Color(round_label_color, 0.0), dur)
+	_round_tw.tween_callback(func() -> void:
+		_round_label.visible = false
+		_round_label.modulate = round_label_color)
+
+
+## 局号现在显示着吗（自检用：初始化做完之后应该是 false）。
+func round_visible() -> bool:
+	return _round_label != null and _round_label.visible
 
 
 ## 现在写的局号（"-" 表示还没开局）。

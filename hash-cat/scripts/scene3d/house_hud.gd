@@ -103,15 +103,10 @@ const TARGET_NONE := -1
 ## 可点半径（米，按屏幕投影换算成像素；够大点不着、够小点不着）。
 @export_range(0.03, 0.5, 0.01) var tank_radius := 0.13
 
-@export_group("可点提示（车身上的十字）")
-## 鼠标指到车身上时画的那个十字的半臂长（像素）。
-@export_range(2.0, 24.0, 0.5) var hint_cross := 8.0
-## 十字的颜色。
-@export var hint_color := Color(0.92, 0.82, 0.58, 0.9)
-
 @export_group("信息卡（顶栏三行）")
-## 打开 = 屏幕左上角常驻三行：局号 + 本局上限 / 本次配比 / 掉血规则。
-@export var info_enabled := true
+## **已停用**（默认关）：3D 场景里已经有计分板了，左上角再挂三行常驻文字只会挡视线。
+## 代码先留着（2D 那边还有一张同款卡），要开就把这里改 true。
+@export var info_enabled := false
 ## 离屏幕左边 / 上边多远。
 @export var info_left := 26.0
 @export var info_top := 24.0
@@ -237,7 +232,8 @@ func _build() -> void:
 	_black.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_black)
 
-	_build_info()
+	# 信息卡不建了：3D 有计分板，左上角再挂三行常驻文字只会挡视线。
+	# （set_info / clear_info / info_text 都做了 null 保护，不建就是彻底不出现。）
 	_build_overlay()
 
 
@@ -354,8 +350,16 @@ func _flat(bg: Color, border: Color, width: int, radius: int) -> StyleBoxFlat:
 
 # ---------------------------------------------------------------- 台词
 
-## 按台词表的键说一句（args 会填进 %d / %s）。
+## **只放行这 7 句**（教程 / 关键点 / 高光）。LINES 里其余的留着备查，但一律说不出声 ——
+## 这样即使某个调用点忘了删，也不会把「该你了」这种噪音又放出来。
+const SAY_KEYS := [
+	&"entry", &"contract", &"round", &"revived", &"ai_aim", &"win", &"lose",
+]
+
+## 按台词表的键说一句（args 会填进 %d / %s）。不在 SAY_KEYS 里 = 静默跳过。
 func say(key: StringName, args := []) -> void:
+	if not SAY_KEYS.has(key):
+		return
 	var text := str(LINES.get(key, ""))
 	if not args.is_empty():
 		text = text % args
@@ -658,22 +662,12 @@ func hovering_tank() -> bool:
 
 ## 「现在能点车」的提示：**鼠标指到车上**才在车身上画一个小十字。
 ## armed 之后立刻不画（目标环已经出来了，再指车就是多余）。
-func paint_tank_hint(c: Control) -> void:
-	if not hovering_tank():
-		return
-	var t := tank_screen()
-	var r := float(t["radius"])
-	if r <= 0.0:
-		return
-	var p: Vector2 = t["pos"]
-	# 轻轻起伏（0.9~1.1），有个"活着"的感觉，但不许自己乱动。
-	var w := 0.5 + 0.5 * sin(TAU * _hint_t / 1.1)
-	var arm_len := hint_cross * (0.92 + 0.18 * w)
-	var col := hint_color
-	col.a *= 0.65 + 0.35 * w
-	c.draw_line(p - Vector2(arm_len, 0.0), p + Vector2(arm_len, 0.0), col, 1.6, true)
-	c.draw_line(p - Vector2(0.0, arm_len), p + Vector2(0.0, arm_len), col, 1.6, true)
-	c.draw_arc(p, maxf(arm_len * 0.62, 3.0), 0.0, TAU, 24, col, 1.0, true)
+func paint_tank_hint(_c: Control) -> void:
+	# **画面上不画任何东西**：车身上的圆环 / 十字都删了（用户要求连十字一起省掉）。
+	# 「现在能点车」这件事只由鼠标指针自己说 —— 指到车上变手形，见 _tick_cursor()。
+	# 函数壳留着，是因为 HudRoot._draw() 还挂在这儿；要恢复视觉提示就填这里。
+	pass
+
 
 
 ## 鼠标形状：指到车上是手、指到环上是手，其它是箭头。只在变化时才设，
