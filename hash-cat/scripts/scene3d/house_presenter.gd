@@ -104,8 +104,8 @@ signal step_finished(id: StringName)
 @export var hit_t := 0.18
 ## 开炮：结果落账（熄灯 + 掉血）用多久。
 @export var dmg_t := 0.45
-## 开炮：结果停住多久（可点跳过）。
-@export var result_hold := 1.0
+## 开炮：结果停住多久（不点也能自己走完）。因为台词不能点掉了，这一拍要自己站得住。
+@export var result_hold := 0.8
 ## 开炮时镜头凑近多少（fov 变化，负数 = 推近）。
 @export var fire_fov := -7.0
 ## 开炮时镜头前探多少米。
@@ -238,6 +238,29 @@ func _sit(t := -1.0) -> void:
 		await get_tree().process_frame
 		return
 	await _rig.goto_seat(t)
+
+
+## 到位提示：给 HouseGame 挂台词用 —— 镜头/炮口到位的那一刻回调一次。
+func _cue(on_arrive: Callable) -> void:
+	if on_arrive.is_valid():
+		on_arrive.call()
+
+
+## 镜头落定（没在移动）之后才继续 —— **台词一律等这个**。
+##
+## 为什么要有：字是钉在屏幕底部的，镜头一滑，背景在动、字不动，读起来就像
+## "台词粘在画面上跟着一起飘"。所以规矩是「到位了才开口」，不是「边动边说」。
+## timeout 是保险：相机真出问题（被别处打断之类），台词也不能永远不出来。
+func settle(margin := 0.06, timeout := 2.0) -> void:
+	if _rig == null:
+		await get_tree().process_frame
+		return
+	var left := timeout
+	while _rig.moving() and left > 0.0 and is_inside_tree():
+		await get_tree().process_frame
+		left -= get_process_delta_time()
+	if margin > 0.0:
+		await _tick(margin)
 
 # ---------------------------------------------------------------- 开场
 
@@ -417,11 +440,15 @@ func camera_stats() -> String:
 ##   fresh   几条新鲜（蓝段）
 ##   expired 几条过期（红段）
 ##   short   换弹匣（不是开局那一拍）：停短一点，别让一局被装填拖死
-func present_load(total: int, fresh: int, expired: int, short := false) -> void:
+##   on_arrive 镜头探到计分机、**停稳**的那一刻回调一次。
+##           台词必须挂在这儿说：在函数开头就喊，整句都是打在滑动的画面上的。
+func present_load(total: int, fresh: int, expired: int, short := false,
+		on_arrive := Callable()) -> void:
 	step_started.emit(&"load")
 	# 观察计分板：**探身过去**（0.79 米的连续移动，不是切过去），8 颗灯 + 两块数字全在画面里。
 	if _dir != null:
 		await _dir.play(&"count")
+	_cue(on_arrive)
 	await _tick(load_in)
 	if _board == null:
 		await _tick(0.1)
@@ -526,7 +553,11 @@ func present_hp(side: int, hp: int) -> void:
 ##
 ## 不再切 fire 机位：那台低机位画的是"凑到坦克前面"，那就用**凑身**到达（连续移动），
 ## 炮口对着你的时候怼得更狠（fire_dolly_hit）—— 你要看清它对着谁。
-func present_fire(actor: int, victim: int, suit: int, hp_after: int) -> void:
+##
+## on_aim：炮口**已经指着目标**的那一拍回调一次（"别动。"就挂在这儿说，
+## 不能在开头就喊 —— 那时候镜头还在推近）。
+func present_fire(actor: int, victim: int, suit: int, hp_after: int,
+		on_aim := Callable()) -> void:
 	step_started.emit(&"fire")
 	var lamp := -1
 	if _board != null:
@@ -538,6 +569,7 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int) -> void:
 		await _turret.aim_to(_aim_point_for(victim), aim_t)   # 真的转这么久，不再瞬移
 	else:
 		await _tick(aim_t)
+	_cue(on_aim)
 	if _board != null and lamp >= 0:
 		_board.lamp_on(lamp, suit)
 	await _tick(pulse_t)

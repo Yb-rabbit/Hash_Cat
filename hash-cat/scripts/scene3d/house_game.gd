@@ -47,11 +47,13 @@ var _auto := false              ## --auto3d：玩家回合也自动打（headles
 var _clock := 0.0               ## 演出时钟（秒，跟着 delta 走；打印「幕用时」用）
 var _ring_logged := false       ## 目标环屏幕坐标只打印一次（冒烟日志别刷屏）
 var _turn_side := -99           ## 上一次「换手」是谁的回合：换手才演 handoff
+var _focus_side := -1           ## 炮口现在锁在哪个环上（-1 = 没锁：等于 HouseHud.TARGET_NONE）
 
 
 
 func _process(delta: float) -> void:
 	_clock += delta
+	_tick_focus()
 
 
 func _ready() -> void:
@@ -149,6 +151,10 @@ func _begin_round() -> void:
 
 ## 装填演出：数量 → 新鲜/过期 → 洗牌黄 → 落位。数字（发数）由 Battle 给。
 ## short = 换弹匣（一局中间那几次），停得短一点。
+##
+## 台词的顺序是**先起镜头、再等它到位才开口**：
+## 以前是先 say 再 present_load，于是「装填。N 发。」整句都是在镜头往计分机滑的路上
+## 打出来的 —— 字钉在屏幕上、背景在动，读起来像字粘在画面上一起飘。
 func _play_load(short := false) -> void:
 	var gen := _gen
 	var b := _battle()
@@ -157,14 +163,18 @@ func _play_load(short := false) -> void:
 		return
 	var info := b.stage_info()
 	var t0 := _clock
-	if _hud != null:
-		_hud.say(&"reload", [int(info.get("total", 0))])
+	var total := int(info.get("total", 0))
 	print("[3d] 装填%s：%d 发（新鲜 %d / 过期 %d）" % [
-		"（换弹）" if short else "", int(info.get("total", 0)),
+		"（换弹）" if short else "", total,
 		int(info.get("fresh", 0)), int(info.get("expired", 0)),
 	])
-	await _pres.present_load(
-		int(info.get("total", 0)), int(info.get("fresh", 0)), int(info.get("expired", 0)), short)
+	await _cut_line(0.8)      # 「过期。掉一格。」这种结果字，先让玩家看清再切
+	t0 = _clock               # 计时从运镜真的开始算（不含"等字看完"）
+	# 台词挂在「镜头探到计分机、停稳」那个回调上 —— 在函数开头就喊的话，
+	# 整句都是打在滑动的画面上的（字钉在屏幕上、背景在动 = 看着像字在飘）。
+	await _pres.present_load(total, int(info.get("fresh", 0)),
+		int(info.get("expired", 0)), short,
+		func() -> void: _say(&"reload", [total]))
 	if gen != _gen:
 		return
 	print("[3d] 幕=装填 用时=%.2fs" % (_clock - t0))
@@ -252,11 +262,12 @@ func _on_tank_pressed() -> void:
 	if b.state != Rules.State.ACTION_SELECT or b.current != Rules.PLAYER:
 		return
 	_armed = true
+	_focus_side = -1
 	if _hud != null:
 		_hud.arm(true)
-		_hud.say(&"pick_target")
+		_say(&"pick_target")
 	if _turret != null:
-		_turret.tracking = true            # 炮口开始跟着鼠标转
+		_turret.hold_ready()               # 准备攻击：抬到待发角，然后**停住不动**
 	if _cards != null:
 		_cards.set("interactive", false)   # 选目标的这几秒别误点牌
 	if _auto and _hud != null and not _ring_logged:
@@ -279,16 +290,38 @@ func _on_target_canceled() -> void:
 	_set_idle(true)
 
 
-## 回到「手刹」状态：炮口回零、环收掉、牌重新可点（如果这一拍允许点牌）。
-func _set_idle(cards_clickable: bool) -> void:
+## 回到「手刹」状态：环收掉、炮口归位、牌重新可点（如果这一拍允许点牌）。
+##
+## do_rest = false：**开炮那一下别归零**。炮口已经锁在目标上了，一旦 rest 它，
+## present_fire 的 aim_to 就得从零位再转一次 —— 锁定的成果被抹掉，还多一次甩头。
+func _set_idle(cards_clickable: bool, do_rest := true) -> void:
 	_armed = false
+	_focus_side = -1
 	if _hud != null:
 		_hud.arm(false)
-	if _turret != null:
-		_turret.tracking = false
+	if _turret != null and do_rest:
 		_turret.rest(0.3)      # 平滑回零位（瞬移回零也是一次「诡异跳动」）
 	if _cards != null:
 		_cards.set("interactive", cards_clickable)
+
+
+## 焦点锁定：**只有一件事驱动炮口 —— 鼠标指到哪个环上**。
+##
+## 以前是 _process 里每帧把鼠标投到桌面追过去，炮管满桌乱甩（"坦克太多动"），
+## 而且没有"检测到目标"这一拍。现在：没指到环 = 待发姿势静止；指到环 = 立刻硬转过去
+## 并点一下头，这就是"检测到目标、立刻激活"。
+func _tick_focus() -> void:
+	if _turret == null or _hud == null or not _armed:
+		return
+	var h := _hud.hovered()
+	if h == _focus_side:
+		return
+	_focus_side = h
+	if h == HouseHud.TARGET_NONE:
+		_turret.hold_ready()          # 指空了：回待发角，静止
+		return
+	_turret.lock_to(_hud.aim_point(h))
+	_turret.nod()                     # "上膛"那一下
 
 
 ## 「该谁了」这一拍。**换手**才算一出戏：演 handoff（抬头看对面 / 回座位 + 铃 + 炮塔慢转）。
@@ -300,15 +333,15 @@ func _present_turn() -> void:
 	if _turn_side != b.current:
 		_turn_side = b.current
 		_busy = true
-		var t0 := _clock
+		await _cut_line(0.5)             # 运镜一开始就收字（字和运动画面不共存）
+		var t0 := _clock                  # 计时从运镜真的开始算（不含"等字看完"）
 		await _pres.present_handoff(b.current)
 		print("[3d] 幕=交接 用时=%.2fs（%s）" % [
 			_clock - t0, "你" if b.current == Rules.PLAYER else "猫",
 		])
 		_busy = false
 	_pres.present_turn(b.current)
-	if _hud != null:
-		_hud.say(&"your_turn" if b.current == Rules.PLAYER else &"ai_turn")
+	_say(&"your_turn" if b.current == Rules.PLAYER else &"ai_turn")
 
 
 # ---------------------------------------------------------------- 幕 5：开炮
@@ -320,7 +353,7 @@ func _player_fire(target: int) -> void:
 	if b.state != Rules.State.ACTION_SELECT or b.current != Rules.PLAYER:
 		return
 	_busy = true
-	_set_idle(false)
+	_set_idle(false, false)          # 收环，但**别把炮口归零**（它已经锁在这个目标上了）
 	var gen := _gen
 	var res := await _shoot(Rules.PLAYER, target, gen)
 	if gen != _gen:
@@ -343,14 +376,17 @@ func _shoot(actor: int, target: int, gen: int) -> Dictionary:
 		"过期" if suit == Rules.Suit.EXPIRED else "新鲜",
 	])
 	# 它把炮口转过来 —— 这一句是「对手回合没有动作」的一半解释，得说出口。
-	if _hud != null and actor == Rules.AI and target != Rules.Target.SELF:
-		_hud.say(&"ai_aim")
+	# 但要说在**炮口已经指着你**的那一拍之后（先在就喊，字会打在推近的画面上）。
+	await _cut_line(0.6)
 	if _pres != null:
-		await _pres.present_fire(actor, victim, suit, int(b.hp[victim]))
+		var aimed_at_me := actor == Rules.AI and target != Rules.Target.SELF
+		await _pres.present_fire(actor, victim, suit, int(b.hp[victim]),
+			func() -> void:
+				if aimed_at_me:
+					_say(&"ai_aim"))
 	if gen != _gen:
 		return res
-	if _hud != null:
-		_hud.say(&"hit" if suit == Rules.Suit.EXPIRED else &"blank")
+	await _say(&"hit" if suit == Rules.Suit.EXPIRED else &"blank")
 	if bool(res.get("reloaded", false)):
 		await _play_load(true)
 	return res
@@ -525,11 +561,44 @@ func _wait(t: float) -> void:
 	await get_tree().create_timer(t).timeout
 
 
+## 等镜头落定（没在移动）。台词必须先过这一关。
+func _settle() -> void:
+	if _pres == null:
+		return
+	await _pres.settle()
+
+
+## 出一句台词：**等镜头停稳才开口**。
+##
+## 字是钉在屏幕底部的，镜头一滑、背景在动、字不动 —— 读起来就是"台词粘在画面上
+## 跟着一起飘"。所以台词一律从这里走，谁也别在运镜途中直接 _hud.say。
+## 不 await 的调用点（说完就走）也安全：协程自己在后台等。
+func _say(key: StringName, args := []) -> void:
+	if _hud == null:
+		return
+	await _settle()
+	_hud.say(key, args)
+
+
+## 运镜要开始了：把屏幕上的字收掉（字和运动画面不共存）。
+##
+## min_read：**刚出来的字不要立刻切** —— 至少让玩家看清这么多秒。
+## 不然「过期。掉一格。」这种结果字会被紧接着的换弹运镜瞬间抹掉，等于没说。
+func _cut_line(min_read := 0.0) -> void:
+	if _hud == null or not _hud.is_showing():
+		return
+	var left := min_read - _hud.line_age()
+	if left > 0.0:
+		await _wait(left)
+	_hud.clear()
+
+
 ## 说一句并**等它读完**再往下走（判定在 hud 里；没有 hud 就只让一帧）。
 func _say_wait(key: StringName, args := []) -> void:
 	if _hud == null:
 		await get_tree().process_frame
 		return
+	await _settle()
 	await _hud.say_wait(key, args)
 
 

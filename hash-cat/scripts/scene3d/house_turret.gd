@@ -10,11 +10,30 @@ extends Node3D
 ## 车体、履带、Turret_Pivot 一律不动（轮子不归这里管）。
 ##
 ## 这里只负责"炮口朝哪、开炮的后坐"，不判断打谁、打没打中。
+##
+## ══ 关于「动」：只锁定，不追鼠标 ══
+## 以前 _process() 每帧把鼠标投到桌面、用 track_speed 追过去（12 rad/s ≈ 一秒转两圈），
+## 炮管满桌乱甩 —— 既多动，又没有「检测到目标」那一拍。现在只有四个**离散**动作，
+## 其余时间一动不动（连待机呼吸都没有：它是一台停着的玩具）：
+##   rest()       停在那儿（水平、静止）
+##   hold_ready() 点了坦克 = 环出现 = 准备攻击 → 抬到 ready_pitch
+##   lock_to()    鼠标靠近某个目标环 = 立刻硬转过去（snap_time，CUBIC/OUT，快起急停）
+##   nod()        锁上那一瞬间炮管点一下头（"上膛"）
+## 开炮时 aim_to() 的目标和 lock_to() 是同一个锚点，所以**开炮那一下没有额外旋转**，
+## 直接后坐 —— 因果一眼看明白。
 
 ## 偏航节点：Room/TANK_Root/Turret_Pivot/Tank_Turret（原点 = 炮塔中心，零位是 -80°）
 @export var yaw_node: NodePath = ^"../Room/TANK_Root/Turret_Pivot/Tank_Turret"
 ## 俯仰枢轴：Room/TANK_Root/Turret_Pivot/Tank_Turret/Barrel_Pivot
 @export var barrel_pivot: NodePath = ^"../Room/TANK_Root/Turret_Pivot/Tank_Turret/Barrel_Pivot"
+
+@export_group("车体")
+## 车体根节点（整台坦克都在它下面）。缩放是**绕它的原点**做的，
+## 而那个原点正好在履带底面（= 桌面 y=0.75），所以放大不会陷进桌子、也不会浮起来。
+@export var body_node: NodePath = ^"../Room/TANK_Root"
+## 车体放大倍数（1 = 原尺寸）。实测：车体 0.144 × 0.047 × 0.267 m、炮管 0.189 m ——
+## 桌面上一台 27cm 的玩具，1.25 之后 34cm，横向仍离弹药箱（x=0.90）7cm。
+@export_range(0.5, 3.0, 0.01) var body_scale := 1.25
 
 @export_group("限位")
 ## 偏航范围（相对模型零位，度）。绕炮塔自己中心转，扫一圈也进不了车体，给到 ±170。
@@ -22,17 +41,20 @@ extends Node3D
 ## 炮管抬起的上限（度）。
 @export_range(0.0, 60.0, 1.0) var limit_pitch_up := 35.0
 ## 炮管压下的下限（度）。
-@export_range(-60.0, 0.0, 1.0) var limit_pitch_down := -25.0
+## **-6 而不是 -25**：模型静止时炮管是水平的，可目标点（桌面 / 自己那侧的环）在炮管
+## 下方 8cm 处，算出来是 -10°…-25°，看着就是"炮口老戳着桌子"，一点压迫感都没有。
+@export_range(-60.0, 0.0, 1.0) var limit_pitch_down := -6.0
 
-@export_group("跟鼠标")
-## 每帧把鼠标换算成桌面上一点，炮口追过去。由 house_game 在「轮到你开炮」时打开；
-## 关着的时候炮口完全听 aim_at / aim_to / rest 的（不会自己乱动）。
-@export var aim_camera: NodePath = ^"../Cameras/CamPlayer"
-## 桌面高度（米）：鼠标射线打在这个水平面上。默认 = 桌面（HouseSlots.PILE_CENTER.y）。
-@export var aim_plane_y := 0.755
-## 跟手速度（弧度/秒）：越大越硬，越小越像云台在慢慢摇。
-@export_range(0.5, 40.0, 0.5) var track_speed := 12.0
-## 平滑转一次用多久（秒）。aim_to / rotate_to / rest(t) 不传时长时用这个。
+@export_group("锁定")
+## 点了坦克（环出现）之后炮口抬到多少度 = "准备攻击"的姿势。
+@export_range(0.0, 30.0, 0.5) var ready_pitch := 3.0
+## 锁上焦点环用多久（秒）。要**短**：这是"检测到目标、立刻激活"，不是云台慢慢摇。
+@export_range(0.03, 1.0, 0.01) var snap_time := 0.12
+## 点头：炮管往回缩多少（米）。
+@export_range(0.0, 0.05, 0.001) var nod_dist := 0.006
+## 点头用多久（秒）。
+@export_range(0.03, 1.0, 0.01) var nod_time := 0.12
+## 普通旋转（交接 / 开炮）一次用多久（秒）。aim_to / rotate_to 不传时长时用这个。
 @export_range(0.05, 3.0, 0.01) var turn_time := 0.45
 
 @export_group("后坐")
@@ -43,20 +65,23 @@ extends Node3D
 ## 弹回来用多久。
 @export_range(0.01, 1.0, 0.01) var recoil_out := 0.22
 
+## 炮管长度（米，原尺寸）：muzzle_position() 用它算炮口在哪。
+const BARREL_LEN := 0.19
+
 var _turret: Node3D = null
 var _barrel: Node3D = null
 var _yaw_rest := 0.0
 var _psi0 := 0.0                 ## 偏航为零时炮管的方位角（弧度，atan2(x, z)）
 var _barrel_rest_pos := Vector3.ZERO
-var _turning := false            ## 正在被 rotate_to 平滑转：这期间别让跟手抢
-
-## 跟鼠标开关（house_game 管的）。关着 = 炮口只认 aim_at / rest。
-var tracking := false
-## 上一次鼠标打到桌面的那个点（cursor_point() 命中时写进来，给点击判定复用）。
-var last_cursor_point := Vector3.ZERO
+var _scale := 1.0                ## 车体的世界缩放（炮管长度 / 火光位置按它折算）
+var _turning := false            ## 正在被 rotate_to 平滑转
+var _tw: Tween = null
+var _turn_id := 0                ## 代际号：被打断的旧旋转自己退出，不抢新的一轮
+var _nod_tw: Tween = null
 
 
 func _ready() -> void:
+	_apply_body_scale()
 	_turret = get_node_or_null(yaw_node) as Node3D
 	_barrel = get_node_or_null(barrel_pivot) as Node3D
 	if _turret != null:
@@ -64,6 +89,18 @@ func _ready() -> void:
 	if _barrel != null:
 		_barrel_rest_pos = _barrel.position
 	_psi0 = _measure_barrel_yaw()
+
+
+## 放大车体。绕 TANK_Root 自己的原点缩放 —— 那个原点正好在履带底面，
+## 所以放大后履带还踩在桌面（y = 0.75）上，不会陷进去、也不会浮起来。
+func _apply_body_scale() -> void:
+	var body := get_node_or_null(body_node) as Node3D
+	if body == null:
+		return
+	if not is_equal_approx(body_scale, 1.0):
+		body.scale = body.scale * body_scale
+	_scale = maxf(body.global_transform.basis.get_scale().x, 0.001)
+	print("[3d] 坦克车体 ×%.2f（炮管 %.3fm）" % [_scale, BARREL_LEN * _scale])
 
 
 ## 量出"零位"时炮管的方位角：炮管沿枢轴局部 -Z 生长，取它的世界朝向即可。
@@ -78,18 +115,13 @@ func ready_to_aim() -> bool:
 
 # ---------------------------------------------------------------- 瞄准
 
-## 把炮口对准世界坐标 target。偏航 / 俯仰分别夹到限位内。
+## 把炮口对准世界坐标 target（瞬时）。偏航 / 俯仰分别夹到限位内。测试 / 调试用。
 func aim_at(target: Vector3) -> void:
 	if not ready_to_aim():
 		return
-	var d: Vector3 = target - _turret.global_position
-	var psi_target := atan2(d.x, d.z)
-	var yaw := wrapf(psi_target - _psi0, -PI, PI)
-	_set_yaw(yaw)
-	var muzzle: Vector3 = _barrel.global_position
-	var dd: Vector3 = target - muzzle
-	var horiz := Vector2(dd.x, dd.z).length()
-	_set_pitch(atan2(dd.y, horiz))
+	var want := _desired_angles(target)
+	_set_yaw(want.x)
+	_set_pitch(want.y)
 
 ## 直接给角度（测试 / 调试用）。
 func set_angles(yaw_rad: float, pitch_rad: float) -> void:
@@ -110,8 +142,45 @@ func aim_to(target: Vector3, t := -1.0) -> void:
 	await rotate_to(want.x, want.y, _dur(t))
 
 
+## 锁上焦点：**硬**转到 target（快起急停）。
+## 和 aim_to 的区别只有缓动：这里要「啪」地到位，不能像云台那样慢慢摇过去。
+func lock_to(target: Vector3, t := -1.0) -> void:
+	if not ready_to_aim():
+		await get_tree().process_frame
+		return
+	var want := _desired_angles(target)
+	await rotate_to(want.x, want.y,
+		snap_time if t < 0.0 else t, Tween.TRANS_CUBIC, Tween.EASE_OUT)
+
+
+## 待发姿势：点了坦克、环亮着、还没指到任何一个环 —— 抬到 ready_pitch 停住。
+func hold_ready(t := -1.0) -> void:
+	if not ready_to_aim():
+		await get_tree().process_frame
+		return
+	await rotate_to(0.0, deg_to_rad(ready_pitch),
+		snap_time if t < 0.0 else t, Tween.TRANS_CUBIC, Tween.EASE_OUT)
+
+
+## 点头：炮管缩一下再推回去 —— 锁上目标那一瞬间的「上膛」。
+func nod() -> void:
+	if _barrel == null:
+		return
+	if _nod_tw != null and _nod_tw.is_valid():
+		_nod_tw.kill()
+	_barrel.position = _barrel_rest_pos
+	var in_t := maxf(nod_time * 0.45, 0.01)
+	_nod_tw = create_tween()
+	_nod_tw.tween_property(_barrel, "position", _barrel_rest_pos + Vector3(0, 0, nod_dist), in_t)
+	_nod_tw.tween_property(_barrel, "position", _barrel_rest_pos, maxf(nod_time - in_t, 0.01))
+
+
 ## 把炮口缓慢旋到（相对零位的偏航, 俯仰）。t <= 0 = 瞬完（自检 / 截图）。
-func rotate_to(yaw_rad: float, pitch_rad: float, t := -1.0) -> void:
+## 打断安全：锁定时鼠标在环边缘一抖就会换来一个新目标，所以这里必须
+##   1) 先 kill 上一次的 tween（不然两条 tween 同时写角度，互相拉扯）
+##   2) 用代际号 + 轮询收尾（被打断的旧协程自己 return，不会把 _turning 卡成 true）
+func rotate_to(yaw_rad: float, pitch_rad: float, t := -1.0,
+		trans := Tween.TRANS_SINE, ease_type := Tween.EASE_IN_OUT) -> void:
 	if not ready_to_aim():
 		await get_tree().process_frame
 		return
@@ -121,19 +190,37 @@ func rotate_to(yaw_rad: float, pitch_rad: float, t := -1.0) -> void:
 	# 走最短路径：不然「从 +170° 转到 -170°」会绕一整圈。
 	var y1 := y0 + wrapf(yaw_rad - y0, -PI, PI)
 	var p1 := pitch_rad
+	_kill_turn()
 	if dur <= 0.0:
 		_set_yaw(y1)
 		_set_pitch(p1)
 		await get_tree().process_frame
 		return
+	_turn_id += 1
+	var my := _turn_id
 	_turning = true
-	var tw := create_tween()
-	tw.tween_method(
+	_tw = create_tween()
+	_tw.tween_method(
 		func(w: float) -> void:
 			_set_yaw(lerpf(y0, y1, w))
 			_set_pitch(lerpf(p0, p1, w)),
-		0.0, 1.0, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	await tw.finished
+		0.0, 1.0, dur).set_trans(trans).set_ease(ease_type)
+	# 由 tween 自己收尾（被打断时 finished 永远不发，只能靠它 + 代际号）。
+	_tw.tween_callback(func() -> void:
+		if my == _turn_id:
+			_turning = false)
+	while _turning and my == _turn_id and is_inside_tree():
+		await get_tree().process_frame
+	if my != _turn_id:
+		return
+	_set_yaw(y1)
+	_set_pitch(p1)
+
+
+func _kill_turn() -> void:
+	if _tw != null and _tw.is_valid():
+		_tw.kill()
+	_tw = null
 	_turning = false
 
 
@@ -142,46 +229,8 @@ func _dur(t: float) -> float:
 	return turn_time if t < 0.0 else t
 
 
-# ---------------------------------------------------------------- 跟鼠标
-
-## 跟鼠标：每帧把光标换算成桌面上一点，炮口用 track_speed 慢慢追过去
-## （不是瞬间吸附 —— 玩具坦克的云台在追你，看着才对）。
-func _process(delta: float) -> void:
-	if not tracking or _turning or not ready_to_aim():
-		return
-	if not cursor_point(get_viewport().get_mouse_position()):
-		return
-	var want := _desired_angles(last_cursor_point)
-	var cur_yaw := _turret.rotation.y - _yaw_rest
-	var cur_pitch := _barrel.rotation.x
-	var step := track_speed * delta
-	_set_yaw(move_toward(cur_yaw, want.x, step))
-	_set_pitch(move_toward(cur_pitch, want.y, step))
-
-
-## 屏幕坐标 → 桌面（y = aim_plane_y）上的一点，命中就写进 last_cursor_point 并返回 true。
-## 不挂碰撞体：headless 里也能直接喂屏幕坐标验。
-##
-## 先认**当前**相机（CamRig 会推近 / 转头），找不到才退回手摆的 aim_camera ——
-## 反过来会让鼠标射线和画面错位（探身时炮口跟不到手）。
-func cursor_point(screen: Vector2) -> bool:
-	var cam := get_viewport().get_camera_3d()
-	if cam == null:
-		cam = get_node_or_null(aim_camera) as Camera3D
-	if cam == null:
-		return false
-	var from := cam.project_ray_origin(screen)
-	var dir := cam.project_ray_normal(screen)
-	if absf(dir.y) < 0.000001:
-		return false
-	var t := (aim_plane_y - from.y) / dir.y
-	if t <= 0.0:
-		return false
-	last_cursor_point = from + dir * t
-	return true
-
-
-## 把炮口指向 target 所需的（偏航, 俯仰），都已经夹到限位内。aim_at 与跟鼠标共用这一份。
+## 把炮口指向 target 所需的（偏航, 俯仰），都已经夹到限位内。
+## aim_at / aim_to / lock_to / hold_ready 共用这一份（限位只在这里夹一次）。
 func _desired_angles(target: Vector3) -> Vector2:
 	var d: Vector3 = target - _turret.global_position
 	var psi_target := atan2(d.x, d.z)
@@ -200,13 +249,13 @@ func yaw() -> float:
 func pitch() -> float:
 	return 0.0 if _barrel == null else _barrel.rotation.x
 
-## 回到模型自带的零位（= 场景打开时看到的样子）。
+## 回到模型自带的零位（水平、静止）= "没在瞄任何人"。
 ## t > 0 = 平滑转回去（别瞬移回零位，那也是一次「诡异跳动」）。
 func rest(t := 0.0) -> void:
 	if _barrel != null:
 		_barrel.position = _barrel_rest_pos
 	if t > 0.0:
-		await rotate_to(0.0, 0.0, t)
+		await rotate_to(0.0, 0.0, t, Tween.TRANS_CUBIC, Tween.EASE_OUT)
 		return
 	if _turret != null:
 		_turret.rotation.y = _yaw_rest
@@ -223,10 +272,11 @@ func _set_pitch(rad: float) -> void:
 # ---------------------------------------------------------------- 开炮
 
 ## 炮口的世界坐标（给火光 / 命中点用）。
+## BARREL_LEN 是原尺寸的炮管长（0.19 m），放大后要乘车体缩放 —— 不然火光会亮在炮管里面。
 func muzzle_position() -> Vector3:
 	if _barrel == null:
 		return global_position
-	return _barrel.global_position - _barrel.global_transform.basis.z * 0.19
+	return _barrel.global_position - _barrel.global_transform.basis.z * (BARREL_LEN * _scale)
 
 ## 后坐：炮管往回缩再弹回来。anim = false 时瞬完（headless / 自检）。
 func fire(anim := true) -> void:
@@ -234,8 +284,10 @@ func fire(anim := true) -> void:
 		if anim:
 			await get_tree().process_frame
 		return
+	if _nod_tw != null and _nod_tw.is_valid():
+		_nod_tw.kill()
+	_barrel.position = _barrel_rest_pos
 	if not anim:
-		_barrel.position = _barrel_rest_pos
 		await get_tree().process_frame
 		return
 	var tw := create_tween()

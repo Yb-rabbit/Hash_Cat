@@ -8,29 +8,33 @@ extends CanvasLayer
 ## 「把鼠标变成一次点击」；真正的 request_shoot / use_item 由 house_game.gd 调。
 ##
 ## 点击优先级（GUI 输入在 _unhandled_input 之前，所以天然抢在散牌前面）：
-##   台词在显示 → 跳过/收起（吃掉）
 ##   环亮着     → 点环 = 发射；点环外 / 右键 = 取消（吃掉）
 ##   点在坦克上 → 激活（吃掉）
 ##   其它       → 不 accept，继续流给 house_cards 的散牌逻辑
+## 注意：**台词不吃点击**（原版就没有"跳过台词"），字在屏幕上时点环照样开炮。
 
 # ╔══════════════════════════════════════════════════════════════════════╗
 # ║  台词表 —— 想改词只改这个框，别的地方一个字都不用动。                 ║
-# ║  空字符串 "" = 这一拍不出字幕（屏幕上就是零文字）。                   ║
-# ║  %d / %s 由代码填（数字 / 名字），别删。                               ║
+# ║  空字符串 "" = 这一拍不出字幕。（%d / %s 由代码填，别删。）           ║
+# ║                                                                      ║
+# ║  这是**字幕**，不是按钮：原版（2D）也没有"跳过台词"，所以这里不吃任何  ║
+# ║  点击 —— 点什么就落到什么上（环 / 坦克 / 卡牌），节奏靠节拍自己撑住。  ║
+# ║                                                                      ║
+# ║  人格：对面是猫。冷脸、极嚣张、不解释。一句 4–8 字，说清事就停。       ║
 # ╚══════════════════════════════════════════════════════════════════════╝
 const LINES := {
-	&"entry":       "……",              # 推门进来、定格那一下
-	&"contract":    "签了，就坐下。",    # 生死状（猫把纸推过来）
-	&"round":       "第 %d 轮。",        # 计分机数字滚稳之后（%d = 轮次）
-	&"reload":      "装填。%d 发。",     # 装填开始（%d = 本阶段发数）
-	&"pick_target": "选一个。",          # 点坦克激活后（留空也行，纯靠环）
-	&"your_turn":   "你。",              # 你那一侧的铃亮
-	&"ai_turn":     "我。",              # 它那一侧的铃亮
-&"ai_aim":      "别动。",            # 它把炮口转过来（接在 ai_turn 之后）
-	&"hit":         "……",               # 打中（过期）
-	&"blank":       "空的。",            # 空包弹（新鲜）
-	&"win":         "……",               # 这一局你赢
-	&"lose":        "坐下。",            # 这一局你输
+	&"entry":       "来了。坐。",          # 推门进来、定格那一下
+	&"contract":    "签了，就坐下。",      # 生死状（猫把纸推过来）
+	&"round":       "第 %d 轮。",          # 计分机数字滚稳之后（%d = 轮次）
+	&"reload":      "装填。%d 发。",       # 装填开始（%d = 本阶段发数）
+	&"pick_target": "点车，再点环。",      # 点坦克激活后（环亮着，等玩家指环）
+	&"your_turn":   "该你了。",            # 你那一侧的铃亮
+	&"ai_turn":     "该我了。",            # 它那一侧的铃亮
+	&"ai_aim":      "别动。",              # 它把炮口转过来（接在 ai_turn 之后）
+	&"hit":         "过期。掉一格。",      # 打中（过期）
+	&"blank":       "这发空的。",          # 空包弹（新鲜）
+	&"win":         "这局给你。",          # 这一局你赢
+	&"lose":        "这局我的。坐下。",    # 这一局你输
 }
 
 ## 台词播完（自动淡出 / 被点掉都算）。
@@ -47,15 +51,15 @@ const TARGET_NONE := -1
 @export_group("台词条")
 ## 一秒钟打几个字（0 = 立刻整句出现）。
 @export_range(0.0, 120.0, 1.0) var chars_per_sec := 34.0
-## 打完停多久再自己收走（秒）。点一下可以提前收。
-@export_range(0.0, 20.0, 0.1) var hold_sec := 2.6
+## 打完停多久再自己收走（秒）。台词不能点掉（原版也没有跳过），所以这一项就是节奏。
+@export_range(0.0, 20.0, 0.1) var hold_sec := 2.2
 ## 一句台词最少让玩家看多久（秒）—— say_wait() 据此等，别让信息一闪而过。
 @export_range(0.0, 8.0, 0.1) var min_show := 1.2
 ## 淡入 / 淡出用多久。
 @export var fade_in := 0.12
 @export var fade_out := 0.20
-## 条子的宽 / 高（像素）和离屏幕底部多远。
-@export var bar_size := Vector2(760, 64)
+## 条子的宽 / 高（像素）和离屏幕底部多远。高度够两行（22px 字 × 2 + 边距）。
+@export var bar_size := Vector2(800, 72)
 @export var bar_bottom := 48.0
 
 @export_group("目标环")
@@ -65,6 +69,17 @@ const TARGET_NONE := -1
 @export var ring_gap := 12.0
 ## 悬停判定：鼠标离环心多近算「指到它」（环半径的倍数）。
 @export_range(1.0, 3.0, 0.05) var ring_reach := 1.6
+## 滞回：已经指着某个环时，要退到 ring_reach + 这个值之外才松开。
+## 没有它，鼠标在环边缘一抖，炮口就跟着来回甩（锁定就废了）。
+@export_range(0.0, 1.5, 0.05) var focus_reach_pad := 0.35
+## 焦点排他：指着一个环时，另一个环压到多暗（1 = 不变）。
+@export_range(0.0, 1.0, 0.01) var focus_dim := 0.5
+## 环出现时的入场：从几倍收回来（1 = 不做动画）。
+@export_range(1.0, 3.0, 0.05) var arm_scale := 1.9
+## 入场用多久（秒）。
+@export_range(0.05, 1.0, 0.01) var arm_pop := 0.18
+## 锁上那一刻往外扩的一圈脉冲用多久（秒）。
+@export_range(0.05, 1.5, 0.01) var focus_pulse := 0.25
 ## 悬停色 / 非悬停色。
 @export var ring_color := Color(0.92, 0.88, 0.80, 1.0)
 @export var ring_color_dim := Color(0.92, 0.88, 0.80, 0.35)
@@ -89,8 +104,12 @@ var _reveal := 0.0
 var _show_left := 0.0
 var _showing := false
 var _fading := false
+var _shown_ms := 0               ## 这一句是什么时候出来的（line_age() 用）
 var _armed := false
 var _hover := TARGET_NONE
+var _focus := TARGET_NONE        ## 锁上焦点的那个环（画脉冲用）
+var _arm_t := 1.0                ## 入场动画进度 0→1（1.9× 收回 1.0×）
+var _focus_t := 1.0              ## 锁定脉冲进度 0→1
 var _tween: Tween = null
 
 
@@ -185,6 +204,7 @@ func say_text(text: String) -> void:
 	_reveal = 0.0
 	_showing = true
 	_fading = false
+	_shown_ms = Time.get_ticks_msec()
 	_bar.visible = true
 	_label.text = "" if chars_per_sec > 0.0 else text
 	_show_left = hold_sec
@@ -200,6 +220,15 @@ func say_text(text: String) -> void:
 ## 台词正在屏幕上吗（house_game 用它决定「这一下点击算跳过」）。
 func is_showing() -> bool:
 	return _showing
+
+
+## 这一句已经在屏幕上多久了（秒；没在显示就返回很大，等于"随便切"）。
+## HouseGame 靠它保证"字至少给玩家看一眼再切"—— 刚出来的字被运镜立刻抹掉，
+## 那一句就等于没说过。
+func line_age() -> float:
+	if not _showing:
+		return 999.0
+	return float(Time.get_ticks_msec() - _shown_ms) / 1000.0
 
 
 ## 说一句并**等它读完**（自然淡出 / 被点掉 / 被下一句顶掉都算读完）。
@@ -223,18 +252,6 @@ func typing_time() -> float:
 	if chars_per_sec <= 0.0:
 		return 0.0
 	return float(_line_full.length()) / chars_per_sec
-
-
-## 点一下：打字中就整句亮完；已经打完了就收走。
-func skip_or_dismiss() -> void:
-	if not _showing:
-		return
-	if _reveal < float(_line_full.length()) and chars_per_sec > 0.0:
-		_reveal = float(_line_full.length())
-		_label.text = _line_full
-		_show_left = hold_sec
-		return
-	_hide_line(false)
 
 
 ## 立刻收走（换幕 / 换局时用）。
@@ -286,12 +303,15 @@ func _tick_line(delta: float) -> void:
 # ---------------------------------------------------------------- 目标环
 
 ## 打开 / 关掉目标环（关掉 = 顺手取消悬停）。
+## 打开那一下从 arm_scale 收回来 = "焦点出现"（不是淡进来）。
 func arm(on: bool) -> void:
 	if _armed == on:
 		return
 	_armed = on
-	if not on:
-		_hover = TARGET_NONE
+	_hover = TARGET_NONE
+	_focus = TARGET_NONE
+	_focus_t = 1.0
+	_arm_t = 0.0 if on else 1.0
 	if _root != null:
 		_root.queue_redraw()
 
@@ -305,28 +325,60 @@ func hovered() -> int:
 	return _hover
 
 
-func _tick_rings(_delta: float) -> void:
+func _tick_rings(delta: float) -> void:
 	if not _armed:
 		return
-	var mouse := get_viewport().get_mouse_position()
-	var h := ring_target_at(mouse)
+	# 入场 / 锁定脉冲是逐帧动画，得自己推进（不然只在 hover 变化时才重画）。
+	if _arm_t < 1.0:
+		_arm_t = minf(_arm_t + delta / maxf(arm_pop, 0.01), 1.0)
+	if _focus_t < 1.0:
+		_focus_t = minf(_focus_t + delta / maxf(focus_pulse, 0.01), 1.0)
+	var h := _hover_target_at(get_viewport().get_mouse_position())
 	if h != _hover:
 		_hover = h
+		if h != TARGET_NONE:
+			_focus = h
+			_focus_t = 0.0
 	_root.queue_redraw()
 
 
+## 悬停判定（带滞回）：进环用 ring_reach，出环要退到 ring_reach + focus_reach_pad。
+## 和 ring_target_at()（点击判定，永远用紧的那个半径）分开：点击要准，悬停要稳。
+func _hover_target_at(screen: Vector2) -> int:
+	var reach := ring_reach
+	if _hover != TARGET_NONE:
+		reach += focus_reach_pad
+	var best := TARGET_NONE
+	var best_d := ring_radius * reach
+	for side in 2:
+		var p := ring_screen(side)
+		if p == Vector2.INF:
+			continue
+		var d := p.distance_to(screen)
+		if d <= best_d:
+			best_d = d
+			best = side
+	return best
+
+
 ## 环画在哪（把 3D 锚点投到屏幕上）。
+##
+## 三层叠起来才是「焦点」：入场缩放（啪地出现）→ 悬停高光（变亮 / 变粗 / 弹一点 / 加十字）
+## → 锁定脉冲（从环心往外扩一圈淡掉）。指着某一个时，另一个压暗（焦点排他）。
 func paint_rings(c: Control) -> void:
 	if not _armed:
 		return
+	var pop := _arm_pop_scale()
 	for side in 2:
 		var p := ring_screen(side)
 		if p == Vector2.INF:
 			continue
 		var on := _hover == side
 		var col := ring_color if on else ring_color_dim
+		if _hover != TARGET_NONE and not on:
+			col.a *= focus_dim
 		var width := 2.0 if on else 1.2
-		var r := ring_radius * (1.06 if on else 1.0)
+		var r := ring_radius * pop * (1.06 if on else 1.0)
 		c.draw_arc(p, r, 0.0, TAU, 64, col, width, true)
 		for k in 4:
 			var a := TAU * float(k) / 4.0 + PI * 0.25
@@ -335,6 +387,24 @@ func paint_rings(c: Control) -> void:
 		if on:
 			c.draw_line(p - Vector2(5, 0), p + Vector2(5, 0), col, 1.0, true)
 			c.draw_line(p - Vector2(0, 5), p + Vector2(0, 5), col, 1.0, true)
+	# 锁上那一刻：从环心往外扩的一圈，focus_pulse 秒淡掉。
+	if _focus != TARGET_NONE and _focus_t < 1.0:
+		var fp := ring_screen(_focus)
+		if fp != Vector2.INF:
+			var pc := ring_color
+			pc.a = ring_color.a * (1.0 - _focus_t) * 0.7
+			var pr := ring_radius * (1.0 + 0.55 * _focus_t)
+			c.draw_arc(fp, pr, 0.0, TAU, 64, pc, 2.0, true)
+
+
+## 入场缩放：arm_scale（1.9×）收回 1.0×，末端轻轻过冲一点（0.94）再落定 —— "啪"地出现。
+func _arm_pop_scale() -> float:
+	var t := clampf(_arm_t, 0.0, 1.0)
+	if t >= 1.0:
+		return 1.0
+	if t < 0.65:
+		return lerpf(arm_scale, 0.94, t / 0.65)
+	return lerpf(0.94, 1.0, (t - 0.65) / 0.35)
 
 
 ## 屏幕上这一点指着哪个环（够近才算；两个都够近取更近的）。
@@ -375,6 +445,11 @@ func _anchor(side: int) -> Vector3:
 	return enemy_point if side == 0 else self_point
 
 
+## 某侧"焦点"的世界坐标：炮塔锁定用它（和画环用同一个锚点，所以锁到的就是看到的）。
+func aim_point(side: int) -> Vector3:
+	return _anchor(side)
+
+
 # ---------------------------------------------------------------- 鼠标
 
 ## 只在 _gui_input 里被 HudRoot 调：认领这一下点击（认领了就 accept）。
@@ -391,12 +466,9 @@ func handle_click(event: InputEvent, c: Control) -> void:
 		return
 	if mb.button_index != MOUSE_BUTTON_LEFT:
 		return
-	# ① 台词在显示：这一下只用来跳过 / 收起
-	if _showing:
-		skip_or_dismiss()
-		c.accept_event()
-		return
-	# ② 环亮着：点环 = 发射，点别处 = 取消
+	# ① 环亮着：点环 = 发射，点别处 = 取消
+	#    （**没有**"台词正在显示 → 这一下只用来跳过/收字"这一支：原版就没有跳过台词，
+	#     字不该把一次开炮吃掉 —— 否则玩家只会觉得"点了没反应"。点击永远落在游戏上。）
 	if _armed:
 		var t := ring_target_at(mb.position)
 		if t != TARGET_NONE:
@@ -407,7 +479,7 @@ func handle_click(event: InputEvent, c: Control) -> void:
 			_cancel_target()
 		c.accept_event()
 		return
-	# ③ 点在坦克上：激活（接下来等玩家点环）
+	# ② 点在坦克上：激活（接下来等玩家点环）
 	if in_tank(mb.position):
 		tank_pressed.emit()
 		c.accept_event()
@@ -433,10 +505,18 @@ func in_tank(screen: Vector2) -> bool:
 	var c := tank.global_position
 	if cam.is_position_behind(c):
 		return false
+	var rad := _tank_radius(tank)
 	var center := cam.unproject_position(c)
-	var edge := cam.unproject_position(c + Vector3(tank_radius, 0.0, 0.0))
+	var edge := cam.unproject_position(c + Vector3(rad, 0.0, 0.0))
 	var r := maxf(center.distance_to(edge), 18.0)
 	return center.distance_to(screen) <= r
+
+
+## 可点半径（米）：跟着车体缩放走。放大了还按老半径算，车身边缘就点不着了。
+func _tank_radius(of: Node3D) -> float:
+	if of == null:
+		return tank_radius
+	return tank_radius * maxf(of.get_scale().x, 0.01)
 
 
 ## 坦克在屏幕上的位置和半径（调试 / 自检用；不在画面里 → [{}, 0]）。
@@ -445,8 +525,9 @@ func tank_screen() -> Dictionary:
 	var cam := get_viewport().get_camera_3d()
 	if tank == null or cam == null or cam.is_position_behind(tank.global_position):
 		return {"pos": Vector2.ZERO, "radius": 0.0}
+	var rad := _tank_radius(tank)
 	var center := cam.unproject_position(tank.global_position)
-	var edge := cam.unproject_position(tank.global_position + Vector3(tank_radius, 0.0, 0.0))
+	var edge := cam.unproject_position(tank.global_position + Vector3(rad, 0.0, 0.0))
 	return {"pos": center, "radius": maxf(center.distance_to(edge), 18.0)}
 
 
