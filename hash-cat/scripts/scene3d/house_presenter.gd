@@ -26,6 +26,8 @@ signal step_finished(id: StringName)
 
 @export_group("零件")
 @export var director: NodePath = ^"../Director"
+## 眼线相机（CamRig）：整场唯一在输出的那台。所谓「切镜头」= 让它连续移动到某个姿势。
+@export var rig: NodePath = ^"../Cameras/CamRig"
 @export var scoreboard: NodePath = ^"../Scoreboard"
 @export var turret: NodePath = ^"../Turret"
 ## 顶灯（入场时往暗走一点，起点必须是场景里的原亮度）。
@@ -74,16 +76,28 @@ signal step_finished(id: StringName)
 @export var anim := true
 
 @export_group("节拍（秒）")
+## 装填：探身到计分机之后先空镜停多久（让眼睛先认机器，别一上来就点灯）。
+@export var load_in := 0.5
 ## 装填：每颗灯之间隔多久。
 @export var fill_step := 0.05
-## 装填：分堆亮完停住（让人看清配比）。
-@export var pile_hold := 0.6
+## 装填：分堆亮完停住（让人看清配比）。对齐 2D 的 CHIP_HOLD = 3.0。
+@export var pile_hold := 3.0
 ## 装填：洗牌黄停多久。
-@export var yellow_hold := 2.0
+@export var yellow_hold := 2.2
 ## 装填：落位时每颗灯之间隔多久。
-@export var settle_step := 0.04
-## 开炮：炮口转向用多久。
-@export var aim_t := 0.35
+@export var settle_step := 0.10
+## 装填：落位完停住多久再回主视角（读这一排灯）。
+@export var load_out := 0.8
+## 空桌：第 1 局没有道具时，拍空桌停多久（要够看清「桌上真的什么都没有」）。
+@export var empty_table_hold := 1.5
+## 空桌：低头凑近多少（fov 变化，负数 = 推近）。
+@export var empty_look_fov := -5.0
+## 空桌：前探多少米。
+@export var empty_look_dolly := 0.16
+## 空桌：低头多少度（负数 = 低头看桌面）。
+@export var empty_look_pitch := -7.0
+## 开炮：炮口转向用多久（现在是真的转这么久，不再是干等）。
+@export var aim_t := 0.45
 ## 开炮：那一条灯亮出真假停多久。
 @export var pulse_t := 0.34
 ## 开炮：命中那一拍。
@@ -92,6 +106,25 @@ signal step_finished(id: StringName)
 @export var dmg_t := 0.45
 ## 开炮：结果停住多久（可点跳过）。
 @export var result_hold := 1.0
+## 开炮时镜头凑近多少（fov 变化，负数 = 推近）。
+@export var fire_fov := -7.0
+## 开炮时镜头前探多少米。
+@export var fire_dolly := 0.16
+## 炮口对着你时前探多少米（"怼到脸上"）。
+@export var fire_dolly_hit := 0.26
+## 凑近 / 回座位用多久。
+@export var fire_move_t := 0.45
+
+@export_group("交接（换手）")
+## 抬头看对面多少度（正数 = 抬头）。
+@export var handoff_look_up := 4.0
+## 后仰多少米（负数 = 往后退一点，"把视线抬起来看对面"）。
+@export var handoff_lean_back := -0.10
+## 交接这一拍用多久。
+@export var handoff_t := 0.45
+## 交接时炮塔慢转多久（"它把这台车接过来了"）。
+@export var handoff_turn_t := 0.6
+
 
 @export_group("瞄准")
 ## 炮口指向哪台镜头：打玩家 → player 机位，打猫 → opponent 机位（id 就是 Director 里的镜头名）。
@@ -113,6 +146,7 @@ signal step_finished(id: StringName)
 @export var deal_step := 0.35
 
 var _dir: ShotDirector = null
+var _rig: CamRig = null
 var _board: HouseScoreboard = null
 var _turret: HouseTurret = null
 var _spot: SpotLight3D = null
@@ -128,6 +162,10 @@ var _blend_cam_fov := 0.0
 
 func _ready() -> void:
 	_dir = get_node_or_null(director) as ShotDirector
+	_rig = get_node_or_null(rig) as CamRig
+	if _rig != null:
+		# 演出总控关掉动画时，相机也不许自己慢慢移（headless / 截图要一次到位）。
+		_rig.anim = anim
 	_board = get_node_or_null(scoreboard) as HouseScoreboard
 	_turret = get_node_or_null(turret) as HouseTurret
 	_spot = get_node_or_null(main_spot) as SpotLight3D
@@ -185,21 +223,21 @@ func _cam(id: StringName) -> Camera3D:
 		return null
 	return _dir.camera_for(_dir.find_shot(id))
 
-## 轻微的变焦 + 位移（恶魔轮盘那种观感）：这一拍开始时先把机位稍微拉宽、退后一点，
-## 再用 t 秒稳稳推到这个机位"本来"的取景。结束值 = tscn 里写的值，所以不用复原、
-## 也不会改到你手摆的机位数据（只动 count / fire 这两台特写机位）。
-func _ease_in(id: StringName, zoom: float, drift: float, t: float) -> void:
-	var cam := _cam(id)
-	if cam == null or not anim or t <= 0.0:
+## 从座位偏移一个姿势（转头 / 抬头 / 探身 / 推近）—— 不换机位，只动"人"。
+## fov_delta 负数 = 推近；dolly 正数 = 沿新朝向前探；yaw 正 = 左转；pitch 正 = 抬头。
+func _look(fov_delta := 0.0, dolly := 0.0, yaw := 0.0, pitch := 0.0, t := -1.0) -> void:
+	if _rig == null:
+		await get_tree().process_frame
 		return
-	var f0 := cam.fov
-	var p0 := cam.position
-	var back := cam.transform.basis.z * drift
-	cam.fov = f0 + zoom
-	cam.position = p0 + back
-	var tw := create_tween().set_parallel(true)
-	tw.tween_property(cam, "fov", f0, t).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tw.tween_property(cam, "position", p0, t).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	await _rig.look(fov_delta, dolly, yaw, pitch, t)
+
+
+## 回座位（永远是连续移动，不是切回来）。
+func _sit(t := -1.0) -> void:
+	if _rig == null:
+		await get_tree().process_frame
+		return
+	await _rig.goto_seat(t)
 
 # ---------------------------------------------------------------- 开场
 
@@ -230,11 +268,23 @@ func present_enter() -> void:
 func present_look() -> void:
 	await _run_entry_to(enter_phase_end(), look_phase_end())
 
-## 第 3 段「落座」：播完运镜，交棒给 Cameras/CamPlayer（位姿相同，不跳）。
+## 第 3 段「落座」：播完运镜，交棒给眼线相机（CamRig）。
+## 交棒那一刻运镜末帧和 Cameras/CamPlayer 的位姿重合 —— 直接坐上去看不出来；
+## 从那之后所有「切镜头」都变成这一台相机的**连续移动**，不再 make_current 硬切。
 func present_sit() -> void:
 	await _run_entry_to(look_phase_end(), _entry_length())
-	if _dir != null:
-		await _dir.play(&"player")
+	await _take_over()
+
+
+## 接管画面：记下「座位」基准，把 CamRig 摆到座位上并抢 current。
+func _take_over() -> void:
+	var cam := _cam(&"player")
+	if _rig == null or cam == null:
+		if _dir != null:
+			await _dir.play(&"player")
+		return
+	_rig.bind_seat(cam)
+	_rig.adopt(cam)
 
 ## 运镜的播放器（= Room/AnimationPlayer，glb 带出来的）。
 func _entry_player() -> AnimationPlayer:
@@ -352,6 +402,13 @@ func _apply_light_blend(v: float) -> void:
 func set_light_blend(v: float) -> void:
 	_apply_light_blend(v)
 
+
+## 冒烟 / 自检用：整场到底切了几次（硬切应该恒为 0）。
+func camera_stats() -> String:
+	if _dir == null:
+		return "（没有 director）"
+	return _dir.stats()
+
 # ---------------------------------------------------------------- 装填
 
 ## 装填演出。参数就是「数量公开，顺序隐藏」：只看数量，不看顺序 ——
@@ -359,17 +416,17 @@ func set_light_blend(v: float) -> void:
 ##   total   本阶段共几发（= 亮几颗灯）
 ##   fresh   几条新鲜（蓝段）
 ##   expired 几条过期（红段）
-func present_load(total: int, fresh: int, expired: int) -> void:
+##   short   换弹匣（不是开局那一拍）：停短一点，别让一局被装填拖死
+func present_load(total: int, fresh: int, expired: int, short := false) -> void:
 	step_started.emit(&"load")
-	# 观察计分板：切到正对机器正面的 count 机位（8 颗灯 + 两块数字全在画面里）。
+	# 观察计分板：**探身过去**（0.79 米的连续移动，不是切过去），8 颗灯 + 两块数字全在画面里。
 	if _dir != null:
-		_dir.play(&"count")
-	_ease_in(&"count", 6.0, 0.06, 1.0)
-	await _tick(0.15)
+		await _dir.play(&"count")
+	await _tick(load_in)
 	if _board == null:
 		await _tick(0.1)
 		if _dir != null:
-			_dir.play(&"player")
+			await _dir.play(&"player")
 		step_finished.emit(&"load")
 		return
 	var n_total := clampi(total, 0, _board.lamp_count())
@@ -386,19 +443,33 @@ func present_load(total: int, fresh: int, expired: int) -> void:
 		_board.lamp_on(i, Rules.Suit.EXPIRED)
 		i += 1
 		await _tick(fill_step)
-	await _hold(pile_hold)
+	await _hold(pile_hold * (0.55 if short else 1.0))
 	# 洗牌：已装的全转黄 + 音效。黄是中性色，洗完谁也不知道谁在第几发。
 	_board.yellow_lit()
 	play_shuffle()
-	await _hold(yellow_hold)
+	await _hold(yellow_hold * (0.6 if short else 1.0))
 	# 落位：黄 → 中性暗白，从左往右就是第 1 发 … 第 N 发。
 	for k in i:
 		_board.lamp_neutral(k)
 		await _tick(settle_step)
+	await _hold(load_out * (0.6 if short else 1.0))
 	if _dir != null:
-		_dir.play(&"player")
+		await _dir.play(&"player")
 	await _tick(0.2)
 	step_finished.emit(&"load")
+
+## 空桌：第 1 局没有道具（RunRules.items_for_round(1) = []）—— 把「空」演成故意的。
+##
+## **不飞天**：就坐在椅子上低头凑近桌面看一眼。
+## （原来切的是 overview 那台 2.85 米高的俯视机位 —— 人不会飘，那读起来就是「镜头飞天上」。）
+func present_empty_table(t := -1.0) -> void:
+	step_started.emit(&"empty")
+	var hold := empty_table_hold if t < 0.0 else t
+	await _look(empty_look_fov, empty_look_dolly, 0.0, empty_look_pitch, 0.6)
+	await _hold(hold)
+	await _sit(0.55)
+	await _tick(0.2)
+	step_finished.emit(&"empty")
 
 ## 洗牌音效：交给播放器自己放完，不占演出时间（音效多长都不影响黄灯那 2 秒）。
 func play_shuffle() -> void:
@@ -416,6 +487,33 @@ func present_turn(side: int) -> void:
 	if _board != null:
 		_board.set_turn(side)
 
+
+## 换手那一拍：**"对手也有动作"的另一半就在这儿**。
+##
+## 没有猫的模型、没有手臂、没有枪（glb 里只有一把空椅子和一台玩具坦克），
+## 所以"它动手了"只能靠四件事同时发生：
+##   1. 视线：抬头 + 后仰（从桌面抬到对面）/ 轮到你时回座位 —— 全程连续，不切
+##   2. 铃：那一侧的铃亮起并**摇一下**
+##   3. 车：炮塔**慢慢**转向那一侧（"它把这台车接过去了"）—— 这才是对手回合缺的动画
+##   4. 台词（house_game 里那句「我。」）
+func present_handoff(side: int) -> void:
+	step_started.emit(&"handoff")
+	if _board != null:
+		_board.set_turn(side)
+		_board.bell_swing(side)
+	if side == Rules.PLAYER:
+		await _sit(handoff_t)
+	else:
+		await _look(0.0, handoff_lean_back, 0.0, handoff_look_up, handoff_t)
+		if _turret != null:
+			await _turret.aim_to(_seat_point(side), handoff_turn_t)
+	step_finished.emit(&"handoff")
+
+
+## 某一侧「座位」的位置：用那一侧自己的机位当坐标，不自己编数字。
+func _seat_point(side: int) -> Vector3:
+	return _aim_point_for(side)
+
 ## 血量变化（规则层算好再传进来；这里不扣血、不判断生死）。
 func present_hp(side: int, hp: int) -> void:
 	if _board != null:
@@ -423,19 +521,23 @@ func present_hp(side: int, hp: int) -> void:
 
 # ---------------------------------------------------------------- 开炮
 
-## 开炮：炮口转向 → 那一条灯亮出真假 → 开炮 → 命中 → 结果落账（熄灯 + 掉血）+ 停住。
+## 开炮：**凑近**看炮口 → 那一条灯亮出真假 → 开炮 → 命中 → 结果落账（熄灯 + 掉血）+ 停住。
 ## 真假在开炮那一刻揭晓，结果在攻击动画收尾时落账 —— 不提前给答案，也不拖在动画后面。
-func present_fire(victim: int, suit: int, hp_after: int) -> void:
+##
+## 不再切 fire 机位：那台低机位画的是"凑到坦克前面"，那就用**凑身**到达（连续移动），
+## 炮口对着你的时候怼得更狠（fire_dolly_hit）—— 你要看清它对着谁。
+func present_fire(actor: int, victim: int, suit: int, hp_after: int) -> void:
 	step_started.emit(&"fire")
-	if _dir != null:
-		_dir.play(&"fire")
-	_ease_in(&"fire", 5.0, 0.05, 0.7)
 	var lamp := -1
 	if _board != null:
 		lamp = _board.first_lit()
+	# 它打你 → 怼到脸上；你打它 → 只是凑近看热闹。
+	var aimed_at_me := victim == Rules.PLAYER and actor != Rules.PLAYER
+	await _look(fire_fov, fire_dolly_hit if aimed_at_me else fire_dolly, 0.0, -3.0, fire_move_t)
 	if _turret != null:
-		_turret.aim_at(_aim_point_for(victim))
-	await _tick(aim_t)
+		await _turret.aim_to(_aim_point_for(victim), aim_t)   # 真的转这么久，不再瞬移
+	else:
+		await _tick(aim_t)
 	if _board != null and lamp >= 0:
 		_board.lamp_on(lamp, suit)
 	await _tick(pulse_t)
@@ -454,9 +556,8 @@ func present_fire(victim: int, suit: int, hp_after: int) -> void:
 	await _tick(dmg_t)
 	await _hold(result_hold)
 	if _turret != null:
-		_turret.rest()
-	if _dir != null:
-		_dir.play(&"player")
+		_turret.rest(0.35)
+	await _sit(fire_move_t)
 	step_finished.emit(&"fire")
 
 ## 炮口特效：开炮那一瞬间亮起，位置跟着炮管走。能量刻意给小 —— 8.0 会把整屋闪一下。

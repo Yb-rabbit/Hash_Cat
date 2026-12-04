@@ -20,15 +20,26 @@ signal shot_finished(id: StringName)
 ## 播动画用的 AnimationPlayer（留空则自动找子节点 "Shots"）。
 @export var anim_player: AnimationPlayer = null
 
+## 眼线相机（CamRig）：所有切换都让它**连续移动**过去，不再 make_current 硬切。
+## 留空 = 退回老办法（直接切，会跳）。
+@export var rig: NodePath = ^"../Cameras/CamRig"
+
+## 默认过渡时长（秒）。每条镜头可以在 ShotState.blend 里单独覆盖；0 = 硬切。
+@export var blend_time := 0.7
+
 ## 进场景自动播哪一条。留空 = 什么都不做（编辑器里摆场景时就是空）。
 @export var autoplay: StringName = &""
 
 var _token := 0                  ## 每次 play 自增；被打断的旧协程看到 token 变了就闭嘴
 var _current_id: StringName = &""
+var _rig: CamRig = null
+var moves := 0                   ## 连续移动次数（冒烟里看「一局切了几次」用）
+var cuts := 0                    ## 硬切次数（目标是 0）
 
 func _ready() -> void:
 	if anim_player == null:
 		anim_player = get_node_or_null("Shots") as AnimationPlayer
+	_rig = get_node_or_null(rig) as CamRig
 	if autoplay != &"":
 		play(autoplay)
 
@@ -58,11 +69,19 @@ func find_shot(id: StringName) -> ShotState:
 func current_id() -> StringName:
 	return _current_id
 
+
+## 冒烟 / 自检用：这一局到底切了几次（目标 cuts == 0）。
+func stats() -> String:
+	return "移动 %d 次 / 硬切 %d 次" % [moves, cuts]
+
 # ---------------------------------------------------------------- 播放
 
-## 切到某个状态：切相机 → 播动画 → 停留 → 发 shot_finished。
+## 切到某个状态：**连续移动**到那台机位 → 播动画 → 停留 → 发 shot_finished。
 ## 可以不 await；也可以 await 它等演出结束。
-func play(id: StringName) -> void:
+##
+## blend < 0 = 用这一条镜头自己的 ShotState.blend（再 -1 = 用 Director.blend_time）。
+## 只有真的需要冲击时才传 0（硬切）。
+func play(id: StringName, blend := -1.0) -> void:
 	var shot := find_shot(id)
 	if shot == null:
 		push_warning("[director] 没有这个镜头：%s（有：%s）" % [id, str(shot_ids())])
@@ -70,14 +89,39 @@ func play(id: StringName) -> void:
 	_token += 1
 	var token := _token
 	_current_id = id
-	var cam := camera_for(shot)
-	if cam != null:
-		cam.make_current()
 	shot_started.emit(id)
+	var cam := camera_for(shot)
+	var t := _blend_of(shot, blend)
+	if cam != null:
+		if t <= 0.0 or _rig == null:
+			cam.make_current()
+			cuts += 1
+		elif not _rig.is_current():
+			# 第一次接管（进场交棒）：那一刻两者位姿本来就重合，直接坐上去。
+			_rig.adopt(cam)
+		else:
+			await _rig.goto_camera(cam, t)
+			moves += 1
+			if token != _token:
+				return
 	await _run(shot, token)
 	if token == _token:
 		_current_id = &""
 		shot_finished.emit(id)
+
+
+## 硬切到某个状态（不给过渡）。留给「最后一击」这种要打断呼吸的地方。
+func play_cut(id: StringName) -> void:
+	await play(id, 0.0)
+
+
+func _blend_of(shot: ShotState, override_value: float) -> float:
+	if override_value >= 0.0:
+		return override_value
+	if shot.blend >= 0.0:
+		return shot.blend
+	return blend_time
+
 
 ## 解析这条镜头要用的相机（路径相对 Director）。
 func camera_for(shot: ShotState) -> Camera3D:

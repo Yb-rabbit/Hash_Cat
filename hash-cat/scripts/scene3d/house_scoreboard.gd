@@ -55,6 +55,7 @@ var _lamp_mats: Array[StandardMaterial3D] = []
 var _lamp_state: Array[int] = []
 var _bells: Array[MeshInstance3D] = []
 var _bell_mats: Array[StandardMaterial3D] = []
+var _bell_rest: Array[Vector3] = []
 var _labels: Array[Label3D] = []
 var _hp := [0, 0]
 
@@ -83,12 +84,14 @@ func _resolve() -> void:
 		_lamp_state.append(Lamp.OFF)
 	_bells.clear()
 	_bell_mats.clear()
+	_bell_rest.clear()
 	for p in [bell_player, bell_ai]:
 		var bi := get_node_or_null(p) as MeshInstance3D
 		if bi == null:
 			continue
 		_bells.append(bi)
 		_bell_mats.append(_own_material(bi))
+		_bell_rest.append(bi.rotation)
 	_labels.clear()
 	for p in [hp_label_player, hp_label_ai]:
 		var lb := get_node_or_null(p) as Label3D
@@ -229,6 +232,22 @@ func set_turn(side: int) -> void:
 		var lit := (k == 0 and side == Rules.PLAYER) or (k == 1 and side == Rules.AI)
 		var lb: Label3D = _labels[k]
 		lb.modulate = Color(1, 1, 1) if lit else Color(0.62, 0.62, 0.66)
+
+
+## 铃被敲一下：绕自己原点轻摆再回位 —— 「轮到谁」的物理动静。
+## 音效还没做，先让人**看见**它动了（交接那一拍就是靠这个 + 抬头 + 炮塔慢转）。
+func bell_swing(side: int, deg := 6.0, t := 0.55) -> void:
+	var idx := 0 if side == Rules.PLAYER else 1
+	if idx >= _bells.size() or idx >= _bell_rest.size():
+		return
+	var b: Node3D = _bells[idx]
+	var base: Vector3 = _bell_rest[idx]
+	var tw := create_tween()
+	tw.tween_property(b, "rotation", base + Vector3(0.0, 0.0, deg_to_rad(deg)), t * 0.35) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.tween_property(b, "rotation", base, t * 0.65) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	await tw.finished
 
 # ---------------------------------------------------------------- 自查
 

@@ -1,15 +1,18 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://m0gjit1t7cvm"]
 
-[ext_resource type="PackedScene" path="res://assets/hotpot/HashCat_Hotpot_v7_merged.glb" id="1_18wi6"]
-[ext_resource type="Script" path="res://scripts/scene3d/shot_director.gd" id="2_3wknv"]
-[ext_resource type="Script" path="res://scripts/scene3d/shot_state.gd" id="3_vl5bp"]
-[ext_resource type="Script" path="res://scripts/scene3d/house_scoreboard.gd" id="4_sb"]
-[ext_resource type="Script" path="res://scripts/scene3d/house_turret.gd" id="5_tur"]
-[ext_resource type="Script" path="res://scripts/scene3d/house_presenter.gd" id="6_ph"]
-[ext_resource type="FontFile" path="res://assets/font/AGENCYR.TTF" id="7_font"]
-[ext_resource type="PackedScene" path="res://scenes/Cards3D.tscn" id="8_cards"]
-[ext_resource type="Script" path="res://scripts/scene3d/house_entry.gd" id="9_entry"]
-[ext_resource type="Script" path="res://scripts/scene3d/house_cards.gd" id="10_cardview"]
+[ext_resource type="PackedScene" uid="uid://duaew3hgjcyb7" path="res://assets/hotpot/HashCat_Hotpot_v7_merged.glb" id="1_18wi6"]
+[ext_resource type="Script" uid="uid://dftr3vq35f5td" path="res://scripts/scene3d/shot_director.gd" id="2_3wknv"]
+[ext_resource type="Script" uid="uid://46eytopqju4j" path="res://scripts/scene3d/shot_state.gd" id="3_vl5bp"]
+[ext_resource type="Script" uid="uid://bood3k11tgbdc" path="res://scripts/scene3d/house_scoreboard.gd" id="4_sb"]
+[ext_resource type="Script" uid="uid://cb0ie3maykfgo" path="res://scripts/scene3d/house_turret.gd" id="5_tur"]
+[ext_resource type="Script" uid="uid://dtkxfb07vj7lg" path="res://scripts/scene3d/house_presenter.gd" id="6_ph"]
+[ext_resource type="FontFile" uid="uid://dynaayr4ud7i5" path="res://assets/font/AGENCYR.TTF" id="7_font"]
+[ext_resource type="PackedScene" uid="uid://binucdn74248" path="res://scenes/Cards3D.tscn" id="8_cards"]
+[ext_resource type="Script" uid="uid://cl2mp4vctgy6n" path="res://scripts/scene3d/house_entry.gd" id="9_entry"]
+[ext_resource type="Script" uid="uid://bjk5tj5bwbgc8" path="res://scripts/scene3d/house_cards.gd" id="10_cardview"]
+[ext_resource type="PackedScene" path="res://scenes/HouseHud3D.tscn" id="11_hud"]
+[ext_resource type="Script" path="res://scripts/scene3d/house_game.gd" id="12_game"]
+[ext_resource type="Script" path="res://scripts/scene3d/cam_rig.gd" id="13_rig"]
 
 [sub_resource type="Environment" id="Environment_81fc6"]
 background_mode = 1
@@ -72,7 +75,7 @@ camera_path = NodePath("../Cameras/CamFire")
 
 [node name="HOUSE3D" type="Node3D" unique_id=2085527485]
 
-[node name="Room" type="Node3D" parent="." unique_id=2008272149 instance=ExtResource("1_18wi6")]
+[node name="Room" parent="." unique_id=2008272149 instance=ExtResource("1_18wi6")]
 
 [node name="LAMP_BULB" parent="Room"]
 cast_shadow = 0
@@ -147,8 +150,8 @@ near = 0.1
 far = 1000.0
 
 [node name="CamEntry" type="Camera3D" parent="Cameras" unique_id=831985258]
-transform = Transform3D(0.98768836, -0.005459479, 0.15633917, 0, 0.99939084, 0.034899462, -0.15643446, -0.03446975, 0.98708668, 0.36, 1.3, 4.55)
-fov = 45.747326
+transform = Transform3D(0.98768836, -0.03385862, 0.15272635, 0, 0.976296, 0.21643962, -0.15643448, -0.21377489, 0.9642762, 0.385, 1.3, 5.07)
+fov = 53.7
 near = 0.1
 far = 1000.0
 
@@ -158,17 +161,24 @@ fov = 32.268803
 near = 0.1
 far = 1000.0
 
-[node name="CamCount" type="Camera3D" parent="Cameras"]
+[node name="CamCount" type="Camera3D" parent="Cameras" unique_id=1981601954]
 transform = Transform3D(0.520145, -0.1739722, 0.8361715, 0, 0.9790342, 0.20369594, -0.85407794, -0.10595142, 0.50923973, 0.22, 1.08, 0.5)
 fov = 45.0
 near = 0.03
 far = 200.0
 
-[node name="CamFire" type="Camera3D" parent="Cameras"]
+[node name="CamFire" type="Camera3D" parent="Cameras" unique_id=1575848306]
 transform = Transform3D(0.8245134, 0.08407818, -0.559561, 0, 0.988899, 0.14858937, 0.56584245, -0.12251393, 0.8153604, 0.22, 0.97, 0.72)
 fov = 42.0
 near = 0.03
 far = 200.0
+
+[node name="CamRig" type="Camera3D" parent="Cameras"]
+transform = Transform3D(0.9990947, -0.009539566, 0.04145704, 0, 0.97453237, 0.224247, -0.042540442, -0.224044, 0.97365016, 0.05, 1.24, 1.2753065)
+fov = 56.105835
+near = 0.03
+far = 200.0
+script = ExtResource("13_rig")
 
 [node name="Director" type="Node" parent="." unique_id=283445706 node_paths=PackedStringArray("anim_player")]
 script = ExtResource("2_3wknv")
@@ -178,7 +188,7 @@ anim_player = NodePath("Shots")
 [node name="Shots" type="AnimationPlayer" parent="Director" unique_id=630562361]
 root_node = NodePath("../..")
 
-[node name="Scoreboard" type="Node3D" parent="."]
+[node name="Scoreboard" type="Node3D" parent="." unique_id=187227975]
 script = ExtResource("4_sb")
 lamp_paths = Array[NodePath]([NodePath("../Room/CM_Root/CM_Lamp_L0"), NodePath("../Room/CM_Root/CM_Lamp_L1"), NodePath("../Room/CM_Root/CM_Lamp_L2"), NodePath("../Room/CM_Root/CM_Lamp_L3"), NodePath("../Room/CM_Root/CM_Lamp_R0"), NodePath("../Room/CM_Root/CM_Lamp_R1"), NodePath("../Room/CM_Root/CM_Lamp_R2"), NodePath("../Room/CM_Root/CM_Lamp_R3")])
 bell_player = NodePath("../Room/CM_Root/CM_Bell_L")
@@ -186,56 +196,49 @@ bell_ai = NodePath("../Room/CM_Root/CM_Bell_R")
 hp_label_player = NodePath("HpPlayer")
 hp_label_ai = NodePath("HpAi")
 
-[node name="HpPlayer" type="Label3D" parent="Scoreboard"]
+[node name="HpPlayer" type="Label3D" parent="Scoreboard" unique_id=921567664]
 transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -0.618, 0.885, 0.135)
-pixel_size = 0.0008
-billboard = 0
-shaded = false
-double_sided = false
-no_depth_test = false
 visible = false
+pixel_size = 0.0008
+double_sided = false
+outline_modulate = Color(0.06, 0.06, 0.07, 1)
 font = ExtResource("7_font")
 font_size = 120
 outline_size = 18
-outline_modulate = Color(0.06, 0.06, 0.07, 1)
-horizontal_alignment = 1
-vertical_alignment = 1
 
-[node name="HpAi" type="Label3D" parent="Scoreboard"]
+[node name="HpAi" type="Label3D" parent="Scoreboard" unique_id=518699366]
 transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -0.618, 0.885, -0.135)
-pixel_size = 0.0008
-billboard = 0
-shaded = false
-double_sided = false
-no_depth_test = false
 visible = false
+pixel_size = 0.0008
+double_sided = false
+outline_modulate = Color(0.06, 0.06, 0.07, 1)
 font = ExtResource("7_font")
 font_size = 120
 outline_size = 18
-outline_modulate = Color(0.06, 0.06, 0.07, 1)
-horizontal_alignment = 1
-vertical_alignment = 1
 
-[node name="Cards" parent="." instance=ExtResource("8_cards")]
+[node name="Cards" parent="." unique_id=2038080163 instance=ExtResource("8_cards")]
 
-[node name="Turret" type="Node3D" parent="."]
+[node name="Turret" type="Node3D" parent="." unique_id=963947921]
 script = ExtResource("5_tur")
-yaw_node = NodePath("../Room/TANK_Root/Turret_Pivot/Tank_Turret")
-barrel_pivot = NodePath("../Room/TANK_Root/Turret_Pivot/Tank_Turret/Barrel_Pivot")
 
-[node name="MuzzleFlash" type="OmniLight3D" parent="."]
+[node name="MuzzleFlash" type="OmniLight3D" parent="." unique_id=74508881]
 visible = false
 light_color = Color(1, 0.78, 0.45, 1)
 light_energy = 1.2
 omni_range = 0.45
 
-[node name="Presenter" type="Node" parent="."]
+[node name="Presenter" type="Node" parent="." unique_id=157495070]
 script = ExtResource("6_ph")
 
-[node name="Entry" type="Node3D" parent="."]
+[node name="Entry" type="Node3D" parent="." unique_id=1125039704]
 script = ExtResource("9_entry")
 
-[node name="CardsView" type="Node3D" parent="."]
+[node name="CardsView" type="Node3D" parent="." unique_id=1381380919]
 script = ExtResource("10_cardview")
+
+[node name="Hud" parent="." instance=ExtResource("11_hud")]
+
+[node name="Game" type="Node" parent="."]
+script = ExtResource("12_game")
 
 

@@ -18,6 +18,8 @@ extends Node3D
 ##
 ## 隐藏那 16 个标记方块是**运行时**做的，永不写回 Cards3D.tscn：
 ## 你在编辑器里照样能看见、能继续拖，游戏里它们一个都不出现。
+## 中间那排 Pile_00… 占位模板同样在运行时藏掉（它们是发牌位置的「母版」，
+## 位置早就烘进 HouseSlots 常量，运行时没人读 —— 露出来就是桌上一排白卡）。
 ##
 ## 用法（driver 那边）：
 ##     cards_view.spread(battle.items[Rules.PLAYER])        # 中间散开你自己的牌
@@ -34,6 +36,8 @@ const PER_SIDE := 8
 ## 中间那堆抬起来的牌：pick() 抬起 / place() 入格 / 点空白收摊。
 signal card_picked(index: int)
 signal card_placed(slot: int, id: String)
+## 点了桌上**已经摆好**的自己那张牌 = 要用它（真用不用由上层问规则；这里只报坐标）。
+signal card_clicked(slot: int, id: String)
 signal placement_done
 ## 点了猫那一排的牌（它该生气了 —— 动效交给上层）。
 signal cat_annoyed(slot: int)
@@ -68,6 +72,8 @@ signal slot_hovered(slot: int)
 @export_range(0.0, 0.5, 0.01) var pick_time := 0.12
 ## 入格 / 飞走用多久（秒）。
 @export_range(0.0, 0.8, 0.01) var fly_time := 0.28
+## 用掉的牌从桌上收走用多久（秒）。
+@export_range(0.0, 0.6, 0.01) var consume_time := 0.18
 ## 一次发好几张时，每张之间隔多久（秒）。
 @export_range(0.0, 0.4, 0.01) var deal_step := 0.07
 
@@ -82,6 +88,7 @@ signal slot_hovered(slot: int)
 var _cards: Node3D = null
 var _entry: Node = null                           ## 进场控制器（还没演完之前不吃点击）
 var _markers: Array[MeshInstance3D] = []          ## 16 个标记方块（下标 = side * 8 + i）
+var _pile_templates: Array[MeshInstance3D] = []   ## 中间那排 Pile_00… 模板方块（纯占位，运行时只用来对照位置）
 var _slots: Array = [[], []]                      ## 每侧 8 格：已是 Node3D 或 null
 var _fan: Array = []                              ## 中间散着的牌：[{id, node, home}]
 var _held := -1                                   ## 正在抬着的那张（_fan 下标），-1 = 没抬
@@ -96,15 +103,21 @@ func _ready() -> void:
 		push_warning("[cards] 找不到 Cards 节点：%s" % str(cards))
 		return
 	_scan_markers()
+	_scan_pile_templates()
 	_entry = get_node_or_null(entry)
 	if hide_markers:
 		for m in _markers:
 			m.visible = false
+		for p in _pile_templates:
+			p.visible = false
 	for side in 2:
 		_slots[side] = []
 		for _i in PER_SIDE:
 			_slots[side].append(null)
 	set_process(false)
+	print("[cards] 可见牌=%d 可见标记=%d 隐藏模板=%d" % [
+		visible_card_count(), visible_marker_count(), _pile_templates.size(),
+	])
 	var want_spread := debug_spread or _has_arg("--debug-spread")
 	if want_spread or debug_deal:
 		# 调试也不许抢跑：等进门演完再摆牌 —— 门口那张桌上必须是空的。
@@ -133,6 +146,26 @@ func _scan_markers() -> void:
 		for i in PER_SIDE:
 			var m := group.get_node_or_null("Slot_%02d" % i) as MeshInstance3D
 			_markers.append(m)
+
+
+## 中间那排 Pile_00… 是**纯占位模板**：发牌位置早就烘进 HouseSlots.PILE_CENTER /
+## PILE_YAW_DEG / PILE_SPREAD_Z 了，运行时没有任何脚本读这些节点。露在桌上就是
+## 「一排白卡」，所以和标记方块一起藏掉。**不删** —— tools/dump_slots.gd 还要读它们
+## 来重新生成 HouseSlots，删了就报「中间散牌一个都没读到」。
+func _scan_pile_templates() -> void:
+	_pile_templates.clear()
+	if _cards == null:
+		return
+	var group := _cards.get_node_or_null("Pile") as Node3D
+	if group == null:
+		return
+	var i := 0
+	while true:
+		var mi := group.get_node_or_null("Pile_%02d" % i) as MeshInstance3D
+		if mi == null:
+			break
+		_pile_templates.append(mi)
+		i += 1
 
 
 func _group(side: int) -> Node3D:
@@ -331,6 +364,49 @@ func place(slot: int) -> void:
 		_finish()
 
 
+# ---------------------------------------------------------------- 用牌：收走 / 用不了抖一下
+
+## 桌上某一格那张牌的 id（没有 → 空串）。名字形如 Card_P_03_red_cross → 取前缀后面的部分。
+func card_id_at(slot: int) -> String:
+	var node := card_at(SIDE_PLAYER, slot)
+	if node == null or not is_instance_valid(node):
+		return ""
+	var head := "Card_P_%02d_" % slot
+	var n := str(node.name)
+	return n.substr(head.length()) if n.begins_with(head) else n
+
+
+## 这张真的用掉了：从桌上收走（向上飘一点 + 缩没）。
+## **只收节点** —— 规则层 Battle.items 已经由上层改完，这里不碰。
+func consume(slot: int) -> String:
+	var id := card_id_at(slot)
+	if id.is_empty():
+		return ""
+	var node := card_at(SIDE_PLAYER, slot)
+	_slots[SIDE_PLAYER][slot] = null
+	_clear_glow()
+	if node != null and is_instance_valid(node):
+		var tw := create_tween().set_parallel(true)
+		tw.tween_property(node, "scale", Vector3.ONE * 0.02, consume_time) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+		tw.tween_property(node, "position", node.position + Vector3(0.0, 0.05, 0.0), consume_time)
+		tw.finished.connect(node.queue_free)
+	return id
+
+
+## 这张现在用不了：左右抖三下 —— 零文字下唯一能给的「不行」。
+func shake(slot: int) -> void:
+	var node := card_at(SIDE_PLAYER, slot)
+	if node == null or not is_instance_valid(node):
+		return
+	var home := node.position
+	var tw := create_tween()
+	for i in 3:
+		var off := 0.004 if i % 2 == 0 else -0.004
+		tw.tween_property(node, "position", home + Vector3(off, 0.0, 0.0), 0.05)
+	tw.tween_property(node, "position", home, 0.05)
+
+
 ## 收摊：抬着的放回去，剩下的一路按最左空格入位，然后发 placement_done。
 func finish_placement() -> void:
 	if _held >= 0:
@@ -434,7 +510,8 @@ func _entry_blocking() -> bool:
 	return false
 
 
-## 一次点击的裁决顺序：中间那堆 → 自己的空格（抬着牌时） → 猫那排（生气） → 空白（收摊）。
+## 一次点击的裁决顺序：中间那堆 → 自己的空格（抬着牌时） → 自己已摆的牌（= 要用它）
+## → 猫那排（生气） → 空白（收摊）。
 func _click(pos: Vector2) -> void:
 	var i := fan_at(pos)
 	if i >= 0:
@@ -444,6 +521,11 @@ func _click(pos: Vector2) -> void:
 		var slot := free_slot_at(pos)
 		if slot >= 0:
 			place(slot)
+			return
+	else:
+		var own := row_at(SIDE_PLAYER, pos)
+		if own >= 0:
+			card_clicked.emit(own, card_id_at(own))
 			return
 	var ai := row_at(SIDE_AI, pos)
 	if ai >= 0:
@@ -631,3 +713,28 @@ func markers_hidden() -> bool:
 		if m != null and m.visible:
 			return false
 	return true
+
+
+## 还露着的标记方块数（正常 = 0）。
+func visible_marker_count() -> int:
+	var n := 0
+	for m in _markers:
+		if m != null and is_instance_valid(m) and m.visible:
+			n += 1
+	return n
+
+
+## 桌上真正露着的卡有几张（中间那堆 + 两侧入位的；开局 = 0）。
+func visible_card_count() -> int:
+	var n := 0
+	for e in _fan:
+		var node: Node3D = e.node
+		if node != null and is_instance_valid(node) and node.visible:
+			n += 1
+	for side in 2:
+		for i in PER_SIDE:
+			var node: Node3D = _slots[side][i]
+			if node != null and is_instance_valid(node) and node.visible:
+				n += 1
+	return n
+

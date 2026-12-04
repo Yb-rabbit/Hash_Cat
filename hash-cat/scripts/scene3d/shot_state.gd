@@ -18,3 +18,7 @@ class_name ShotState
 
 ## 动画播完（或没有动画）之后停留多少秒；0 = 立刻结束。
 @export_range(0.0, 10.0, 0.01, "or_greater") var hold: float = 0.0
+
+## 从上一台机位**连续移动**到这里用多久（秒）。-1 = 用 Director 的 blend_time（默认 0.7）；
+## 0 = 硬切（只在真的需要冲击时才填 0，比如最后一击）。
+@export_range(-1.0, 3.0, 0.01, "or_greater") var blend: float = -1.0
