@@ -8,6 +8,8 @@
 [ext_resource type="Script" path="res://scripts/scene3d/house_presenter.gd" id="6_ph"]
 [ext_resource type="FontFile" path="res://assets/font/AGENCYR.TTF" id="7_font"]
 [ext_resource type="PackedScene" path="res://scenes/Cards3D.tscn" id="8_cards"]
+[ext_resource type="Script" path="res://scripts/scene3d/house_entry.gd" id="9_entry"]
+[ext_resource type="Script" path="res://scripts/scene3d/house_cards.gd" id="10_cardview"]
 
 [sub_resource type="Environment" id="Environment_81fc6"]
 background_mode = 1
@@ -145,7 +147,7 @@ near = 0.1
 far = 1000.0
 
 [node name="CamEntry" type="Camera3D" parent="Cameras" unique_id=831985258]
-transform = Transform3D(1, 0, 0, 0, 0.99939084, 0.034899462, 0, -0.034899462, 0.99939084, 0, 1.3, 4.55)
+transform = Transform3D(0.98768836, -0.005459479, 0.15633917, 0, 0.99939084, 0.034899462, -0.15643446, -0.03446975, 0.98708668, 0.36, 1.3, 4.55)
 fov = 45.747326
 near = 0.1
 far = 1000.0
@@ -229,5 +231,11 @@ omni_range = 0.45
 
 [node name="Presenter" type="Node" parent="."]
 script = ExtResource("6_ph")
+
+[node name="Entry" type="Node3D" parent="."]
+script = ExtResource("9_entry")
+
+[node name="CardsView" type="Node3D" parent="."]
+script = ExtResource("10_cardview")
 
 

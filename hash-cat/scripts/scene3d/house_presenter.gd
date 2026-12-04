@@ -45,6 +45,19 @@ signal step_finished(id: StringName)
 ## 播哪一段运镜。名字就是 Blender 导出的 action 名。
 @export var entry_anim: StringName = &"CAM_PlayerAction"
 
+@export_group("入院交接（门外机位 → 运镜）")
+## 门外那台固定机位（CamEntry）。过渡期间画面看它，逐帧朝运镜相机靠拢。
+@export var transition_camera: NodePath = ^"../Cameras/CamEntry"
+## 追上运镜第 0 帧用多久（秒）。0 = 直接切（等于硬跳，别用）；0.7 左右最顺。
+@export_range(0.0, 2.0, 0.01) var cam_blend := 0.7
+
+@export_group("入场分段（秒，相对这条运镜的绝对时间）")
+## 第 1 段「进门」播到这里为止：从门外飘进屋子。
+@export var enter_end := 1.8
+## 第 2 段「掠桌」播到这里为止：路过往桌上扫一眼。
+## 第 3 段「落座」= 这一刻 → 运镜长度（末帧 = Cameras/CamPlayer，交棒不跳）。
+@export var look_end := 3.6
+
 @export_group("灯光（default → night，只往暗走）")
 ## default 预设的主灯能量（= Preview 里那个亮度，玩家看得清环境）。
 @export var room_energy_default := 3.2
@@ -109,6 +122,8 @@ var _shuffle: AudioStreamPlayer = null
 var _skip := false
 var _holding := false
 var _light_blend := 0.0
+var _blend_cam_saved := Transform3D.IDENTITY   ## 门外机位接管前的位姿（过渡完原样还回去）
+var _blend_cam_fov := 0.0
 
 
 func _ready() -> void:
@@ -193,25 +208,125 @@ func _ease_in(id: StringName, zoom: float, drift: float, t: float) -> void:
 ##   末帧 (0.05, 1.24, 1.275306) 正好 = Cameras/CamPlayer，fov 两边都是 56.11 → 交棒不跳。
 ## 灯光同时从场景原亮度（default: 3.2 / ambient 0.45）往 night 走 intro_dim（0.25）：
 ## 只往暗走，不压黑、不回亮。
+##
+## ⚠️ 这条运镜现在切成三段（进门 / 掠桌 / 落座），三段是**连续播**的：
+##    不停、不 seek、不重播，所以 enter → look → sit 连起来和整段播一模一样。
+##    单独调某一段也行（没在播就自动从这一段的起点接上）。
 func present_intro() -> void:
 	step_started.emit(&"intro")
-	var ap := get_node_or_null(room_anim_player) as AnimationPlayer
-	var cam := get_node_or_null(room_entry_camera) as Camera3D
-	if ap != null and cam != null and ap.has_animation(entry_anim):
-		var length := ap.get_animation(entry_anim).length
-		cam.make_current()
-		ap.play(entry_anim)
-		# 灯跟着运镜一起往暗走（不 await：和动画同时跑，别把动画等丢了）。
-		_blend_to_night(intro_dim, length if anim else 0.0)
-		if anim:
-			await ap.animation_finished
-		else:
-			ap.seek(length, true)
-			ap.pause()
-	# 交棒
+	await present_enter()
+	await present_look()
+	await present_sit()
+	step_finished.emit(&"intro")
+
+## 第 1 段「进门」：先把门外机位滑到运镜第 0 帧（不跳切），再从第 0 秒播到 enter_end。
+## 灯从这一刻起就往 night 走（不 await：和运镜同时跑，别把动画等丢了）。
+func present_enter() -> void:
+	_begin_entry()
+	await _blend_into_entry()
+	await _run_entry_to(0.0, enter_phase_end())
+
+## 第 2 段「掠桌」：从 enter_end 播到 look_end。
+func present_look() -> void:
+	await _run_entry_to(enter_phase_end(), look_phase_end())
+
+## 第 3 段「落座」：播完运镜，交棒给 Cameras/CamPlayer（位姿相同，不跳）。
+func present_sit() -> void:
+	await _run_entry_to(look_phase_end(), _entry_length())
 	if _dir != null:
 		await _dir.play(&"player")
-	step_finished.emit(&"intro")
+
+## 运镜的播放器（= Room/AnimationPlayer，glb 带出来的）。
+func _entry_player() -> AnimationPlayer:
+	return get_node_or_null(room_anim_player) as AnimationPlayer
+
+## 这条运镜多长（秒）；拿不到 → 0。
+func _entry_length() -> float:
+	var ap := _entry_player()
+	if ap == null or not ap.has_animation(entry_anim):
+		return 0.0
+	return ap.get_animation(entry_anim).length
+
+## 第 1 段的结束时刻（夹在 [0, 总长] 内）。
+func enter_phase_end() -> float:
+	var length := _entry_length()
+	if length <= 0.0:
+		return 0.0
+	return clampf(enter_end, 0.0, length)
+
+## 第 2 段的结束时刻（夹在 [第 1 段末, 总长] 内）。
+func look_phase_end() -> float:
+	var length := _entry_length()
+	if length <= 0.0:
+		return 0.0
+	return clampf(maxf(look_end, enter_phase_end()), 0.0, length)
+
+## 开播：运镜相机从第 0 秒开始（**先不抢 current**：过渡期间还要看门外那一台），
+## 灯同时开始往暗走。
+func _begin_entry() -> void:
+	var ap := _entry_player()
+	if ap == null or not ap.has_animation(entry_anim):
+		return
+	ap.play(entry_anim)
+	ap.seek(0.0, true)
+	var length := _entry_length()
+	_blend_to_night(intro_dim, length if anim else 0.0)
+
+## 把门外机位「滑」到运镜第 0 帧：位置 lerp、朝向 slerp、fov 一起走，
+## 走完才把 current 交给运镜相机 —— 那一刻两者完全重合，交棒看不出接缝。
+##
+## 为什么必须这么做：CamEntry 是你摆的门外机位（0, 1.30, 4.55 / 下俯 2° / fov 45.7），
+## 而运镜第 0 帧是（0.05, 1.24, 4.948 / 下俯 11.2° / fov 56.1）—— 直接切等于
+## 后退 40cm + 低头 9° + 视野张开 10° 四件事叠一帧，看着就是硬跳。
+func _blend_into_entry() -> void:
+	var anim_cam := get_node_or_null(room_entry_camera) as Camera3D
+	if anim_cam == null:
+		return
+	var from_cam := get_node_or_null(transition_camera) as Camera3D
+	if from_cam == null or not anim or cam_blend <= 0.0:
+		anim_cam.make_current()
+		return
+	_blend_cam_saved = from_cam.global_transform
+	_blend_cam_fov = from_cam.fov
+	var t0 := _blend_cam_saved
+	var f0 := _blend_cam_fov
+	var f1 := anim_cam.fov
+	var elapsed := 0.0
+	while elapsed < cam_blend:
+		await get_tree().process_frame
+		elapsed += get_process_delta_time()
+		var w := smoothstep(0.0, 1.0, clampf(elapsed / cam_blend, 0.0, 1.0))
+		var to := anim_cam.global_transform
+		from_cam.global_transform = Transform3D(
+			t0.basis.slerp(to.basis, w).orthonormalized(),
+			t0.origin.lerp(to.origin, w))
+		from_cam.fov = lerpf(f0, f1, w)
+	# 交棒前对齐到运镜相机当帧的精确值，然后才切 —— 切的那一帧位姿一致。
+	from_cam.global_transform = anim_cam.global_transform
+	from_cam.fov = f1
+	anim_cam.make_current()
+	# 门外机位已经不是当前相机了，把它的数据还回 tscn 里的原值（不脏手摆的机位）。
+	from_cam.global_transform = _blend_cam_saved
+	from_cam.fov = _blend_cam_fov
+
+## 把运镜播到 t_to（含）为止，起点是 t_from。
+## 逐帧看 current_animation_position，不用计时器 —— 计时器和动画的误差会一路累到
+## 「交棒时差一帧」的跳变。已经在播就顺着播（连续），没在播才从 t_from 接上。
+func _run_entry_to(t_from: float, t_to: float) -> void:
+	var ap := _entry_player()
+	if ap == null or not ap.has_animation(entry_anim):
+		await get_tree().process_frame
+		return
+	if not anim:
+		ap.seek(t_to, true)
+		ap.pause()
+		await get_tree().process_frame
+		return
+	if not ap.is_playing():
+		ap.play(entry_anim)
+		ap.seek(t_from, true)
+	while ap.is_playing() and ap.current_animation_position < t_to:
+		await get_tree().process_frame
 
 # ---------------------------------------------------------------- 灯光
 
@@ -377,7 +492,8 @@ func slot_transforms(side: int) -> Array[Transform3D]:
 		out.append(Transform3D(b, p))
 	return out
 
-## 发牌：只有仓位（卡牌网格由用户后续补）。返回这次占用的几个仓位。
+## 发牌：只有仓位（真正的发牌 / 点选在 HouseCards 里，那边还管猫的那排怎么飞过去）。
+## 返回这次占用的几个仓位。
 func present_deal(side: int, count: int) -> Array[Transform3D]:
 	var slots := slot_transforms(side)
 	var n := clampi(count, 0, slots.size())
