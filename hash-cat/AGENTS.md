@@ -17,14 +17,29 @@
 违例判定：`git status --porcelain -- scripts/game3d scripts/scene3d scenes assets/hotpot`
 里出现上述任何路径即违规，立刻 `git checkout -- <file>` 退回，并在汇报里说明。
 
+例外只有一种：**用户点名要求的具体范围**（例如 2026-12-04「把 Preview 做成 HOUSE3D、开始页模块化」）。
+按点名范围动，动完立刻停，不顺手扩到别的 3D 文件。
+
 ## 当前身份（别搞错对象）
 
 | 位置 | 身份 |
 | --- | --- |
 | `scenes/Main.tscn` + 2D 脚本 | 当前主线，唯一在推进的东西 |
-| `HotpotPreview.tscn` / `hotpot_preview.gd` / `hotpot_lighting.gd` / `presets/` | 用户正在做的 3D 场景（v7 合并版，灯光已抽成资源）。3D 动画还没加，**不是 AI 的活** |
-| `Table3D.tscn` / `Table3DGame.tscn` / `scripts/game3d/**` | 废稿（旧火锅 + 猫）：不碰、不测、不汇报 |
+| `scenes/HOUSE3D.tscn` | 用户在 Godot 里亲手摆的 3D 演出场景（房间 + 灯 + 相机 + Props + Director 状态机）。**改它之前只读**，除非用户点名 |
+| `HotpotPreview.tscn` / `hotpot_preview.gd` / `hotpot_lighting.gd` / `presets/` | 旧的 3D 预览（自由飞行 / 数字键切机位 / 出图工具）。HOUSE3D 就是从它烘出来的，现在留作对照 |
+| `scenes/menu/*.tscn` + `StartMenu.tscn` | 开始页三页各自一个文件（MainPage / ModePage / SettingsWindow / Pill），样式全在 `theme/start_menu.tres` 的类型变体里 |
+| `Table3D.tscn` / `Table3DGame.tscn` / `scripts/game3d/**` | 废稿（旧火锅 + 猫）：**连读都不读**，不碰、不测、不汇报 |
 | `F5` / `run/main_scene` | `StartMenu.tscn` → `Main.tscn`（2D），与 3D 无关 |
+
+## 3D 场景的两条硬约定（写下来免得再踩）
+
+- **`Room` 必须是 glb 的纯净实例**：不要把它变成「可编辑子节点」再 `pack()`——
+  那样 Godot 会把整套材质/网格复制进 tscn（实测 113 KB + 一份 `MAT_Bulb` 副本），
+  贴图从此跟 glb 脱钩。要 override 就在 tscn 里手写几行（见下）。
+- 吊灯零件 `LAMP_BULB / LAMP_CAP / LAMP_CORD / LAMP_RIM / LAMP_SHADE / LAMP_SHADE_IN`
+  在 HOUSE3D 里有 6 条手写 override `cast_shadow = 0`（它们是 `Room` 的子节点，只写这一个属性）。
+  删了它们，灯罩会把主光整个罩住、整屋发暗一半。
+
 
 ## 汇报口径
 

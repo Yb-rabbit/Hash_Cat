@@ -1,0 +1,66 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Theme" path="res://theme/start_menu.tres" id="1_theme"]
+[ext_resource type="PackedScene" path="res://scenes/menu/Pill.tscn" id="2_pill"]
+
+[node name="ModePage" type="VBoxContainer"]
+visible = false
+theme = ExtResource("1_theme")
+theme_override_constants/separation = 20
+alignment = 1
+
+[node name="ModeTitle" type="Label" parent="."]
+layout_mode = 2
+theme_type_variation = &"Heading"
+text = "匹配请求"
+horizontal_alignment = 1
+
+[node name="InviteCard" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(640, 0)
+layout_mode = 2
+size_flags_horizontal = 4
+
+[node name="InviteRow" type="HBoxContainer" parent="InviteCard"]
+layout_mode = 2
+theme_override_constants/separation = 18
+alignment = 1
+
+[node name="Pill" parent="InviteCard/InviteRow" instance=ExtResource("2_pill")]
+layout_mode = 2
+
+[node name="InviteText" type="Label" parent="InviteCard/InviteRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Body"
+text = "某只猫发来一份【吴尽匹配】邀请"
+autowrap_mode = 3
+
+[node name="ModeHint" type="Label" parent="."]
+custom_minimum_size = Vector2(640, 0)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_type_variation = &"Hint"
+text = "接受：局数不限，首轮 3 点生命，之后每轮 2~5 浮动，只有输才结束。
+婉拒：经典三局，生命 2 / 4 / 6，三局全胜才算通关。"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="ModeRow" type="HBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 28
+alignment = 1
+
+[node name="AcceptCard" type="Button" parent="ModeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(300, 72)
+layout_mode = 2
+theme_type_variation = &"ModeButton"
+text = "接受邀请"
+
+[node name="DeclineCard" type="Button" parent="ModeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(300, 72)
+layout_mode = 2
+theme_type_variation = &"ModeButton"
+text = "哈气训练"
