@@ -27,7 +27,8 @@ const LINES := {
 	&"contract":    "签了，就坐下。",      # 生死状（猫把纸推过来）
 	&"round":       "第 %d 轮。",          # 计分机数字滚稳之后（%d = 轮次）
 	&"reload":      "装填。%d 发。",       # 装填开始（%d = 本阶段发数）
-	&"pick_target": "点车，再点环。",      # 点坦克激活后（环亮着，等玩家指环）
+	&"aim_hint":    "点车。",              # **点之前**就说的那半句（车身上同时有呼吸环）
+	&"pick_target": "再点环。",            # 点了坦克之后（环亮着，等玩家指环）
 	&"your_turn":   "该你了。",            # 你那一侧的铃亮
 	&"ai_turn":     "该我了。",            # 它那一侧的铃亮
 	&"ai_aim":      "别动。",              # 它把炮口转过来（接在 ai_turn 之后）
@@ -96,9 +97,27 @@ const TARGET_NONE := -1
 ## 可点半径（米，按屏幕投影换算成像素；够大点不着、够小点不着）。
 @export_range(0.03, 0.5, 0.01) var tank_radius := 0.13
 
+@export_group("可点提示（坦克身上那个呼吸环）")
+## 「现在能点车」的提示环：半径是坦克可点半径的几倍。
+@export_range(1.0, 4.0, 0.05) var hint_reach := 1.85
+## 呼吸一个来回多少秒。
+@export_range(0.4, 5.0, 0.05) var hint_period := 1.7
+## 提示环的颜色（亮度自己会呼吸，别填成实心白）。
+@export var hint_color := Color(0.92, 0.82, 0.58, 0.62)
+
+@export_group("命中 / 黑屏")
+## 命中那一拍：目标处白环炸开用多久（秒）/ 炸到几倍大。
+@export_range(0.05, 1.0, 0.01) var hit_ring_t := 0.35
+@export_range(1.0, 4.0, 0.05) var hit_ring_scale := 2.2
+## 黑屏（只给"玩家被过期弹打中"用）：闭眼 / 全黑停 / 睁眼（秒）。
+@export var black_in := 0.06
+@export var black_hold := 0.10
+@export var black_out := 0.18
+
 var _root: Control = null
 var _bar: Panel = null
 var _label: Label = null
+var _black: ColorRect = null
 var _line_full := ""
 var _reveal := 0.0
 var _show_left := 0.0
@@ -111,6 +130,11 @@ var _focus := TARGET_NONE        ## 锁上焦点的那个环（画脉冲用）
 var _arm_t := 1.0                ## 入场动画进度 0→1（1.9× 收回 1.0×）
 var _focus_t := 1.0              ## 锁定脉冲进度 0→1
 var _tween: Tween = null
+var _hint_on := false            ## 「现在能点车」的呼吸环开着吗
+var _hint_t := 0.0               ## 呼吸相位（秒）
+var _fx_side := TARGET_NONE      ## 命中白环炸在哪一侧
+var _fx_t := 1.0                 ## 白环进度 0→1（1 = 已经放完）
+var _black_tw: Tween = null
 
 
 ## 画环 + 收鼠标的那个满屏 Control（CanvasLayer 自己不能 _draw，借它一手）。
@@ -120,6 +144,8 @@ class HudRoot extends Control:
 	func _draw() -> void:
 		if hud != null:
 			hud.paint_rings(self)
+			hud.paint_tank_hint(self)
+			hud.paint_hit(self)
 
 	func _gui_input(event: InputEvent) -> void:
 		if hud != null:
@@ -172,6 +198,15 @@ func _build() -> void:
 
 	_bar.modulate = Color(1, 1, 1, 0)
 	_bar.visible = false
+
+	# 黑屏层：盖在台词条和环上面（后加的 child 画在上层），但不吃鼠标。
+	# 只给「玩家被过期弹打中」那一拍用 —— 闭眼 → 全黑 → 睁眼。
+	_black = ColorRect.new()
+	_black.name = "Black"
+	_black.color = Color(0.0, 0.0, 0.0, 0.0)
+	_black.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_black.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_black)
 
 
 ## 一个扁平的 StyleBox（和 battle_ui.gd 的 _flat 一个路子）。
@@ -284,6 +319,17 @@ func _hide_line(instant: bool) -> void:
 func _process(delta: float) -> void:
 	_tick_line(delta)
 	_tick_rings(delta)
+	_tick_fx(delta)
+
+
+## 提示环的呼吸 / 命中白环的扩散 —— 都**不受 armed 影响**（环收掉了它们也可能还在放）。
+func _tick_fx(delta: float) -> void:
+	if _hint_on:
+		_hint_t += delta
+	if _fx_t < 1.0:
+		_fx_t = minf(_fx_t + delta / maxf(hit_ring_t, 0.01), 1.0)
+	if _root != null and (_hint_on or _fx_t < 1.0):
+		_root.queue_redraw()
 
 
 func _tick_line(delta: float) -> void:
@@ -448,6 +494,82 @@ func _anchor(side: int) -> Vector3:
 ## 某侧"焦点"的世界坐标：炮塔锁定用它（和画环用同一个锚点，所以锁到的就是看到的）。
 func aim_point(side: int) -> Vector3:
 	return _anchor(side)
+
+
+# ---------------------------------------------------------------- 提示 / 命中 / 黑屏
+
+## 打开 / 关掉「现在能点车」的呼吸环。**零文字** —— 3D 场景里一个字都不加。
+func set_tank_hint(on: bool) -> void:
+	if _hint_on == on:
+		return
+	_hint_on = on
+	if on:
+		_hint_t = 0.0
+	if _root != null:
+		_root.queue_redraw()
+
+
+func tank_hint_on() -> bool:
+	return _hint_on
+
+
+## 坦克身上那个呼吸环：一圈慢慢亮起来又暗下去的细环。
+## armed 之后立刻不画（目标环已经出来了，再指车就是多余）。
+func paint_tank_hint(c: Control) -> void:
+	if not _hint_on or _armed:
+		return
+	var t := tank_screen()
+	var r := float(t["radius"])
+	if r <= 0.0:
+		return
+	var p: Vector2 = t["pos"]
+	var w := 0.5 + 0.5 * sin(TAU * _hint_t / maxf(hint_period, 0.1))
+	var col := hint_color
+	col.a *= 0.35 + 0.65 * w
+	c.draw_arc(p, r * hint_reach * (1.0 + 0.05 * w), 0.0, TAU, 48, col, 1.4, true)
+
+
+## 命中：在被打的那一侧炸开一个白环。
+## 对齐 2D 的 HIT_T（"白环炸开 + 目标抖一下"）—— 3D 里"抖一下"由相机的震屏负责。
+func flash_hit(side: int) -> void:
+	_fx_side = side
+	_fx_t = 0.0
+	if _root != null:
+		_root.queue_redraw()
+
+
+func paint_hit(c: Control) -> void:
+	if _fx_side == TARGET_NONE or _fx_t >= 1.0:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var w := _anchor(_fx_side)
+	if cam.is_position_behind(w):
+		return
+	var col := ring_color
+	col.a = (1.0 - _fx_t) * 0.9
+	var r := ring_radius * (1.0 + (hit_ring_scale - 1.0) * _fx_t)
+	c.draw_arc(cam.unproject_position(w), r, 0.0, TAU, 64, col, 2.0, true)
+
+
+## 黑屏到 a（0 = 透明，1 = 全黑），用 t 秒（0 = 立刻）。
+## **只给「玩家被过期弹打中」用**：闭眼 → 全黑停一拍 → 睁眼（睁眼那一拍相机在抖）。
+func set_blackout(a: float, t := 0.0) -> void:
+	if _black == null:
+		return
+	if _black_tw != null and _black_tw.is_valid():
+		_black_tw.kill()
+	var to := clampf(a, 0.0, 1.0)
+	if t <= 0.0:
+		_black.color.a = to
+		return
+	_black_tw = create_tween()
+	_black_tw.tween_property(_black, "color:a", to, t)
+
+
+func blackout_alpha() -> float:
+	return 0.0 if _black == null else _black.color.a
 
 
 # ---------------------------------------------------------------- 鼠标

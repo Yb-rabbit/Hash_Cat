@@ -38,6 +38,28 @@ extends Camera3D
 ## 默认一次挪动用多久（秒）。单次调用可以传自己的 t。
 @export var move_time := 0.7
 
+@export_group("转头（face：坐在椅子上只能转这么多）")
+## 一次转头最多转多少度（正负都夹在这里）—— 人不会在椅子上转 180°。
+@export_range(5.0, 90.0, 1.0) var face_max_yaw := 32.0
+## 抬头 / 低头的上限（度）。
+@export_range(0.0, 45.0, 1.0) var face_pitch_up := 18.0
+@export_range(0.0, 60.0, 1.0) var face_pitch_down := 30.0
+## 目标离自己太近（米）时方向没有意义 → 不转头，保持这个俯角（打自己那一枪）。
+@export_range(0.0, 1.0, 0.01) var face_near_ignore := 0.35
+@export var face_pitch_fallback := -3.0
+
+@export_group("震屏（叠在 _base 上的偏移层，不改 _base）")
+## 命中：位移幅度（米）/ 频率（Hz）/ 时长（秒）。
+@export_range(0.0, 0.1, 0.001) var shake_hit_amp := 0.010
+@export_range(1.0, 40.0, 0.5) var shake_hit_hz := 16.0
+@export_range(0.02, 2.0, 0.01) var shake_hit_t := 0.18
+## 「噩梦醒来」：幅度更大、频率更低、抖得更久，再加一点滚转。
+@export_range(0.0, 0.2, 0.001) var shake_wake_amp := 0.018
+@export_range(1.0, 30.0, 0.5) var shake_wake_hz := 9.5
+@export_range(0.05, 3.0, 0.01) var shake_wake_t := 0.55
+## 「醒来」的滚转幅度（度）。命中不用它。
+@export_range(0.0, 5.0, 0.05) var shake_wake_roll := 0.8
+
 var _seat := Transform3D.IDENTITY      ## 座位基准位姿（bind_seat 记下来，只读）
 var _seat_fov := 70.0
 var _base := Transform3D.IDENTITY      ## 当前该站的位姿（呼吸只叠在它上面）
@@ -47,6 +69,12 @@ var _moving := false
 var _move_id := 0                      ## 每次移动自增：被打断的旧协程看到它变了就退出
 var _t := 0.0
 var _breathing := false
+var _sh_amp := 0.0                     ## 震屏：幅度（米）
+var _sh_hz := 12.0
+var _sh_roll := 0.0                    ## 震屏：滚转（度）
+var _sh_left := 0.0                    ## 震屏：还剩多久
+var _sh_len := 0.0
+var _sh_t := 0.0
 
 
 func _ready() -> void:
@@ -108,6 +136,24 @@ func look(fov_delta := 0.0, dolly := 0.0, yaw_deg := 0.0, pitch_deg := 0.0, t :=
 	await move_to(Transform3D(basis, origin), _seat_fov + fov_delta, _dur(t))
 
 
+## 坐在座位上**原地转头**对准某个世界点（不换机位、不位移，只有转头 + 推近）。
+##
+## 为什么要有它：开炮那一拍要把镜头对准受害者，而受害者的位置来自场景里的机位
+## （aim_shot_player / aim_shot_ai）—— 把角度写死成数字，迟早跟手摆的机位对不上。
+## 转头幅度一律夹在 face_max_yaw / face_pitch_* 里：人坐在椅子上就转这么多，
+## 超出部分不硬拧（拧了就变成"云台"，也会把画面转到看不出来是什么）。
+func face(point: Vector3, fov_delta := 0.0, dolly := 0.0, t := -1.0) -> void:
+	var v: Vector3 = _seat.basis.inverse() * (point - _seat.origin)
+	var horiz := Vector2(v.x, v.z).length()
+	if horiz < face_near_ignore:
+		# 目标几乎就在自己身上（打自己那一枪）：方向没有意义，保持原来的俯角。
+		await look(fov_delta, dolly, 0.0, face_pitch_fallback, t)
+		return
+	var yaw := clampf(rad_to_deg(atan2(-v.x, -v.z)), -face_max_yaw, face_max_yaw)
+	var pitch := clampf(rad_to_deg(atan2(v.y, horiz)), -face_pitch_down, face_pitch_up)
+	await look(fov_delta, dolly, yaw, pitch, t)
+
+
 ## 直接给姿势（给以后要动画驱动的时候用）。
 func move_to(to: Transform3D, to_fov: float, t := -1.0) -> void:
 	_kill()
@@ -166,14 +212,65 @@ func _apply(from: Transform3D, to: Transform3D, f0: float, f1: float, w: float) 
 	fov = lerpf(f0, f1, w)
 
 
+# ---------------------------------------------------------------- 震屏
+
+## 命中：短促、高频、左右为主的一下（"被打到了"）。
+func shake_impact() -> void:
+	shake(shake_hit_amp, shake_hit_hz, shake_hit_t, 0.0)
+
+
+## 噩梦醒来：低频、两轴乱、带轻微滚转、拖得更久（黑屏睁开之后用）。
+func shake_wake() -> void:
+	shake(shake_wake_amp, shake_wake_hz, shake_wake_t, shake_wake_roll)
+
+
+## 起一次抖动。后一次直接顶掉前一次（不然两段叠一起会抖成一片糊）。
+func shake(amp: float, hz: float, t: float, roll_deg := 0.0) -> void:
+	if amp <= 0.0 or t <= 0.0:
+		return
+	_sh_amp = amp
+	_sh_hz = maxf(hz, 1.0)
+	_sh_roll = roll_deg
+	_sh_len = t
+	_sh_left = t
+	_sh_t = 0.0
+
+
+## 现在抖得多狠（1 = 刚起，0 = 停）。
+func shake_strength() -> float:
+	if _sh_left <= 0.0 or _sh_len <= 0.0:
+		return 0.0
+	return clampf(_sh_left / _sh_len, 0.0, 1.0)
+
+
+func shaking() -> bool:
+	return _sh_left > 0.0
+
+
 # ---------------------------------------------------------------- 呼吸
 
 ## 站着不动的时候，让画面活着（只叠在 _base 上，不改 _base 本身）。
+## 震屏也是叠在 _base 上的偏移层 —— **绝不能**用 tween 直接写 transform：
+## 这个函数每帧都从 _base 重算姿势，tween 写进去的值会被当帧抹掉。
 func _process(delta: float) -> void:
-	if _moving or not _breathing:
+	if _sh_left > 0.0:
+		_sh_left = maxf(_sh_left - delta, 0.0)
+		_sh_t += delta
+	var k := shake_strength()
+	if _moving:
+		return
+	if not _breathing and k <= 0.0:
 		return
 	_t += delta
-	var w := sin(TAU * _t / maxf(breathe_period, 0.01))
-	var rad := deg_to_rad(breathe_degrees) * w
+	var wb := sin(TAU * _t / maxf(breathe_period, 0.01)) if _breathing else 0.0
+	var rad := deg_to_rad(breathe_degrees) * wb
 	var basis := _base.basis * Basis(Vector3.UP, rad) * Basis(Vector3.RIGHT, -rad * 0.6)
-	global_transform = Transform3D(basis, _base.origin + _base.basis.y * (breathe_meters * w))
+	var off := _base.basis.y * (breathe_meters * wb)
+	if k > 0.0:
+		var a := _sh_amp * k
+		var ph := TAU * _sh_hz * _sh_t
+		# 两根轴各用各的频率（1.37 倍 + 相位差）→ 抖出来是"乱"的，不是规则摆动。
+		off += _base.basis.x * (sin(ph) * a) + _base.basis.y * (sin(ph * 1.37 + 0.9) * a * 0.7)
+		if _sh_roll != 0.0:
+			basis = basis * Basis(Vector3.BACK, deg_to_rad(_sh_roll) * k * sin(ph * 0.83))
+	global_transform = Transform3D(basis, _base.origin + off)

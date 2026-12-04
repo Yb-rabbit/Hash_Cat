@@ -17,8 +17,18 @@ extends Node3D
 ## 其余时间一动不动（连待机呼吸都没有：它是一台停着的玩具）：
 ##   rest()       停在那儿（水平、静止）
 ##   hold_ready() 点了坦克 = 环出现 = 准备攻击 → 抬到 ready_pitch
-##   lock_to()    鼠标靠近某个目标环 = 立刻硬转过去（snap_time，CUBIC/OUT，快起急停）
+##   lock_to()    鼠标靠近某个目标环 = 转过去（按角度算时长，缓入缓出）
 ##   nod()        锁上那一瞬间炮管点一下头（"上膛"）
+##
+## ══ 关于「转多快」：它是坦克，不是雷达炮 ══
+## 以前所有旋转都是「固定时长 + EASE_OUT」：0.12 秒转 150°，而且是**一开步就最快**。
+## 那就不是重物，是云台 —— 压迫感全丢在这儿。
+## 现在的规矩（全都是 @export，一行能调）：
+##   1. **时长按角度算**：t = 角度 / max_speed_deg，夹在 [min_turn_t, max_turn_t]。
+##      转得越远越久，所以「甩一圈」和「微调 5°」看起来是两种动作。
+##   2. **缓入缓出**（三次）：起手慢慢咬合 → 中间匀速 → 收尾压住再停。
+##   3. **两轴分开**：炮塔（偏航，质量大）慢，炮管（俯仰，轻）按 pitch_ratio 快一点，
+##      所以是「车身先摆过去、炮管后跟上」，不是两根轴被一根进度条拽着走。
 ## 开炮时 aim_to() 的目标和 lock_to() 是同一个锚点，所以**开炮那一下没有额外旋转**，
 ## 直接后坐 —— 因果一眼看明白。
 
@@ -48,14 +58,25 @@ extends Node3D
 @export_group("锁定")
 ## 点了坦克（环出现）之后炮口抬到多少度 = "准备攻击"的姿势。
 @export_range(0.0, 30.0, 0.5) var ready_pitch := 3.0
-## 锁上焦点环用多久（秒）。要**短**：这是"检测到目标、立刻激活"，不是云台慢慢摇。
-@export_range(0.03, 1.0, 0.01) var snap_time := 0.12
 ## 点头：炮管往回缩多少（米）。
 @export_range(0.0, 0.05, 0.001) var nod_dist := 0.006
 ## 点头用多久（秒）。
 @export_range(0.03, 1.0, 0.01) var nod_time := 0.12
-## 普通旋转（交接 / 开炮）一次用多久（秒）。aim_to / rotate_to 不传时长时用这个。
-@export_range(0.05, 3.0, 0.01) var turn_time := 0.45
+
+@export_group("转速（坦克不是雷达炮）")
+## 炮塔角速度上限（度/秒）。**时长是按角度算的**：转多远就转多久。
+@export_range(5.0, 360.0, 0.5) var max_speed_deg := 42.0
+## 一次旋转的最短时长（秒）：小角度也得磨这么久，不然还是"啪"一下。
+@export_range(0.05, 2.0, 0.01) var min_turn_t := 0.30
+## 一次旋转的最长时长（秒）：转满射界到这儿为止，别让一枪等太久。
+@export_range(0.2, 6.0, 0.05) var max_turn_t := 1.60
+## 炮管（俯仰）比炮塔（偏航）快多少：1 = 同步，0.55 = 车身先摆过去、炮管后跟上。
+@export_range(0.1, 1.0, 0.01) var pitch_ratio := 0.55
+## 炮管时长的下限 / 上限（秒）：夹在「偏航时长 × pitch_ratio」上。
+@export_range(0.05, 1.0, 0.01) var min_pitch_t := 0.12
+@export_range(0.05, 2.0, 0.01) var max_pitch_t := 0.60
+## 起步先反着磨多少度再转过去（齿轮咬合感）。0 = 不做（默认关）。
+@export_range(0.0, 5.0, 0.1) var coil_deg := 0.0
 
 @export_group("后坐")
 ## 开炮时炮管往回缩多少（米）。
@@ -75,6 +96,7 @@ var _psi0 := 0.0                 ## 偏航为零时炮管的方位角（弧度�
 var _barrel_rest_pos := Vector3.ZERO
 var _scale := 1.0                ## 车体的世界缩放（炮管长度 / 火光位置按它折算）
 var _turning := false            ## 正在被 rotate_to 平滑转
+var _resting := false            ## 正在回零位（重复的 rest() 不重启，否则中途会"顿"一下）
 var _tw: Tween = null
 var _turn_id := 0                ## 代际号：被打断的旧旋转自己退出，不抢新的一轮
 var _nod_tw: Tween = null
@@ -129,7 +151,7 @@ func set_angles(yaw_rad: float, pitch_rad: float) -> void:
 	_set_pitch(pitch_rad)
 
 
-## 慢速转到 target（猫的回合必须用它）。
+## 转到 target（按角度算时长、缓入缓出）。交接 / 开炮走这个。
 ##
 ## 为什么必须有这个：`aim_at` 是**瞬时写角度**的（`_set_yaw/_set_pitch` 直接赋值），
 ## 而 HousePresenter 以前只调 aim_at 再 `_tick(aim_t)` 干等 —— 炮塔早就瞬移到位了，
@@ -139,18 +161,19 @@ func aim_to(target: Vector3, t := -1.0) -> void:
 		await get_tree().process_frame
 		return
 	var want := _desired_angles(target)
-	await rotate_to(want.x, want.y, _dur(t))
+	await rotate_to(want.x, want.y, t)
 
 
-## 锁上焦点：**硬**转到 target（快起急停）。
-## 和 aim_to 的区别只有缓动：这里要「啪」地到位，不能像云台那样慢慢摇过去。
+## 锁上焦点：转到 target。
+## 和 aim_to 的区别只剩语义（「检测到目标」vs「要开炮了」）——
+## **转速跟 aim_to 一样是坦克的转速**：以前这里是 0.12 秒 EASE_OUT（"啪"地到位），
+## 那读起来是雷达炮/云台，不是一台坐在桌上的铁疙瘩。
 func lock_to(target: Vector3, t := -1.0) -> void:
 	if not ready_to_aim():
 		await get_tree().process_frame
 		return
 	var want := _desired_angles(target)
-	await rotate_to(want.x, want.y,
-		snap_time if t < 0.0 else t, Tween.TRANS_CUBIC, Tween.EASE_OUT)
+	await rotate_to(want.x, want.y, t)
 
 
 ## 待发姿势：点了坦克、环亮着、还没指到任何一个环 —— 抬到 ready_pitch 停住。
@@ -158,8 +181,7 @@ func hold_ready(t := -1.0) -> void:
 	if not ready_to_aim():
 		await get_tree().process_frame
 		return
-	await rotate_to(0.0, deg_to_rad(ready_pitch),
-		snap_time if t < 0.0 else t, Tween.TRANS_CUBIC, Tween.EASE_OUT)
+	await rotate_to(0.0, deg_to_rad(ready_pitch), t)
 
 
 ## 点头：炮管缩一下再推回去 —— 锁上目标那一瞬间的「上膛」。
@@ -175,36 +197,54 @@ func nod() -> void:
 	_nod_tw.tween_property(_barrel, "position", _barrel_rest_pos, maxf(nod_time - in_t, 0.01))
 
 
-## 把炮口缓慢旋到（相对零位的偏航, 俯仰）。t <= 0 = 瞬完（自检 / 截图）。
+## 把炮口旋到（相对零位的偏航, 俯仰）。
+## t < 0 = 按角度自己算（默认，坦克转速）；t = 0 = 瞬完（自检 / 截图）。
+##
 ## 打断安全：锁定时鼠标在环边缘一抖就会换来一个新目标，所以这里必须
 ##   1) 先 kill 上一次的 tween（不然两条 tween 同时写角度，互相拉扯）
 ##   2) 用代际号 + 轮询收尾（被打断的旧协程自己 return，不会把 _turning 卡成 true）
-func rotate_to(yaw_rad: float, pitch_rad: float, t := -1.0,
-		trans := Tween.TRANS_SINE, ease_type := Tween.EASE_IN_OUT) -> void:
+##
+## 缓动不走 Tween 的 trans/ease，而是自己算：因为**两根轴要各走各的进度**
+## （炮塔慢、炮管快），一个 tween 只能给一个进度值。
+func rotate_to(yaw_rad: float, pitch_rad: float, t := -1.0) -> void:
 	if not ready_to_aim():
 		await get_tree().process_frame
 		return
-	var dur := _dur(t)
 	var y0 := _turret.rotation.y - _yaw_rest
 	var p0 := _barrel.rotation.x
 	# 走最短路径：不然「从 +170° 转到 -170°」会绕一整圈。
 	var y1 := y0 + wrapf(yaw_rad - y0, -PI, PI)
 	var p1 := pitch_rad
+	var dy := y1 - y0
+	var dur := _auto_dur(dy) if t < 0.0 else maxf(t, 0.0)
+	var pdur := clampf(dur * pitch_ratio, min_pitch_t, max_pitch_t)
 	_kill_turn()
 	if dur <= 0.0:
 		_set_yaw(y1)
 		_set_pitch(p1)
 		await get_tree().process_frame
 		return
+	if absf(rad_to_deg(dy)) >= 1.0:
+		print("[3d] 炮塔 %.0f° → %.2fs（上限 %.0f°/s）" % [
+			rad_to_deg(dy), dur, max_speed_deg,
+		])
 	_turn_id += 1
 	var my := _turn_id
 	_turning = true
+	# 起步先反磨一点 = 齿轮咬合。coil_deg = 0 时这一项恒为 0（默认关）。
+	var coil := 0.0
+	if coil_deg > 0.0 and absf(dy) > 0.001:
+		coil = -deg_to_rad(coil_deg) / absf(dy) * (1.0 if dy >= 0.0 else -1.0)
 	_tw = create_tween()
 	_tw.tween_method(
-		func(w: float) -> void:
-			_set_yaw(lerpf(y0, y1, w))
-			_set_pitch(lerpf(p0, p1, w)),
-		0.0, 1.0, dur).set_trans(trans).set_ease(ease_type)
+		func(el: float) -> void:
+			var wy := _ease_io(el / dur)
+			var wp := _ease_io(el / pdur)
+			if coil != 0.0:
+				wy += coil * sin(PI * clampf(el / (dur * 0.22), 0.0, 1.0))
+			_set_yaw(lerpf(y0, y1, wy))
+			_set_pitch(lerpf(p0, p1, wp)),
+		0.0, dur, dur)
 	# 由 tween 自己收尾（被打断时 finished 永远不发，只能靠它 + 代际号）。
 	_tw.tween_callback(func() -> void:
 		if my == _turn_id:
@@ -224,9 +264,19 @@ func _kill_turn() -> void:
 	_turning = false
 
 
-## 一次旋转 / 后坐要多久（t < 0 用 turn_time）。
-func _dur(t: float) -> float:
-	return turn_time if t < 0.0 else t
+## 缓入缓出（三次）。**重物的关键**：起手慢慢咬合 → 中间匀速 → 收尾压住再停。
+## 以前用 EASE_OUT（一开步就最快），看着就是雷达炮 / 云台。
+func _ease_io(x: float) -> float:
+	var v := clampf(x, 0.0, 1.0)
+	if v < 0.5:
+		return 4.0 * v * v * v
+	return 1.0 - pow(-2.0 * v + 2.0, 3.0) * 0.5
+
+
+## 按角度算一次旋转要多久：t = 角度 / 上限速度，夹在 [min_turn_t, max_turn_t]。
+func _auto_dur(dyaw: float) -> float:
+	var deg := absf(rad_to_deg(dyaw))
+	return clampf(deg / maxf(max_speed_deg, 1.0), min_turn_t, max_turn_t)
 
 
 ## 把炮口指向 target 所需的（偏航, 俯仰），都已经夹到限位内。
@@ -250,17 +300,28 @@ func pitch() -> float:
 	return 0.0 if _barrel == null else _barrel.rotation.x
 
 ## 回到模型自带的零位（水平、静止）= "没在瞄任何人"。
-## t > 0 = 平滑转回去（别瞬移回零位，那也是一次「诡异跳动」）。
-func rest(t := 0.0) -> void:
+## t < 0（默认）= 按角度慢慢转回去；t = 0 = 瞬间归位（只在自检 / 截图里用）；
+## t > 0 = 指定时长。**别再用 0.3 / 0.35 这种小数字**：52° 走 0.35 秒就是 150°/s，
+## 比瞄准还快 —— 一台坦克打完不该"啪"地弹回去。
+func rest(t := -1.0) -> void:
 	if _barrel != null:
 		_barrel.position = _barrel_rest_pos
-	if t > 0.0:
-		await rotate_to(0.0, 0.0, t, Tween.TRANS_CUBIC, Tween.EASE_OUT)
+	if t == 0.0:
+		_resting = false
+		_kill_turn()
+		if _turret != null:
+			_turret.rotation.y = _yaw_rest
+		if _barrel != null:
+			_barrel.rotation.x = 0.0
 		return
-	if _turret != null:
-		_turret.rotation.y = _yaw_rest
-	if _barrel != null:
-		_barrel.rotation.x = 0.0
+	# 已经在往回走了：**别再起一条**。第二轮 rest() 会把正在走的缓动掐掉、
+	# 从当前角度重新开始缓入 —— 画面上就是"转到一半顿一下"。
+	if _resting:
+		return
+	_resting = true
+	await rotate_to(0.0, 0.0, t)
+	_resting = false
+
 
 func _set_yaw(rad: float) -> void:
 	var lim := deg_to_rad(limit_yaw)
@@ -279,7 +340,8 @@ func muzzle_position() -> Vector3:
 	return _barrel.global_position - _barrel.global_transform.basis.z * (BARREL_LEN * _scale)
 
 ## 后坐：炮管往回缩再弹回来。anim = false 时瞬完（headless / 自检）。
-func fire(anim := true) -> void:
+## amount = 幅度倍率：1 = 实弹；0.2 左右 = 空包（没火、只有机械松动那一下）。
+func fire(anim := true, amount := 1.0) -> void:
 	if _barrel == null:
 		if anim:
 			await get_tree().process_frame
@@ -290,7 +352,8 @@ func fire(anim := true) -> void:
 	if not anim:
 		await get_tree().process_frame
 		return
+	var kick := recoil * clampf(amount, 0.0, 2.0)
 	var tw := create_tween()
-	tw.tween_property(_barrel, "position", _barrel_rest_pos + Vector3(0, 0, recoil), recoil_in)
+	tw.tween_property(_barrel, "position", _barrel_rest_pos + Vector3(0, 0, kick), recoil_in)
 	tw.tween_property(_barrel, "position", _barrel_rest_pos, recoil_out)
 	await tw.finished

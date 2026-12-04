@@ -47,17 +47,41 @@ enum Lamp { OFF, FRESH, EXPIRED, YELLOW, NEUTRAL }
 @export_range(0.0, 3.0, 0.05) var energy_dim := 1.0
 ## 铃在"轮到它"时亮到这个能量。
 @export_range(0.0, 12.0, 0.05) var energy_bell_on := 2.4
-## 铃在"不是它"时的能量。
-@export_range(0.0, 3.0, 0.05) var energy_bell_off := 0.25
+## 铃在"不是它"时的能量（压得暗，对比才出来；原来是 0.25，两边几乎一样亮）。
+@export_range(0.0, 3.0, 0.05) var energy_bell_off := 0.10
+## 换手时铃的亮度**过渡**用多久（秒）。0 = 硬切 —— 以前就是硬切，看着像"啪一下没了"。
+@export_range(0.0, 1.0, 0.01) var turn_fade := 0.25
+
+@export_group("敲铃（只放缩，不旋转）")
+## 铃被敲一下：横向胖 / 纵向扁的倍数（都填 1 = 不做动画）。
+@export_range(0.9, 1.4, 0.01) var pulse_xz := 1.10
+@export_range(0.6, 1.10, 0.01) var pulse_y := 0.86
+## 敲一下用多久（秒）。
+@export_range(0.1, 1.5, 0.01) var pulse_t := 0.34
 
 var _lamps: Array[MeshInstance3D] = []
 var _lamp_mats: Array[StandardMaterial3D] = []
 var _lamp_state: Array[int] = []
 var _bells: Array[MeshInstance3D] = []
 var _bell_mats: Array[StandardMaterial3D] = []
-var _bell_rest: Array[Vector3] = []
+var _bell_rest_scale: Array[Vector3] = []
 var _labels: Array[Label3D] = []
+var _label_rest_scale: Array[Vector3] = []
+var _label_turn_on: Array[bool] = []
 var _hp := [0, 0]
+var _turn := -1                     ## 现在轮到哪一侧（-1 = 都不亮）
+var _turn_tw: Tween = null
+var _pulse_tw: Array = []           ## 每只铃各一条放缩 tween（连敲要能顶掉上一条）
+var _label_tw: Array = []           ## 血量数字的弹跳 tween
+# 一次亮度过渡的起点/终点（材料值 + 数字调制），由 set_turn 填、_apply_turn 读。
+var _tr_e0: Array = []
+var _tr_e1: Array = []
+var _tr_c0: Array = []
+var _tr_c1: Array = []
+var _tr_a0: Array = []
+var _tr_a1: Array = []
+var _tr_m0: Array = []
+var _tr_m1: Array = []
 
 
 func _ready() -> void:
@@ -84,19 +108,25 @@ func _resolve() -> void:
 		_lamp_state.append(Lamp.OFF)
 	_bells.clear()
 	_bell_mats.clear()
-	_bell_rest.clear()
+	_bell_rest_scale.clear()
 	for p in [bell_player, bell_ai]:
 		var bi := get_node_or_null(p) as MeshInstance3D
 		if bi == null:
 			continue
 		_bells.append(bi)
 		_bell_mats.append(_own_material(bi))
-		_bell_rest.append(bi.rotation)
+		_bell_rest_scale.append(bi.scale)      # 敲铃只改 scale，改完一定回这个基准
+	_pulse_tw.resize(_bells.size())
 	_labels.clear()
+	_label_rest_scale.clear()
+	_label_turn_on.clear()
 	for p in [hp_label_player, hp_label_ai]:
 		var lb := get_node_or_null(p) as Label3D
 		if lb != null:
 			_labels.append(lb)
+			_label_rest_scale.append(lb.scale)
+			_label_turn_on.append(false)
+	_label_tw.resize(_labels.size())
 
 
 ## 取一份只给这颗零件用的材质：glb 里同类零件共用材质，必须复制一份再改。
@@ -209,10 +239,46 @@ func _set_lamp(i: int, state: int, color: Color, energy: float) -> void:
 func set_hp(side: int, hp: int) -> void:
 	var idx := 0 if side == Rules.PLAYER else 1
 	_hp[idx] = maxi(0, hp)
-	if idx < _labels.size():
-		var lb: Label3D = _labels[idx]
-		lb.text = str(_hp[idx])
-		lb.visible = _hp[idx] > 0
+	if idx >= _labels.size():
+		return
+	if idx < _label_tw.size():
+		var old = _label_tw[idx]
+		if old is Tween and (old as Tween).is_valid():
+			(old as Tween).kill()
+	var lb: Label3D = _labels[idx]
+	lb.scale = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
+	lb.text = str(_hp[idx])
+	lb.visible = _hp[idx] > 0
+
+
+## 数字"被砸了一下"：冲大 + 闪白，再落回原尺寸。
+## **只负责动效**，值由 set_hp 写（顺序必须是 set_hp 之后再 pop_hp）。
+## 玩家被打中时，这个 pop 挂在「计分板特写」那一拍里 —— 数字是在特写上跳的，不是偷偷改的。
+func pop_hp(side: int, amount := 1.8) -> void:
+	var idx := 0 if side == Rules.PLAYER else 1
+	if idx >= _labels.size():
+		return
+	var lb: Label3D = _labels[idx]
+	if not lb.visible or _hp[idx] <= 0:
+		return
+	var base: Vector3 = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
+	var rest_mod := _turn_label_color(bool(_label_turn_on[idx]) if idx < _label_turn_on.size() else true)
+	var flash := lb.modulate.lightened(0.7)
+	flash.a = 1.0
+	lb.scale = base
+	if idx < _label_tw.size():
+		var old = _label_tw[idx]
+		if old is Tween and (old as Tween).is_valid():
+			(old as Tween).kill()
+	var tw := create_tween()
+	tw.tween_property(lb, "scale", base * maxf(amount, 1.0), 0.06) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(lb, "modulate", flash, 0.06)
+	tw.tween_property(lb, "scale", base, 0.16) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.parallel().tween_property(lb, "modulate", rest_mod, 0.16)
+	if idx < _label_tw.size():
+		_label_tw[idx] = tw
 
 func hp_of(side: int) -> int:
 	return int(_hp[0] if side == Rules.PLAYER else _hp[1])
@@ -221,33 +287,102 @@ func hp_of(side: int) -> int:
 
 ## 亮起那一侧的铃、点亮那一侧的数字：side = Rules.PLAYER / Rules.AI，-1 = 都不亮。
 ## 只做"亮一点"，不写字、不闪 —— 谁先手仍然由 2D 的规则决定。
-func set_turn(side: int) -> void:
-	for k in _bells.size():
+##
+## **亮度是过渡的**（turn_fade）：以前直接把 energy 从 2.4 拍到 0.25，那一帧就是
+## "灯啪一下没了"。现在两边一起渐变，"换手"读得出来，不像在关灯。
+func set_turn(side: int, t := -1.0) -> void:
+	_turn = side
+	var dur := turn_fade if t < 0.0 else maxf(t, 0.0)
+	var on_emis := Color(1.0, 0.82, 0.45)
+	var off_emis := Color(0.55, 0.45, 0.25)
+	var on_albedo := Color(0.72, 0.58, 0.28)
+	var off_albedo := Color(0.32, 0.26, 0.14)
+	_tr_e0.clear()
+	_tr_e1.clear()
+	_tr_c0.clear()
+	_tr_c1.clear()
+	_tr_a0.clear()
+	_tr_a1.clear()
+	for k in _bell_mats.size():
 		var on := (k == 0 and side == Rules.PLAYER) or (k == 1 and side == Rules.AI)
 		var mat: StandardMaterial3D = _bell_mats[k]
-		mat.emission = Color(1.0, 0.82, 0.45) if on else Color(0.55, 0.45, 0.25)
-		mat.emission_energy_multiplier = energy_bell_on if on else energy_bell_off
-		mat.albedo_color = Color(0.72, 0.58, 0.28) if on else Color(0.32, 0.26, 0.14)
+		_tr_e0.append(float(mat.emission_energy_multiplier))
+		_tr_e1.append(energy_bell_on if on else energy_bell_off)
+		_tr_c0.append(mat.emission)
+		_tr_c1.append(on_emis if on else off_emis)
+		_tr_a0.append(mat.albedo_color)
+		_tr_a1.append(on_albedo if on else off_albedo)
+	_tr_m0.clear()
+	_tr_m1.clear()
 	for k in _labels.size():
 		var lit := (k == 0 and side == Rules.PLAYER) or (k == 1 and side == Rules.AI)
-		var lb: Label3D = _labels[k]
-		lb.modulate = Color(1, 1, 1) if lit else Color(0.62, 0.62, 0.66)
+		_label_turn_on[k] = lit
+		_tr_m0.append(_labels[k].modulate)
+		_tr_m1.append(_turn_label_color(lit))
+	if _turn_tw != null and _turn_tw.is_valid():
+		_turn_tw.kill()
+	if dur <= 0.0 or not is_inside_tree():
+		_apply_turn(1.0)
+		return
+	_turn_tw = create_tween()
+	_turn_tw.tween_method(_apply_turn, 0.0, 1.0, dur) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
-## 铃被敲一下：绕自己原点轻摆再回位 —— 「轮到谁」的物理动静。
-## 音效还没做，先让人**看见**它动了（交接那一拍就是靠这个 + 抬头 + 炮塔慢转）。
-func bell_swing(side: int, deg := 6.0, t := 0.55) -> void:
+## 一侧数字该有的颜色（轮到时亮白，不轮到时压灰）。
+func _turn_label_color(lit: bool) -> Color:
+	return Color(1, 1, 1) if lit else Color(0.62, 0.62, 0.66)
+
+
+## 亮度过渡的第 w 帧（0 = 起点，1 = 终点）。起点/终点由 set_turn 存进 _tr_* 里。
+func _apply_turn(w: float) -> void:
+	for k in _bell_mats.size():
+		if k >= _tr_e0.size():
+			break
+		var mat: StandardMaterial3D = _bell_mats[k]
+		var c0: Color = _tr_c0[k]
+		var c1: Color = _tr_c1[k]
+		var a0: Color = _tr_a0[k]
+		var a1: Color = _tr_a1[k]
+		mat.emission_energy_multiplier = lerpf(float(_tr_e0[k]), float(_tr_e1[k]), w)
+		mat.emission = c0.lerp(c1, w)
+		mat.albedo_color = a0.lerp(a1, w)
+	for k in _labels.size():
+		if k >= _tr_m0.size():
+			break
+		var m0: Color = _tr_m0[k]
+		var m1: Color = _tr_m1[k]
+		_labels[k].modulate = m0.lerp(m1, w)
+
+
+## 铃被敲一下：**只放缩，一帧都不转**。
+## 以前是绕 Z 轴 ±6°（节点原点在铃身上 = 原地拧一下），那个读法太丑，整个删掉。
+## 现在：横向胖、纵向扁 → 反向轻轻回弹 → 落回基准。看得出"被敲了"，没有转动的怪味。
+func bell_pulse(side: int) -> void:
 	var idx := 0 if side == Rules.PLAYER else 1
-	if idx >= _bells.size() or idx >= _bell_rest.size():
+	if idx >= _bells.size() or idx >= _bell_rest_scale.size():
 		return
 	var b: Node3D = _bells[idx]
-	var base: Vector3 = _bell_rest[idx]
+	var base: Vector3 = _bell_rest_scale[idx]
+	if idx < _pulse_tw.size():
+		var old = _pulse_tw[idx]
+		if old is Tween and (old as Tween).is_valid():
+			(old as Tween).kill()
+	b.scale = base
+	var squash := Vector3(base.x * pulse_xz, base.y * pulse_y, base.z * pulse_xz)
+	var over := Vector3(
+		base.x * (1.0 - (pulse_xz - 1.0) * 0.25),
+		base.y * (1.0 + (1.0 - pulse_y) * 0.25),
+		base.z * (1.0 - (pulse_xz - 1.0) * 0.25))
 	var tw := create_tween()
-	tw.tween_property(b, "rotation", base + Vector3(0.0, 0.0, deg_to_rad(deg)), t * 0.35) \
-		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tw.tween_property(b, "rotation", base, t * 0.65) \
+	tw.tween_property(b, "scale", squash, maxf(pulse_t * 0.30, 0.03)) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(b, "scale", over, maxf(pulse_t * 0.35, 0.03)) \
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	await tw.finished
+	tw.tween_property(b, "scale", base, maxf(pulse_t * 0.35, 0.03)) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if idx < _pulse_tw.size():
+		_pulse_tw[idx] = tw
 
 # ---------------------------------------------------------------- 自查
 

@@ -19,6 +19,9 @@ extends Node
 
 ## 卡位坐标（用户手摆的方块导出而来，见 tools/dump_slots.gd）。
 const HouseSlots := preload("res://scripts/scene3d/house_slots.gd")
+## 弹药盒（装填的实体版）。用 preload 而不是靠 class_name：
+## 新加的 class_name 要先被编辑器记进全局类缓存，`--headless` 直接跑会解析不到。
+const AmmoScript := preload("res://scripts/scene3d/house_ammo.gd")
 
 ## 某一拍开始 / 结束（id: intro / load / fire …），给调试和测试用。
 signal step_started(id: StringName)
@@ -30,6 +33,8 @@ signal step_finished(id: StringName)
 @export var rig: NodePath = ^"../Cameras/CamRig"
 @export var scoreboard: NodePath = ^"../Scoreboard"
 @export var turret: NodePath = ^"../Turret"
+## 2D 叠层（台词条 / 目标环 / 黑屏 / 命中白环）。演出要用的只有"屏幕上那点东西"。
+@export var hud: NodePath = ^"../Hud"
 ## 顶灯（入场时往暗走一点，起点必须是场景里的原亮度）。
 @export var main_spot: NodePath = ^"../Lights/MainSpot"
 ## 环境光（同上，只动 ambient_light_energy）。
@@ -96,24 +101,43 @@ signal step_finished(id: StringName)
 @export var empty_look_dolly := 0.16
 ## 空桌：低头多少度（负数 = 低头看桌面）。
 @export var empty_look_pitch := -7.0
-## 开炮：炮口转向用多久（现在是真的转这么久，不再是干等）。
+## 开炮：炮口转向的**兜底**时长（没有 Turret 节点时才用；有炮塔就按角度自己算）。
 @export var aim_t := 0.45
-## 开炮：那一条灯亮出真假停多久。
-@export var pulse_t := 0.34
-## 开炮：命中那一拍。
+## 开炮：那一条灯**亮出来**用多久。对齐 2D 的 REVEAL_T = 0.28。
+@export var reveal_t := 0.28
+## 开炮：亮完**停住**多久再开火。对齐 2D 的 REVEAL_HOLD = 3.0。
+## **这一拍不许跳**（走 _tick，不走 _hold）：中间那段空档是双方一起吃的惩罚，
+## 谁开枪都一样长 —— 快了就等于少受罚，那是规则问题，不是节奏问题。
+@export var reveal_hold := 3.0
+## 开炮：命中那一拍。对齐 2D 的 HIT_T = 0.18。
 @export var hit_t := 0.18
-## 开炮：结果落账（熄灯 + 掉血）用多久。
+## 开炮：结果落账（熄灯 + 掉血）用多久。对齐 2D 的 DMG_T = 0.45。
 @export var dmg_t := 0.45
-## 开炮：结果停住多久（不点也能自己走完）。因为台词不能点掉了，这一拍要自己站得住。
+## 开炮：结果停住多久。
 @export var result_hold := 0.8
-## 开炮时镜头凑近多少（fov 变化，负数 = 推近）。
-@export var fire_fov := -7.0
-## 开炮时镜头前探多少米。
+## 开炮时镜头推近多少（fov 变化，负数 = 推近）。
+## -24 = 视野从 56° 收到 32°（约 1.75× 变焦），这才是"凑到炮口跟前"。
+@export var fire_fov := -24.0
+## 开炮时镜头前探多少米（探身，不是换机位）。
 @export var fire_dolly := 0.16
 ## 炮口对着你时前探多少米（"怼到脸上"）。
 @export var fire_dolly_hit := 0.26
 ## 凑近 / 回座位用多久。
 @export var fire_move_t := 0.45
+## 炮口火光亮多久（**空包不亮**，只抖一下）。
+@export var flash_on_t := 0.08
+## 空包：炮管只轻轻抖一下（后坐倍率）。1 = 和实弹一样，0 = 完全不动。
+@export_range(0.0, 1.0, 0.01) var blank_kick := 0.22
+
+@export_group("玩家被打中（黑屏 → 醒来 → 计分板特写）")
+## 这一段**只**在「玩家被过期弹打中」时才走：闭眼 / 全黑停 / 睁眼（秒）。
+@export var black_in := 0.06
+@export var black_hold := 0.10
+@export var black_out := 0.18
+## 睁开眼之后相机还要"噩梦醒来"一样抖多久。
+@export var wake_t := 0.55
+## 计分板特写里数字落账之后停多久（这是全场唯一会改你这个数字的地方）。
+@export var count_hold := 0.9
 
 @export_group("交接（换手）")
 ## 抬头看对面多少度（正数 = 抬头）。
@@ -122,8 +146,6 @@ signal step_finished(id: StringName)
 @export var handoff_lean_back := -0.10
 ## 交接这一拍用多久。
 @export var handoff_t := 0.45
-## 交接时炮塔慢转多久（"它把这台车接过来了"）。
-@export var handoff_turn_t := 0.6
 
 
 @export_group("瞄准")
@@ -145,10 +167,25 @@ signal step_finished(id: StringName)
 ## 发牌时每张之间隔多久。
 @export var deal_step := 0.35
 
+@export_group("弹药盒（装填的实体版）")
+## 打开 = 装填时探身看桌上那只盒子：一发一发按进槽位 → 停一下 → 打乱一次。
+## **灯那一套原样保留**，这个只是加一层实体感；觉得多余 / 看不清就关掉，
+## 关掉之后的流程和没有它的时候一模一样（不改任何已有节拍）。
+@export var use_ammo_box := true
+## 看盒子时推近多少（fov 变化，负数 = 推近）。-32 ≈ 视野从 56° 收到 24°：
+## 盒子在座位上只有 60px 宽，不推到这个程度，8 发子弹就是一排灰点点。
+@export var ammo_fov := -32.0
+## 看盒子时前探多少米（真的往前够一下，不是只拉近）。
+@export var ammo_dolly := 0.18
+## 探身过去 / 回座位用多久。
+@export var ammo_move_t := 0.55
+
 var _dir: ShotDirector = null
 var _rig: CamRig = null
 var _board: HouseScoreboard = null
 var _turret: HouseTurret = null
+var _hud: HouseHud = null
+var _ammo = null                 ## HouseAmmo（走 preload，见文件头的 AmmoScript）
 var _spot: SpotLight3D = null
 var _ambient_env: Environment = null
 var _flash_light: OmniLight3D = null
@@ -168,6 +205,7 @@ func _ready() -> void:
 		_rig.anim = anim
 	_board = get_node_or_null(scoreboard) as HouseScoreboard
 	_turret = get_node_or_null(turret) as HouseTurret
+	_hud = get_node_or_null(hud) as HouseHud
 	_spot = get_node_or_null(main_spot) as SpotLight3D
 	var we := get_node_or_null(world_environment) as WorldEnvironment
 	if we != null:
@@ -179,6 +217,10 @@ func _ready() -> void:
 	_apply_light_blend(0.0)
 	if _flash_light != null:
 		_flash_light.visible = false
+	# 弹药盒：运行时挂在演出总控下面（**不往 Room 里加节点、不改场景**）。
+	_ammo = AmmoScript.new()
+	_ammo.name = "Ammo"
+	add_child(_ammo)
 
 ## 演出过程中按任意键 / 点一下 = 跳过当前这一停。
 func _input(event: InputEvent) -> void:
@@ -230,6 +272,15 @@ func _look(fov_delta := 0.0, dolly := 0.0, yaw := 0.0, pitch := 0.0, t := -1.0) 
 		await get_tree().process_frame
 		return
 	await _rig.look(fov_delta, dolly, yaw, pitch, t)
+
+
+## 原地转头**对准某个世界点**（推近 + 转头，不换机位、不位移）。
+## 可以**不 await** 地调用：它在第一个 await 之前就把 tween 起好了，
+## 所以能和炮塔转向并行跑（不然一枪会凭空多等一秒多）。
+func _face(point: Vector3, fov_delta := 0.0, dolly := 0.0, t := -1.0) -> void:
+	if _rig == null:
+		return
+	await _rig.face(point, fov_delta, dolly, t)
 
 
 ## 回座位（永远是连续移动，不是切回来）。
@@ -470,7 +521,9 @@ func present_load(total: int, fresh: int, expired: int, short := false,
 		_board.lamp_on(i, Rules.Suit.EXPIRED)
 		i += 1
 		await _tick(fill_step)
-	await _hold(pile_hold * (0.55 if short else 1.0))
+	# 分堆亮完停住：看清配比。**这一拍不跳**（_tick 不是 _hold）——
+	# 和开炮前那 3 秒一样，中间的空档是双方一起吃的，谁也不能点掉。
+	await _tick(pile_hold * (0.55 if short else 1.0))
 	# 洗牌：已装的全转黄 + 音效。黄是中性色，洗完谁也不知道谁在第几发。
 	_board.yellow_lit()
 	play_shuffle()
@@ -479,6 +532,11 @@ func present_load(total: int, fresh: int, expired: int, short := false,
 	for k in i:
 		_board.lamp_neutral(k)
 		await _tick(settle_step)
+	# 实体版：探身看盒子，一发一发按进槽位，然后打乱一次（可关，灯那一套不动）。
+	if use_ammo_box and _ammo != null and _ammo.ok() and n_total > 0:
+		await _face(_ammo.box_point(), ammo_fov, ammo_dolly, ammo_move_t)
+		await _ammo.present_fill(n_total, short)
+		await _sit(ammo_move_t)
 	await _hold(load_out * (0.6 if short else 1.0))
 	if _dir != null:
 		await _dir.play(&"player")
@@ -527,13 +585,15 @@ func present_handoff(side: int) -> void:
 	step_started.emit(&"handoff")
 	if _board != null:
 		_board.set_turn(side)
-		_board.bell_swing(side)
+		_board.bell_pulse(side)          # 铃只放缩（不旋转 —— 一转就是原地拧一下，太丑）
 	if side == Rules.PLAYER:
 		await _sit(handoff_t)
 	else:
 		await _look(0.0, handoff_lean_back, 0.0, handoff_look_up, handoff_t)
 		if _turret != null:
-			await _turret.aim_to(_seat_point(side), handoff_turn_t)
+			# 慢着转过去（时长按角度算，缓入缓出）—— "它把这台车接过来了"，
+			# 不是雷达炮扫过去。传 -1 = 让炮塔自己按角度定。
+			await _turret.aim_to(_seat_point(side))
 	step_finished.emit(&"handoff")
 
 
@@ -548,10 +608,14 @@ func present_hp(side: int, hp: int) -> void:
 
 # ---------------------------------------------------------------- 开炮
 
-## 开炮：**凑近**看炮口 → 那一条灯亮出真假 → 开炮 → 命中 → 结果落账（熄灯 + 掉血）+ 停住。
-## 真假在开炮那一刻揭晓，结果在攻击动画收尾时落账 —— 不提前给答案，也不拖在动画后面。
+## 开炮：凑近看炮口 → **揭晓**（那一条灯亮出真假，停满 reveal_hold）→ 开炮 → 命中 → 落账。
 ##
-## 不再切 fire 机位：那台低机位画的是"凑到坦克前面"，那就用**凑身**到达（连续移动），
+## 五拍对齐 2D（REVEAL_T 0.28 / REVEAL_HOLD 3.0 / HIT_T 0.18 / DMG_T 0.45），
+## 另外多一条**只在玩家被过期弹打中**时才走的支路：
+##   黑屏（闭眼）→ 睁开 + 相机"噩梦醒来"一样抖 → 探身到计分板特写 → **这时才改数字**。
+## 换句话说：你掉的那一格，是在你看着那块板子的时候掉的，不是偷偷改的。
+##
+## 不切 fire 机位：原地转头 + 推近（fov 56 → 32）就算"凑到炮口跟前"。
 ## 炮口对着你的时候怼得更狠（fire_dolly_hit）—— 你要看清它对着谁。
 ##
 ## on_aim：炮口**已经指着目标**的那一拍回调一次（"别动。"就挂在这儿说，
@@ -559,38 +623,87 @@ func present_hp(side: int, hp: int) -> void:
 func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 		on_aim := Callable()) -> void:
 	step_started.emit(&"fire")
+	var live := suit == Rules.Suit.EXPIRED
+	var aimed_at_me := victim == Rules.PLAYER and actor != Rules.PLAYER
 	var lamp := -1
 	if _board != null:
 		lamp = _board.first_lit()
-	# 它打你 → 怼到脸上；你打它 → 只是凑近看热闹。
-	var aimed_at_me := victim == Rules.PLAYER and actor != Rules.PLAYER
-	await _look(fire_fov, fire_dolly_hit if aimed_at_me else fire_dolly, 0.0, -3.0, fire_move_t)
+	# ① 凑近：原地转头 + 推近。**和炮塔转向同时开始**（不 await 就是后台起跑），
+	#    不然一枪会凭空多等一秒多 —— 炮塔现在是按角度慢慢转的。
+	_face(_aim_point_for(victim), fire_fov,
+		fire_dolly_hit if aimed_at_me else fire_dolly, fire_move_t)
 	if _turret != null:
-		await _turret.aim_to(_aim_point_for(victim), aim_t)   # 真的转这么久，不再瞬移
+		await _turret.aim_to(_aim_point_for(victim))      # 时长按角度算（坦克转速）
 	else:
 		await _tick(aim_t)
+	await settle(0.0, 2.5)                                 # 等镜头也到齐
 	_cue(on_aim)
+	# ② 揭晓：那一条灯亮出真假 → **停满 reveal_hold，不许跳**。
 	if _board != null and lamp >= 0:
 		_board.lamp_on(lamp, suit)
-	await _tick(pulse_t)
+	await _tick(reveal_t)
+	print("[3d] 揭晓：%s · 停 %.1fs（不跳）" % ["过期" if live else "新鲜", reveal_hold])
+	await _tick(reveal_hold)
+	# ③ 开炮：实弹才有火光 + 后坐；空包只有机件松一下（2D 那边也是"空的"）。
 	if _turret != null:
-		_flash(true)
-		await _tick(0.08)
-		_flash(false)
-		await _turret.fire(anim)
+		if live:
+			_flash(true)
+			await _tick(flash_on_t)
+			_flash(false)
+			await _turret.fire(anim)
+		else:
+			await _turret.fire(anim, blank_kick)
 	else:
-		await _tick(hit_t)
+		await _tick(flash_on_t)
+	# ④ 命中：目标处炸开白环 + 震屏（2D 的 HIT_T）。
+	if _hud != null:
+		_hud.flash_hit(victim)
+	if _rig != null:
+		_rig.shake_impact()
 	await _tick(hit_t)
-	if _board != null:
-		if lamp >= 0:
-			_board.lamp_off(lamp)
-		_board.set_hp(victim, hp_after)
-	await _tick(dmg_t)
-	await _hold(result_hold)
+	if _board != null and lamp >= 0:
+		_board.lamp_off(lamp)
+	# ⑤ 落账。
+	if live and victim == Rules.PLAYER:
+		await _player_hit_beat(hp_after)
+	else:
+		_ledger(victim, hp_after)
+		await _tick(dmg_t)
+		await _hold(result_hold)
 	if _turret != null:
-		_turret.rest(0.35)
+		_turret.rest()          # 按角度慢慢松回零位（不是"啪"地弹回去）
 	await _sit(fire_move_t)
 	step_finished.emit(&"fire")
+
+
+## 玩家吃到过期弹的专属四段：黑屏 → 醒来（抖）→ 计分板特写 → **数字在这时才改**。
+func _player_hit_beat(hp_after: int) -> void:
+	print("[3d] 噩梦醒来 → 计分特写（数字在特写上才改）")
+	if _hud != null:
+		_hud.set_blackout(1.0, black_in)
+	await _tick(black_in + black_hold)
+	# 睁眼 + 抖：黑先散开，抖拖得更久，两件事叠在一起才是"从梦里爬出来"。
+	if _rig != null:
+		_rig.shake_wake()
+	if _hud != null:
+		_hud.set_blackout(0.0, black_out)
+	await _tick(black_out)
+	await _tick(maxf(wake_t - black_out, 0.0))
+	if _hud != null and _hud.blackout_alpha() > 0.0:
+		_hud.set_blackout(0.0, 0.0)      # 保险：画面绝不能留在黑里
+	# 计分板特写：探身过去看那两块数字（就是你手摆的 count 机位）。
+	if _dir != null:
+		await _dir.play(&"count")
+	_ledger(Rules.PLAYER, hp_after)
+	await _tick(count_hold)
+
+
+## 落账：写数字 + 让数字"被砸一下"（值由调用方算好，这里不判规则）。
+func _ledger(side: int, hp: int) -> void:
+	if _board == null:
+		return
+	_board.set_hp(side, hp)
+	_board.pop_hp(side)
 
 ## 炮口特效：开炮那一瞬间亮起，位置跟着炮管走。能量刻意给小 —— 8.0 会把整屋闪一下。
 func _flash(on: bool) -> void:

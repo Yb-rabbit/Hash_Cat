@@ -141,6 +141,11 @@ func _begin_round() -> void:
 		_cards.call("clear_all")
 	if _board != null:
 		_board.clear_lamps()
+	if _hud != null:
+		# 保险：换局绝不能带着黑屏 / 呼吸环进来（上一局的协程被代际号掐断了，
+		# 但屏幕状态不会自己复原）。
+		_hud.set_blackout(0.0, 0.0)
+		_hud.set_tank_hint(false)
 	print("[3d] 第 %d %s开始 · 血量上限 %d" % [
 		match_flow.round_index, match_flow.round_word(), match_flow.hp_max(),
 	])
@@ -244,6 +249,7 @@ func _after_placement() -> void:
 	if b.current == Rules.PLAYER:
 		await _present_turn()
 		_set_idle(true)
+		_hint_aim()                    # 隔一拍说「点车。」
 		if _auto:
 			_auto_player_turn()
 	else:
@@ -265,6 +271,7 @@ func _on_tank_pressed() -> void:
 	_focus_side = -1
 	if _hud != null:
 		_hud.arm(true)
+		_hud.set_tank_hint(false)      # 已经点过车了，车身上的呼吸环收掉
 		_say(&"pick_target")
 	if _turret != null:
 		_turret.hold_ready()               # 准备攻击：抬到待发角，然后**停住不动**
@@ -299,10 +306,25 @@ func _set_idle(cards_clickable: bool, do_rest := true) -> void:
 	_focus_side = -1
 	if _hud != null:
 		_hud.arm(false)
+		# 现在能点车 → 车身上出现呼吸环（零文字的可点提示）；不能点 → 收掉。
+		_hud.set_tank_hint(cards_clickable)
 	if _turret != null and do_rest:
-		_turret.rest(0.3)      # 平滑回零位（瞬移回零也是一次「诡异跳动」）
+		_turret.rest()         # 按角度慢慢回零位（瞬移 / 0.3 秒硬拉都是一次「诡异跳动」）
 	if _cards != null:
 		_cards.set("interactive", cards_clickable)
+
+
+## 交接演完先报「该你了。」，隔一拍再说「点车。」。
+##
+## 为什么要分开：两句挤在同一帧会互相顶掉（后一句直接替换前一句）；
+## 更要紧的是**提示必须在玩家动手之前出现** —— 以前那句「点车，再点环。」是
+## 点了车才说的，等于在事成之后才给说明书。
+func _hint_aim() -> void:
+	var gen := _gen
+	await _wait(1.2)
+	if gen != _gen or _armed or _busy or _dealing:
+		return
+	_say(&"aim_hint")
 
 
 ## 焦点锁定：**只有一件事驱动炮口 —— 鼠标指到哪个环上**。
@@ -407,6 +429,7 @@ func _after_shot(res: Dictionary) -> void:
 	if b.current == Rules.PLAYER:
 		await _present_turn()      # 换手：回座位 + 铃 + 台词
 		_set_idle(true)
+		_hint_aim()
 		if _auto:
 			_auto_player_turn()
 	else:
@@ -494,6 +517,7 @@ func _ai_turn() -> void:
 		return
 	await _present_turn()
 	_set_idle(true)
+	_hint_aim()
 	if _auto:
 		_auto_player_turn()
 
