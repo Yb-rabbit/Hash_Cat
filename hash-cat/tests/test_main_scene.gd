@@ -523,12 +523,30 @@ func _run() -> void:
 	await process_frame
 	_check(g.ui.overlay_visible() and g.ui._overlay_title.text.contains("赢了"), "通关遮罩与标题正确")
 
-	# 再来一场 → 输一局即失败
+	# 再来一场 → 第 1 局输了 = **被救回来**（原版除颤器还有电），不是判负
 	g._on_overlay_pressed()
 	await process_frame
 	_check(g.match_flow.round_index == 1 and not g.match_flow.over, "再来一场：回到第 1 局")
 	g.match_flow.on_round_ended({"winner": Rules.AI, "hp": [0, 2], "hp_max": 2})
-	_check(g.match_flow.over and g.match_flow.failed, "输一局 → 整场失败")
+	_check(g.match_flow.revived and not g.match_flow.over, "第 1 局输掉：被救回来，不判负")
+	g._show_round_overlay()
+	await process_frame
+	_check(g.ui._overlay_title.text.contains("被救回来"), "救回遮罩标题正确")
+	g._on_overlay_pressed()
+	await process_frame
+	_check(g.match_flow.round_index == 1 and not g.match_flow.revived, "重打第 1 局：局号不动")
+	# 一路赢到第 3 局，第 3 局输掉才是真死
+	g.match_flow.on_round_ended({"winner": Rules.PLAYER, "hp": [2, 0], "hp_max": 2})
+	g._on_overlay_pressed()
+	await process_frame
+	_check(g.match_flow.round_index == 2 and g.match_flow.hp_max() == 4, "赢下第 1 局 → 第 2 局")
+	g.match_flow.on_round_ended({"winner": Rules.PLAYER, "hp": [4, 0], "hp_max": 4})
+	g._on_overlay_pressed()
+	await process_frame
+	_check(g.match_flow.round_index == 3 and g.match_flow.hp_max() == 6, "赢下第 2 局 → 第 3 局")
+	g.match_flow.on_round_ended({"winner": Rules.AI, "hp": [0, 6], "hp_max": 6})
+	_check(g.match_flow.over and g.match_flow.failed and not g.match_flow.revived,
+		"第 3 局输 → 整场失败（缆线已断）")
 	g._show_round_overlay()
 	await process_frame
 	_check(g.ui._overlay_title.text.contains("哈尽了"), "失败遮罩标题正确")

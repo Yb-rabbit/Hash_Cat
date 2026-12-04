@@ -365,6 +365,10 @@ func _after_skips(res: Dictionary) -> void:
 		ui.show_notice("%s 被黄油围住，这一回合没了。" % Rules.side_name(side))
 		await _pause(PAUSE_READ)
 
+## 局终遮罩。三种局面三种说法，**一个比分都不写**（原版没有「几局几胜」那一套）：
+##   被救回来（经典第 1、2 局输）→ 重打这一局；
+##   真死 / 通关               → 结算，从头来；
+##   中途赢了                 → 预告下一局的生命上限。
 func _show_round_overlay() -> void:
 	var b := match_flow.battle
 	var player_won: bool = int(b.hp[Rules.AI]) <= 0
@@ -374,41 +378,39 @@ func _show_round_overlay() -> void:
 	var body := ""
 	var button := "下一%s" % word
 
-	if match_flow.over:
+	if match_flow.revived:
+		title = "被救回来了"
+		body = "第 %d %s输了，但线上还有电。\n对面那只把电极按回你胸口 —— 这一%s，从头再来。" % [
+			match_flow.round_index, word, word,
+		]
+		button = "重打这一%s" % word
+	elif match_flow.over:
 		if match_flow.cleared:
 			title = "终局：你赢了"
-			body = "三局全胜，%d : %d。\n对面那只把爪子收了回去。" % [
-				int(match_flow.score[0]), int(match_flow.score[1]),
-			]
+			body = "三局全胜。\n对面那只把爪子收了回去。"
 		elif endless:
 			title = "终局：哈尽了"
-			body = "撑到第 %d 轮（%d : %d）。\n它把你的杯子又续满了。" % [
-				match_flow.round_index, int(match_flow.score[0]), int(match_flow.score[1]),
-			]
+			body = "撑到第 %d 轮。\n它把你的杯子又续满了。" % match_flow.round_index
 		else:
 			title = "终局：哈尽了"
-			body = "第 %d 局失手，整场判负（%d : %d）。\n必须三局全胜才算通关。" % [
-				match_flow.round_index, int(match_flow.score[0]), int(match_flow.score[1]),
+			body = "第 %d %s，缆线已经断了。\n再来一场，从第 1 %s重新开始。" % [
+				match_flow.round_index, word, word,
 			]
 		button = "再来一场"
 	else:
 		title = ("这一%s你赢了" if player_won else "这一%s对面赢了") % word
 		var preview: int = match_flow.next_hp_preview()
 		if preview > 0:
-			body = "比分 %d : %d\n下一%s生命上限 %d，道具清空重抽。" % [
-				int(match_flow.score[0]), int(match_flow.score[1]), word, preview,
-			]
+			body = "下一%s生命上限 %d，道具清空重抽。" % [word, preview]
 		else:
-			body = "比分 %d : %d\n下一%s血量由走势决定，继续。" % [
-				int(match_flow.score[0]), int(match_flow.score[1]), word,
-			]
+			body = "下一%s血量由走势决定，继续。" % word
 
 	ui.show_overlay(title, body, button)
 	ui.push_log("第 %d %s %s" % [
 		match_flow.round_index, match_flow.round_word(), "你赢" if player_won else "猫赢",
 	])
-	print("[flow] 局结束：%s | 比分 %d:%d | 终局=%s" % [
-		title, int(match_flow.score[0]), int(match_flow.score[1]), str(match_flow.over),
+	print("[flow] 局结束：%s | 救回=%s | 终局=%s" % [
+		title, str(match_flow.revived), str(match_flow.over),
 	])
 
 func _on_overlay_pressed() -> void:
@@ -421,6 +423,7 @@ func _on_overlay_pressed() -> void:
 	ui.clear_item_marks()                 # 换局：上一局身上的用牌记号别带到这一局
 	ui.set_player_emotion("cold")
 	ui.cat_ai.set_emotion("cold")
+	var was_revived := match_flow.revived   # 被救回来 = 重打同一局，说法不一样
 	if match_flow.over:
 		match_flow.start_match()
 		ui.clear_log()
@@ -432,10 +435,12 @@ func _on_overlay_pressed() -> void:
 	if gen != _gen:
 		return
 	_busy = false
-	ui.show_notice("第 %d %s开始：双方 %d 点生命。" % [
+	ui.show_notice(("第 %d %s重新开始：双方 %d 点生命。" if was_revived
+		else "第 %d %s开始：双方 %d 点生命。") % [
 		match_flow.round_index, match_flow.round_word(), match_flow.hp_max(),
 	])
-	ui.push_log("第 %d %s · 双方 %d 点生命" % [
+	ui.push_log(("第 %d %s重新开始 · 双方 %d 点生命" if was_revived
+		else "第 %d %s · 双方 %d 点生命") % [
 		match_flow.round_index, match_flow.round_word(), match_flow.hp_max(),
 	])
 

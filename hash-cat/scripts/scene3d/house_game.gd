@@ -48,6 +48,9 @@ var _clock := 0.0               ## 演出时钟（秒，跟着 delta 走；打�
 var _ring_logged := false       ## 目标环屏幕坐标只打印一次（冒烟日志别刷屏）
 var _turn_side := -99           ## 上一次「换手」是谁的回合：换手才演 handoff
 var _focus_side := -1           ## 炮口现在锁在哪个环上（-1 = 没锁：等于 HouseHud.TARGET_NONE）
+var _awaiting_overlay := false  ## 结算幕摆着、等玩家点按钮（这时不吃别的输入）
+var _auto_restarts := 0         ## --auto3d：结算幕自动点过一次就够了（别无限循环）
+var rounds_started := 0         ## 已经开过几局（自检 / 冒烟靠它等「这一局开完了」）
 
 
 
@@ -70,6 +73,7 @@ func _ready() -> void:
 		_hud.tank_pressed.connect(_on_tank_pressed)
 		_hud.target_pressed.connect(_on_target_pressed)
 		_hud.targeting_canceled.connect(_on_target_canceled)
+		_hud.overlay_pressed.connect(_on_overlay_pressed)
 	if _cards != null:
 		if _cards.has_signal("card_placed"):
 			_cards.connect("card_placed", _on_card_placed)
@@ -132,7 +136,12 @@ func _await_entry() -> void:
 	_begin_round()
 
 
-func _begin_round() -> void:
+## 一幕的开局。replay = 这一局是被救回来、重打同一局（局号不动、血量已经归位）。
+##
+## 顺序（就是玩家看到的顺序）：
+##   板子归 "-" / 上局数字 → 猫一句 → **探身看计分机**（"-" → 局号 → 血量 0→X）
+##   → 一句台词 → 装填（灯 + 弹药盒）→ 发牌
+func _begin_round(replay := false) -> void:
 	var b := _battle()
 	if b == null:
 		return
@@ -142,25 +151,40 @@ func _begin_round() -> void:
 	if _board != null:
 		_board.clear_lamps()
 	if _hud != null:
-		# 保险：换局绝不能带着黑屏 / 呼吸环进来（上一局的协程被代际号掐断了，
+		# 保险：换局绝不能带着黑屏 / 提示环进来（上一局的协程被代际号掐断了，
 		# 但屏幕状态不会自己复原）。
 		_hud.set_blackout(0.0, 0.0)
 		_hud.set_tank_hint(false)
-	print("[3d] 第 %d %s开始 · 血量上限 %d" % [
-		match_flow.round_index, match_flow.round_word(), match_flow.hp_max(),
+		_hud.clear_info()
+	if not replay and _board != null and match_flow.round_index <= 1:
+		# 一场的第一局：板子从 "-" 起（换到第 2/3 局时留着上一个数字，直接翻成本局）
+		_board.set_round(HouseScoreboard.ROUND_EMPTY)
+	print("[3d] 第 %d %s%s · 血量上限 %d" % [
+		match_flow.round_index, match_flow.round_word(),
+		"（被救回来，重打）" if replay else "开始", match_flow.hp_max(),
 	])
+	if replay:
+		await _say_wait(&"revived")
+		await _play_load()
+		rounds_started += 1
+		_deal()
+		return
+	if _pres != null:
+		await _pres.present_round_start(match_flow.round_index, match_flow.hp_max())
 	await _say_wait(&"round", [match_flow.round_index])
-	await _play_load()
+	await _play_load(false, true)
+	rounds_started += 1
 	_deal()
 
 
 ## 装填演出：数量 → 新鲜/过期 → 洗牌黄 → 落位。数字（发数）由 Battle 给。
 ## short = 换弹匣（一局中间那几次），停得短一点。
+## from_board = 上一拍已经把镜头挪到计分机了（开局初始化），别再播一次 count。
 ##
 ## 台词的顺序是**先起镜头、再等它到位才开口**：
 ## 以前是先 say 再 present_load，于是「装填。N 发。」整句都是在镜头往计分机滑的路上
 ## 打出来的 —— 字钉在屏幕上、背景在动，读起来像字粘在画面上一起飘。
-func _play_load(short := false) -> void:
+func _play_load(short := false, from_board := false) -> void:
 	var gen := _gen
 	var b := _battle()
 	if b == null or _pres == null:
@@ -169,20 +193,36 @@ func _play_load(short := false) -> void:
 	var info := b.stage_info()
 	var t0 := _clock
 	var total := int(info.get("total", 0))
+	var fresh := int(info.get("fresh", 0))
+	var expired := int(info.get("expired", 0))
 	print("[3d] 装填%s：%d 发（新鲜 %d / 过期 %d）" % [
-		"（换弹）" if short else "", total,
-		int(info.get("fresh", 0)), int(info.get("expired", 0)),
+		"（换弹）" if short else "", total, fresh, expired,
 	])
+	_update_info()            # 信息卡先亮（下面镜头一推到盒子上，它已经在了）
 	await _cut_line(0.8)      # 「过期。掉一格。」这种结果字，先让玩家看清再切
 	t0 = _clock               # 计时从运镜真的开始算（不含"等字看完"）
 	# 台词挂在「镜头探到计分机、停稳」那个回调上 —— 在函数开头就喊的话，
 	# 整句都是打在滑动的画面上的（字钉在屏幕上、背景在动 = 看着像字在飘）。
-	await _pres.present_load(total, int(info.get("fresh", 0)),
-		int(info.get("expired", 0)), short,
-		func() -> void: _say(&"reload", [total]))
+	await _pres.present_load(total, fresh, expired, short,
+		func() -> void: _say(&"reload", [total, fresh, expired]), from_board)
 	if gen != _gen:
 		return
 	print("[3d] 幕=装填 用时=%.2fs" % (_clock - t0))
+
+
+## 左上角信息卡：局号 + 本局上限 / 本次配比 / 掉血规则（规则层给数，这里只排版）。
+func _update_info() -> void:
+	var b := _battle()
+	if _hud == null or b == null or match_flow == null:
+		return
+	var info := b.stage_info()
+	_hud.set_info(
+		"第 %d %s · 生命 %d" % [
+			match_flow.round_index, match_flow.round_word(), match_flow.hp_max(),
+		],
+		"枪膛 %d 发 · 新鲜 %d / 过期 %d" % [
+			int(info.get("total", 0)), int(info.get("fresh", 0)), int(info.get("expired", 0)),
+		])
 
 
 # ---------------------------------------------------------------- 幕 3：发牌 / 摆放
@@ -524,35 +564,125 @@ func _ai_turn() -> void:
 
 # ---------------------------------------------------------------- 结算
 
+## 一局结束 —— 三支，别混：
+##   ① 被救回来（经典第 1、2 局输）：黑屏 → 醒来 → 板子血量归位 → **重打这一局**
+##   ② 整场结束 → 结算幕（无尽不摆幕，直接回起点）
+##   ③ 还有下一局 → 换局
 func _round_over() -> void:
 	var b := _battle()
 	if b == null:
 		return
 	_busy = true
 	_set_idle(false)
+	if _hud != null:
+		_hud.set_tank_hint(false)
 	var player_won: bool = int(b.hp[Rules.AI]) <= 0
-	print("[3d] 第 %d %s结束：%s · 比分 %d : %d" % [
-		match_flow.round_index, match_flow.round_word(), ("你赢" if player_won else "它赢"),
-		int(match_flow.score[0]), int(match_flow.score[1]),
+	print("[3d] 第 %d %s结束：%s" % [
+		match_flow.round_index, match_flow.round_word(), "你赢" if player_won else "它赢",
 	])
 	await _say_wait(&"win" if player_won else &"lose")
 	if stop_after_round:
 		return
 	await _wait(round_pause)
-	if match_flow.over:
-		print("[3d] 整场结束：%s" % ("通关" if match_flow.cleared else "判负"))
+	if match_flow.revived:
+		print("[3d] 被救回来：重打第 %d %s" % [
+			match_flow.round_index, match_flow.round_word(),
+		])
 		if _pres != null:
-			print("[3d] 相机：%s" % _pres.camera_stats())
+			await _pres.present_revive(match_flow.hp_max())
+		if not match_flow.next_round():
+			return
+		_advance_round()
+		_begin_round(true)
+		return
+	if match_flow.over:
+		await _end_overlay()
 		return
 	if not match_flow.next_round():
 		return
-	# 换局：代际号 +1 —— 上一局还挂着的协程看到它不一致就自己退出了。
+	_advance_round()
+	_begin_round()
+
+
+## 代际号 +1、清屏、放行 —— 旧协程看到 gen 不一致就自己退出了。
+func _advance_round() -> void:
 	_gen += 1
 	_busy = false
 	_armed = false
+	_focus_side = -1
 	if _hud != null:
 		_hud.clear()
+		_hud.clear_info()
+
+
+## 整场结算。**一个比分都不写，也不提「几局几胜」** —— 原版没有那一套：
+##   通关（经典三局全胜）→ 「终局：你赢了」+ 再来一场
+##   真死（经典第 3 局输）→ 「哈尽了」+ 再来一场
+##   无尽输             → **不摆幕**：黑一下、板子归 "-"、直接第 1 轮
+##                        （原版输了 restart completely，看起来什么都没发生）
+func _end_overlay() -> void:
+	if _pres != null:
+		print("[3d] 相机：%s" % _pres.camera_stats())
+	if _hud != null:
+		_hud.clear_info()
+	if match_flow.rules.rounds < 0:
+		print("[3d] 整场结束（无尽输）：回到起点，不摆结算幕")
+		await _wait(0.8)
+		if _hud != null:
+			_hud.set_blackout(1.0, 0.35)
+		await _wait(0.6)
+		_reset_match()
+		if _hud != null:
+			_hud.set_blackout(0.0, 0.5)
+		await _wait(0.25)
+		_busy = false
+		_begin_round()
+		return
+	print("[3d] 整场结束：%s" % ("通关" if match_flow.cleared else "判负"))
+	var title := "终局：你赢了" if match_flow.cleared else "哈尽了"
+	var body := "三局全胜。\n对面那只把爪子收了回去。"
+	if not match_flow.cleared:
+		body = "第 %d 局，缆线已经断了。\n再来一场，从第 1 局重新开始。" % match_flow.round_index
+	if _hud != null:
+		_hud.show_overlay(title, body, "再来一场")
+		_awaiting_overlay = true
+	if _auto and _auto_restarts < 1:
+		_auto_restarts += 1
+		await _wait(0.6)
+		print("[3d] --auto3d：自动点一次「再来一场」（验证按钮那条路）")
+		_on_overlay_pressed()
+
+
+## 结算幕的按钮：整场归零，从第 1 局重开。**没按钮就不往下走**（不吃乱点）。
+func _on_overlay_pressed() -> void:
+	if not _awaiting_overlay:
+		return
+	_awaiting_overlay = false
+	if _hud != null:
+		_hud.hide_overlay()
+	_gen += 1
+	_reset_match()
+	_busy = false
+	_armed = false
+	_focus_side = -1
+	_turn_side = -99
+	if _hud != null:
+		_hud.clear()
+		_hud.set_tank_hint(false)
+	await _wait(0.2)
 	_begin_round()
+
+
+## 一场归零：MatchFlow 重开 + 计分机回到「- / 0 / 0」（灯全黑、铃都不亮）。
+func _reset_match() -> void:
+	match_flow.start_match()
+	_bind()
+	if _board != null:
+		_board.clear_lamps()
+		_board.set_turn(-1)
+		_board.set_round(HouseScoreboard.ROUND_EMPTY)
+		_board.set_hp(Rules.PLAYER, 0)
+		_board.set_hp(Rules.AI, 0)
 
 
 # ---------------------------------------------------------------- 自动（headless 冒烟）

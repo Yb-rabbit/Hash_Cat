@@ -26,8 +26,9 @@ const LINES := {
 	&"entry":       "来了。坐。",          # 推门进来、定格那一下
 	&"contract":    "签了，就坐下。",      # 生死状（猫把纸推过来）
 	&"round":       "第 %d 轮。",          # 计分机数字滚稳之后（%d = 轮次）
-	&"reload":      "装填。%d 发。",       # 装填开始（%d = 本阶段发数）
-	&"aim_hint":    "点车。",              # **点之前**就说的那半句（车身上同时有呼吸环）
+	&"reload":      "装填。%d 发 —— %d 新鲜、%d 过期。过期打中谁，谁掉一格。",
+	&"revived":     "电还有。这局重开。",  # 被救回来（经典第 1、2 局）
+	&"aim_hint":    "点车。",              # **点之前**就说的那半句（鼠标指到车上有十字）
 	&"pick_target": "再点环。",            # 点了坦克之后（环亮着，等玩家指环）
 	&"your_turn":   "该你了。",            # 你那一侧的铃亮
 	&"ai_turn":     "该我了。",            # 它那一侧的铃亮
@@ -38,6 +39,9 @@ const LINES := {
 	&"lose":        "这局我的。坐下。",    # 这一局你输
 }
 
+## 信息卡第三行：这一条永远不变，变了就是规则变了、该去改 2D。
+const INFO_RULE := "过期打中谁，谁掉一格"
+
 ## 台词播完（自动淡出 / 被点掉都算）。
 signal line_finished
 ## 鼠标点了坦克（说明玩家要开炮了 → house_game 打开目标环）。
@@ -46,6 +50,8 @@ signal tank_pressed
 signal target_pressed(target: int)
 ## 环被取消（点环外 / 右键）。
 signal targeting_canceled
+## 遮罩上的按钮被点了（整场结算 → 再来一场）。
+signal overlay_pressed
 
 const TARGET_NONE := -1
 
@@ -97,13 +103,27 @@ const TARGET_NONE := -1
 ## 可点半径（米，按屏幕投影换算成像素；够大点不着、够小点不着）。
 @export_range(0.03, 0.5, 0.01) var tank_radius := 0.13
 
-@export_group("可点提示（坦克身上那个呼吸环）")
-## 「现在能点车」的提示环：半径是坦克可点半径的几倍。
-@export_range(1.0, 4.0, 0.05) var hint_reach := 1.85
-## 呼吸一个来回多少秒。
-@export_range(0.4, 5.0, 0.05) var hint_period := 1.7
-## 提示环的颜色（亮度自己会呼吸，别填成实心白）。
-@export var hint_color := Color(0.92, 0.82, 0.58, 0.62)
+@export_group("可点提示（车身上的十字）")
+## 鼠标指到车身上时画的那个十字的半臂长（像素）。
+@export_range(2.0, 24.0, 0.5) var hint_cross := 8.0
+## 十字的颜色。
+@export var hint_color := Color(0.92, 0.82, 0.58, 0.9)
+
+@export_group("信息卡（顶栏三行）")
+## 打开 = 屏幕左上角常驻三行：局号 + 本局上限 / 本次配比 / 掉血规则。
+@export var info_enabled := true
+## 离屏幕左边 / 上边多远。
+@export var info_left := 26.0
+@export var info_top := 24.0
+@export var info_fade := 0.22
+
+@export_group("遮罩（终局 / 被救回来）")
+## 压暗层的颜色 / 面板底色 / 边框。
+@export var overlay_dim := Color(0.02, 0.03, 0.04, 0.74)
+@export var overlay_bg := Color(0.07, 0.08, 0.10, 0.97)
+@export var overlay_border := Color(0.92, 0.72, 0.30, 0.85)
+## 面板尺寸（像素）。
+@export var overlay_size := Vector2(560, 268)
 
 @export_group("命中 / 黑屏")
 ## 命中那一拍：目标处白环炸开用多久（秒）/ 炸到几倍大。
@@ -130,11 +150,20 @@ var _focus := TARGET_NONE        ## 锁上焦点的那个环（画脉冲用）
 var _arm_t := 1.0                ## 入场动画进度 0→1（1.9× 收回 1.0×）
 var _focus_t := 1.0              ## 锁定脉冲进度 0→1
 var _tween: Tween = null
-var _hint_on := false            ## 「现在能点车」的呼吸环开着吗
-var _hint_t := 0.0               ## 呼吸相位（秒）
+var _hint_on := false            ## 「现在能点车」的提示开着吗（只有鼠标真指到车上才画十字）
+var _hint_t := 0.0               ## 提示相位（秒）—— 只用来让十字轻轻起伏
+var _cursor: int = -1            ## 上一次设的鼠标形状（Input.CursorShape；和 house_cards 不抢）
 var _fx_side := TARGET_NONE      ## 命中白环炸在哪一侧
 var _fx_t := 1.0                 ## 白环进度 0→1（1 = 已经放完）
 var _black_tw: Tween = null
+var _info_bar: PanelContainer = null   ## 左上角信息卡（容器面板：板子跟着字长）
+var _info: Label = null
+var _info_tw: Tween = null
+var _overlay: Control = null     ## 终局 / 被救回来遮罩
+var _overlay_title: Label = null
+var _overlay_body: Label = null
+var _overlay_btn: Button = null
+var _overlay_on := false
 
 
 ## 画环 + 收鼠标的那个满屏 Control（CanvasLayer 自己不能 _draw，借它一手）。
@@ -207,6 +236,110 @@ func _build() -> void:
 	_black.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_black.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_black)
+
+	_build_info()
+	_build_overlay()
+
+
+## 左上角信息卡：三行、不吃鼠标。装填时亮起来，局终收走。
+## 用 PanelContainer 让板子自己跟着字长（写死宽高的 Panel 一旦换文案就露馅）。
+func _build_info() -> void:
+	_info_bar = PanelContainer.new()
+	_info_bar.name = "InfoCard"
+	_info_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_bar.add_theme_stylebox_override("panel", _flat(
+		Color(0.05, 0.06, 0.08, 0.55), Color(0.92, 0.72, 0.30, 0.30), 1, 6))
+	_info_bar.position = Vector2(info_left, info_top)
+	_info_bar.visible = false
+	add_child(_info_bar)
+
+	var m := MarginContainer.new()
+	m.name = "Pad"
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.add_theme_constant_override("margin_left", 12)
+	m.add_theme_constant_override("margin_right", 14)
+	m.add_theme_constant_override("margin_top", 8)
+	m.add_theme_constant_override("margin_bottom", 9)
+	_info_bar.add_child(m)
+
+	_info = Label.new()
+	_info.name = "Info"
+	_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_info.custom_minimum_size = Vector2(300, 0)
+	_info.add_theme_font_size_override("font_size", 16)
+	_info.add_theme_color_override("font_color", Color(0.92, 0.90, 0.84))
+	_info.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
+	_info.add_theme_constant_override("outline_size", 4)
+	m.add_child(_info)
+
+
+## 遮罩：全屏压暗 + 一块面板 + 一个按钮。**只有按钮吃点击**，
+## 所以遮罩出现时点别处等于没点（不会误开炮、不会漏给散牌）。
+func _build_overlay() -> void:
+	_overlay = Control.new()
+	_overlay.name = "Overlay"
+	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_overlay.visible = false
+	add_child(_overlay)
+
+	var dim := ColorRect.new()
+	dim.name = "Dim"
+	dim.color = overlay_dim
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_overlay.add_child(dim)
+
+	var panel := Panel.new()
+	panel.name = "Panel"
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _flat(overlay_bg, overlay_border, 2, 10))
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -overlay_size.x * 0.5
+	panel.offset_right = overlay_size.x * 0.5
+	panel.offset_top = -overlay_size.y * 0.5
+	panel.offset_bottom = overlay_size.y * 0.5
+	_overlay.add_child(panel)
+
+	var vb := VBoxContainer.new()
+	vb.name = "Lines"
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vb.offset_left = 26.0
+	vb.offset_right = -26.0
+	vb.offset_top = 24.0
+	vb.offset_bottom = -22.0
+	vb.add_theme_constant_override("separation", 14)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	panel.add_child(vb)
+
+	_overlay_title = Label.new()
+	_overlay_title.name = "Title"
+	_overlay_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_overlay_title.add_theme_font_size_override("font_size", 30)
+	_overlay_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.62))
+	vb.add_child(_overlay_title)
+
+	_overlay_body = Label.new()
+	_overlay_body.name = "Body"
+	_overlay_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_overlay_body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_overlay_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_overlay_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_overlay_body.add_theme_font_size_override("font_size", 19)
+	_overlay_body.add_theme_color_override("font_color", Color(0.92, 0.90, 0.86))
+	vb.add_child(_overlay_body)
+
+	_overlay_btn = Button.new()
+	_overlay_btn.name = "Again"
+	_overlay_btn.add_theme_font_size_override("font_size", 20)
+	_overlay_btn.custom_minimum_size = Vector2(0, 46)
+	_overlay_btn.focus_mode = Control.FOCUS_ALL
+	_overlay_btn.pressed.connect(_on_overlay_button)
+	vb.add_child(_overlay_btn)
 
 
 ## 一个扁平的 StyleBox（和 battle_ui.gd 的 _flat 一个路子）。
@@ -320,6 +453,7 @@ func _process(delta: float) -> void:
 	_tick_line(delta)
 	_tick_rings(delta)
 	_tick_fx(delta)
+	_tick_cursor()
 
 
 ## 提示环的呼吸 / 命中白环的扩散 —— 都**不受 armed 影响**（环收掉了它们也可能还在放）。
@@ -498,7 +632,9 @@ func aim_point(side: int) -> Vector3:
 
 # ---------------------------------------------------------------- 提示 / 命中 / 黑屏
 
-## 打开 / 关掉「现在能点车」的呼吸环。**零文字** —— 3D 场景里一个字都不加。
+## 打开 / 关掉「现在能点车」的提示。**零文字** —— 3D 场景里一个字都不加。
+## 注意：打开 ≠ 屏幕上立刻有圈。只有鼠标**真的指到车身上**才画那个十字
+## （以前是一圈常亮的呼吸环，自己在那儿动，难看还抢目标环的戏）。
 func set_tank_hint(on: bool) -> void:
 	if _hint_on == on:
 		return
@@ -513,20 +649,48 @@ func tank_hint_on() -> bool:
 	return _hint_on
 
 
-## 坦克身上那个呼吸环：一圈慢慢亮起来又暗下去的细环。
+## 鼠标现在是不是指在车身上（可点范围内）。
+func hovering_tank() -> bool:
+	if not _hint_on or _armed or _overlay_on:
+		return false
+	return in_tank(get_viewport().get_mouse_position())
+
+
+## 「现在能点车」的提示：**鼠标指到车上**才在车身上画一个小十字。
 ## armed 之后立刻不画（目标环已经出来了，再指车就是多余）。
 func paint_tank_hint(c: Control) -> void:
-	if not _hint_on or _armed:
+	if not hovering_tank():
 		return
 	var t := tank_screen()
 	var r := float(t["radius"])
 	if r <= 0.0:
 		return
 	var p: Vector2 = t["pos"]
-	var w := 0.5 + 0.5 * sin(TAU * _hint_t / maxf(hint_period, 0.1))
+	# 轻轻起伏（0.9~1.1），有个"活着"的感觉，但不许自己乱动。
+	var w := 0.5 + 0.5 * sin(TAU * _hint_t / 1.1)
+	var arm_len := hint_cross * (0.92 + 0.18 * w)
 	var col := hint_color
-	col.a *= 0.35 + 0.65 * w
-	c.draw_arc(p, r * hint_reach * (1.0 + 0.05 * w), 0.0, TAU, 48, col, 1.4, true)
+	col.a *= 0.65 + 0.35 * w
+	c.draw_line(p - Vector2(arm_len, 0.0), p + Vector2(arm_len, 0.0), col, 1.6, true)
+	c.draw_line(p - Vector2(0.0, arm_len), p + Vector2(0.0, arm_len), col, 1.6, true)
+	c.draw_arc(p, maxf(arm_len * 0.62, 3.0), 0.0, TAU, 24, col, 1.0, true)
+
+
+## 鼠标形状：指到车上是手、指到环上是手，其它是箭头。只在变化时才设，
+## 免得每帧跟别处抢默认光标。
+## 注意枚举是 Input.CursorShape（不是 Control.CursorShape）：set_default_cursor_shape 只收前者。
+func _tick_cursor() -> void:
+	var mouse := get_viewport().get_mouse_position()
+	var want: Input.CursorShape = Input.CURSOR_ARROW
+	if _overlay_on:
+		want = Input.CURSOR_ARROW
+	elif _armed:
+		want = Input.CURSOR_POINTING_HAND if ring_target_at(mouse) != TARGET_NONE else Input.CURSOR_ARROW
+	elif hovering_tank():
+		want = Input.CURSOR_POINTING_HAND
+	if want != _cursor:
+		_cursor = want
+		Input.set_default_cursor_shape(want)
 
 
 ## 命中：在被打的那一侧炸开一个白环。
@@ -572,10 +736,86 @@ func blackout_alpha() -> float:
 	return 0.0 if _black == null else _black.color.a
 
 
+# ---------------------------------------------------------------- 信息卡
+
+## 写信息卡（三行）：局号 / 本次装填配比 / 掉血规则。
+## 前两行是「本局事实」（规则层给的），第三行是常量 —— 不看计分板也知道打中谁掉血。
+func set_info(round_text: String, ammo_text: String) -> void:
+	if not info_enabled or _info == null or _info_bar == null:
+		return
+	_info.text = "%s\n%s\n%s" % [round_text, ammo_text, INFO_RULE]
+	if _info_bar.visible:
+		return                                   # 已经亮着：换字就行，不用再淡入一次
+	_info_bar.visible = true
+	if _info_tw != null and _info_tw.is_valid():
+		_info_tw.kill()
+	_info_bar.modulate = Color(1, 1, 1, 0)
+	_info_tw = create_tween()
+	_info_tw.tween_property(_info_bar, "modulate", Color(1, 1, 1, 1), maxf(info_fade, 0.01))
+
+
+## 局终 / 结算：把信息卡收走（下一局重新写）。
+func clear_info() -> void:
+	if _info_tw != null and _info_tw.is_valid():
+		_info_tw.kill()
+	if _info_bar != null:
+		_info_bar.visible = false
+	if _info != null:
+		_info.text = ""
+
+
+## 信息卡现在写的什么（自检 / 冒烟断言用；没显示就是空串）。
+func info_text() -> String:
+	if _info == null or _info_bar == null or not _info_bar.visible:
+		return ""
+	return _info.text
+
+
+# ---------------------------------------------------------------- 遮罩
+
+## 终局 / 被救回来的遮罩。**只有按钮吃点击**：点别处等于没点。
+func show_overlay(title: String, body: String, button: String) -> void:
+	if _overlay == null:
+		return
+	_overlay_title.text = title
+	_overlay_body.text = body
+	_overlay_btn.text = button
+	_overlay_on = true
+	arm(false)
+	set_tank_hint(false)
+	_overlay.visible = true
+	_overlay.modulate = Color(1, 1, 1, 0)
+	var tw := create_tween()
+	tw.tween_property(_overlay, "modulate", Color(1, 1, 1, 1), 0.18)
+	_overlay_btn.grab_focus()
+	if _root != null:
+		_root.queue_redraw()
+
+
+func hide_overlay() -> void:
+	_overlay_on = false
+	if _overlay != null:
+		_overlay.visible = false
+	if _overlay_btn != null and _overlay_btn.has_focus():
+		_overlay_btn.release_focus()
+
+
+func overlay_visible() -> bool:
+	return _overlay_on
+
+
+func _on_overlay_button() -> void:
+	if not _overlay_on:
+		return
+	overlay_pressed.emit()
+
+
 # ---------------------------------------------------------------- 鼠标
 
 ## 只在 _gui_input 里被 HudRoot 调：认领这一下点击（认领了就 accept）。
 func handle_click(event: InputEvent, c: Control) -> void:
+	if _overlay_on:
+		return                       # 遮罩自己吃点击：只有它的按钮算数
 	if not (event is InputEventMouseButton):
 		return
 	var mb := event as InputEventMouseButton

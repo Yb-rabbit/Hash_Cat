@@ -721,7 +721,7 @@ func _test_tell() -> void:
 # ---------------------------------------------------------------- 三局全胜
 
 func _test_match_flow() -> void:
-	print("[三局全胜 / 输一局即失败]")
+	print("[三局全胜 / 前两局救回 · 第 3 局才真死]")
 	var gen := RandomNumberGenerator.new()
 	gen.seed = 91
 	var flow := MatchFlow.new(gen)
@@ -741,9 +741,28 @@ func _test_match_flow() -> void:
 	flow.start_match()
 	flow.on_round_ended({"winner": Rules.PLAYER, "hp": [2, 0], "hp_max": 2})
 	flow.next_round()
+	# 经典第 1、2 局输掉 = 被救回来（原版除颤器还有电），整场不结束、局分也不记。
 	flow.on_round_ended({"winner": Rules.AI, "hp": [0, 4], "hp_max": 4})
-	_check(flow.over and flow.failed and not flow.cleared, "输掉任意一局：整场立刻失败")
+	_check(flow.revived and not flow.over and not flow.failed, "第 2 局输掉：被救回来，整场不结束")
+	_check(flow.can_revive(), "第 2 局仍然「救得回来」（经典前两局）")
+	_check(int(flow.score[Rules.AI]) == 0, "被救回来的那一局不记局分")
+	_check(flow.next_round() and flow.round_index == 2 and not flow.revived, "重打第 2 局：局号不动")
+	_check(flow.battle != null and flow.battle.hp_max == 4, "重打第 2 局：生命上限还是 4")
+	# 第 3 局输掉 = 真死（缆线已断）：结算，从头来。
+	flow.on_round_ended({"winner": Rules.PLAYER, "hp": [4, 0], "hp_max": 4})
+	flow.next_round()
+	_check(flow.round_index == 3, "进入第 3 局")
+	flow.on_round_ended({"winner": Rules.AI, "hp": [0, 6], "hp_max": 6})
+	_check(flow.over and flow.failed and not flow.cleared and not flow.revived, "第 3 局输掉：整场失败")
 	_check(flow.next_round() == false, "失败后不再开新局")
+	# 无尽：输一轮就一笔勾销回起点，没有「被救回来」这一说。
+	gen = RandomNumberGenerator.new()
+	gen.seed = 93
+	flow = MatchFlow.new(gen, RunRules.endless())
+	flow.start_match()
+	flow.on_round_ended({"winner": Rules.AI, "hp": [0, flow.hp_max()], "hp_max": flow.hp_max()})
+	_check(flow.over and flow.failed and not flow.revived, "无尽输一轮：直接结束，不救")
+	_check(flow.next_round() == false, "无尽结束后不再开新轮")
 
 # ---------------------------------------------------------------- 自动对局
 
@@ -757,7 +776,8 @@ func _test_auto_play() -> void:
 		var flow := MatchFlow.new(gen)
 		flow.start_match()
 		var guard := 0
-		while not flow.over and guard < 6:
+		# 有了「被救回来重打同一局」，一场可能超过 3 次循环（最多 3 胜 + 若干次救回）。
+		while not flow.over and guard < 24:
 			guard += 1
 			var results: Array = []
 			var finished := _drive(flow, gen, results)

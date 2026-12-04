@@ -483,6 +483,66 @@ func camera_stats() -> String:
 		return "（没有 director）"
 	return _dir.stats()
 
+# ---------------------------------------------------------------- 开局初始化
+
+## 开局初始化 —— 顺序就是玩家看到的顺序，一拍都不许加戏：
+##   1. 探身看计分机（坐下去之后第一次抬头）
+##   2. 中间那块先是 "-"（还没开局），停一拍让人看见
+##   3. "-" → 本局局号（1 / 2 / 3），砸一下
+##   4. 两侧血量 0 → 本局上限（滚上去，不跳）
+##   5. 停住 —— 接着 present_load(from_board = true) 在同一台机位点灯
+##
+## 之后每一局都走这里（第 2 局是 "1"→"2"）；一场归零重开时先 set_round("-") 再进来。
+func present_round_start(round_index: int, hp_max: int) -> void:
+	step_started.emit(&"board")
+	if _dir != null:
+		await _dir.play(&"count")
+	await _tick(load_in)                       # 先看清那块板（这时中间是 "-"）
+	if _board != null:
+		_board.set_round(str(round_index), true)
+		_board.set_hp(Rules.PLAYER, 0)
+		_board.set_hp(Rules.AI, 0)
+		await _tick(0.25)
+		_board.roll_hp(Rules.PLAYER, hp_max)
+		_board.roll_hp(Rules.AI, hp_max)
+		print("[板] 局=%d 生命 0→%d 灯=0/%d" % [round_index, hp_max, _board.lamp_count()])
+	await _tick(count_hold)
+	step_finished.emit(&"board")
+
+
+## 被救回来（经典第 1、2 局输掉）：黑屏 → 电极（睁眼那一下相机在抖）→ 探身看板 →
+## 血量重新 0 → X。**局号不动**：还是这一局，只是从头再打。
+func present_revive(hp_max: int) -> void:
+	step_started.emit(&"revive")
+	await _blackout_beat()
+	if _dir != null:
+		await _dir.play(&"count")
+	if _board != null:
+		_board.set_hp(Rules.PLAYER, 0)
+		_board.set_hp(Rules.AI, 0)
+		await _tick(0.3)
+		_board.roll_hp(Rules.PLAYER, hp_max)
+		_board.roll_hp(Rules.AI, hp_max)
+		print("[板] 被救回来：局=%s 生命 0→%d" % [_board.round_text(), hp_max])
+	await _tick(count_hold)
+	step_finished.emit(&"revive")
+
+
+## 黑屏 → 全黑停一拍 → 睁眼（相机"噩梦醒来"一样抖）。
+## 「你被过期弹打中」和「被救回来」共用这一拍 —— 后者多一句台词、多一次血量归位。
+func _blackout_beat() -> void:
+	if _hud != null:
+		_hud.set_blackout(1.0, black_in)
+	await _tick(black_in + black_hold)
+	if _rig != null:
+		_rig.shake_wake()
+	if _hud != null:
+		_hud.set_blackout(0.0, black_out)
+	await _tick(black_out)
+	await _tick(maxf(wake_t - black_out, 0.0))
+	if _hud != null and _hud.blackout_alpha() > 0.0:
+		_hud.set_blackout(0.0, 0.0)      # 保险：画面绝不能留在黑里
+
 # ---------------------------------------------------------------- 装填
 
 ## 装填演出。参数就是「数量公开，顺序隐藏」：只看数量，不看顺序 ——
@@ -493,11 +553,13 @@ func camera_stats() -> String:
 ##   short   换弹匣（不是开局那一拍）：停短一点，别让一局被装填拖死
 ##   on_arrive 镜头探到计分机、**停稳**的那一刻回调一次。
 ##           台词必须挂在这儿说：在函数开头就喊，整句都是打在滑动的画面上的。
+##   from_board 开局初始化（present_round_start）已经把镜头挪到计分机了 ——
+##            别再播一次 count 机位，不然同一帧连播两遍、画面会抖一下。
 func present_load(total: int, fresh: int, expired: int, short := false,
-		on_arrive := Callable()) -> void:
+		on_arrive := Callable(), from_board := false) -> void:
 	step_started.emit(&"load")
 	# 观察计分板：**探身过去**（0.79 米的连续移动，不是切过去），8 颗灯 + 两块数字全在画面里。
-	if _dir != null:
+	if not from_board and _dir != null:
 		await _dir.play(&"count")
 	_cue(on_arrive)
 	await _tick(load_in)
@@ -630,7 +692,7 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 		lamp = _board.first_lit()
 	# ① 凑近：原地转头 + 推近。**和炮塔转向同时开始**（不 await 就是后台起跑），
 	#    不然一枪会凭空多等一秒多 —— 炮塔现在是按角度慢慢转的。
-	_face(_aim_point_for(victim), fire_fov,
+	_face(fire_look_point(victim), fire_fov,
 		fire_dolly_hit if aimed_at_me else fire_dolly, fire_move_t)
 	if _turret != null:
 		await _turret.aim_to(_aim_point_for(victim))      # 时长按角度算（坦克转速）
@@ -679,18 +741,7 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 ## 玩家吃到过期弹的专属四段：黑屏 → 醒来（抖）→ 计分板特写 → **数字在这时才改**。
 func _player_hit_beat(hp_after: int) -> void:
 	print("[3d] 噩梦醒来 → 计分特写（数字在特写上才改）")
-	if _hud != null:
-		_hud.set_blackout(1.0, black_in)
-	await _tick(black_in + black_hold)
-	# 睁眼 + 抖：黑先散开，抖拖得更久，两件事叠在一起才是"从梦里爬出来"。
-	if _rig != null:
-		_rig.shake_wake()
-	if _hud != null:
-		_hud.set_blackout(0.0, black_out)
-	await _tick(black_out)
-	await _tick(maxf(wake_t - black_out, 0.0))
-	if _hud != null and _hud.blackout_alpha() > 0.0:
-		_hud.set_blackout(0.0, 0.0)      # 保险：画面绝不能留在黑里
+	await _blackout_beat()
 	# 计分板特写：探身过去看那两块数字（就是你手摆的 count 机位）。
 	if _dir != null:
 		await _dir.play(&"count")
@@ -725,6 +776,34 @@ func _aim_point_for(victim: int) -> Vector3:
 	if cam != null:
 		return cam.global_position
 	return aim_player if victim == Rules.PLAYER else aim_ai
+
+
+## 开炮那一拍**镜头**该看哪儿。
+##
+## 规则：看**被打的那个座位**（打谁看谁）。但有两个座位就是你自己：
+##   · 它打你   → 「你的座位」= 你正坐着的地方，方向没有意义（CamRig 会判定太近、
+##                直接不转头，于是镜头永远僵在原地 = 玩家说的「对焦位置错」）；
+##   · 你打自己 → 同上。
+## 这两种情况退一步看**炮口**（枪在哪就看哪）：它打你 = 一根枪管怼在脸上，
+## 你打自己 = 低头看自己那台车。炮塔也没有（降级场景）才退回对面座位。
+func fire_look_point(victim: int) -> Vector3:
+	var pt := _aim_point_for(victim)
+	if not _near_seat(pt):
+		return pt
+	if _turret != null:
+		var m := _turret.muzzle_position()
+		if not _near_seat(m):
+			print("[3d] 对焦：目标座位就在自己身上 → 改成看炮口（%.2f, %.2f, %.2f）" % [m.x, m.y, m.z])
+			return m
+	return _aim_point_for(1 - victim)
+
+
+## 这个点是不是「就在自己身上」（水平距离压过 CamRig 的近距阈值 → 转头无意义）。
+func _near_seat(p: Vector3) -> bool:
+	if _rig == null:
+		return false
+	var d := Vector2(p.x - _rig.global_position.x, p.z - _rig.global_position.z).length()
+	return d < _rig.face_near_ignore
 
 # ---------------------------------------------------------------- 卡位
 

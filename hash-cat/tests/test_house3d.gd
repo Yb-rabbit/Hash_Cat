@@ -1,0 +1,177 @@
+extends SceneTree
+## HOUSE3D **流程**自检（headless）：godot --headless --path . --script res://tests/test_house3d.gd
+## 退出码 0 = 全部通过。
+##
+## 查的全是「玩家看得到的那几步」，不是画面细节：
+##   ① 坐下 → 计分机：中间 "-" → 局号 → 双方 0 → X（血格不许是空的）→ 才装填
+##   ② 第 1、2 局输掉 = **被救回来**重打同一局（局号不动、血量归位、不摆结算幕）
+##   ③ 第 3 局输掉 = 结算幕（无比分）；点按钮回到第 1 局
+##   ④ 弹药盒：每一发都落进**某个槽位**（不再从盒底穿出来挤成一堆）
+##   ⑤ 信息卡三行：局号 + 配比 + 掉血规则
+
+var fails := 0
+var checks := 0
+var _g = null
+
+
+func _initialize() -> void:
+	_run()
+
+
+func _run() -> void:
+	print("== 恶猫转盘 · HOUSE3D 流程自检 ==")
+	var packed := load("res://scenes/HOUSE3D.tscn") as PackedScene
+	_check(packed != null, "场景可加载")
+	if packed == null:
+		_finish()
+		return
+
+	var g = packed.instantiate()
+	# 演出全关、进门跳过：headless 下不能真等 8 秒装填（和 2D 的 anim = false 一个套路）。
+	var entry := g.get_node_or_null("Entry")
+	if entry != null:
+		entry.set("enabled", false)
+	var pres := g.get_node_or_null("Presenter")
+	if pres != null:
+		pres.set("anim", false)
+	var hud := g.get_node_or_null("Hud")
+	if hud != null:
+		hud.set("chars_per_sec", 0.0)
+		hud.set("hold_sec", 0.0)
+		hud.set("min_show", 0.0)
+	var rig := g.get_node_or_null("Cameras/CamRig")
+	if rig != null:
+		rig.set("anim", false)
+		rig.set("breathe", false)
+	var game_pre: HouseGame = g.get_node_or_null("Game")
+	if game_pre != null:
+		game_pre.set("entry_quiet", 0.0)     # 落座后那一秒静场也省掉
+		game_pre.set("round_pause", 0.0)
+	_g = g
+	get_root().add_child(g)
+	current_scene = g          # HouseAmmo 靠它按名字找桌子上的盒子（运行时挂的节点）
+	await process_frame        # _initialize 里 add_child 的时候 _ready 还没跑，等一帧
+
+	var game: HouseGame = g.get_node("Game")
+	_check(game != null, "Game（流程驱动）在场景里")
+	_g = game
+	var flow: MatchFlow = game.match_flow
+	_check(flow != null and flow.battle != null, "开局就有 Battle")
+	var board: HouseScoreboard = g.get_node("Scoreboard")
+
+	# ---------------- ① 开局：板子初始化 → 装填
+	_check(await _wait_started(1), "第一局开完（走到发牌）")
+	_check(board.round_text() == "1", "计分机中间翻到 1（坐下时是 -）")
+	_check(int(board.hp_of(Rules.PLAYER)) == 2 and int(board.hp_of(Rules.AI)) == 2, "双方血量 0→2")
+	_check(board.hp_visible(Rules.PLAYER) and board.hp_visible(Rules.AI), "血量数字真的显示着（0 不是隐藏）")
+	var chamber: int = flow.battle.chamber.size()
+	_check(board.lit_count() == chamber, "灯 = 本次装填 %d 发" % chamber)
+	_check(hud.info_text().contains("生命 2"), "信息卡写了本局上限")
+	_check(hud.info_text().contains("装填") or hud.info_text().contains("枪膛"), "信息卡写了本次配比")
+	_check(hud.info_text().contains("过期打中谁"), "信息卡写了掉血规则")
+
+	# ---------------- ④ 弹药盒：子弹落在槽位上
+	var ammo = pres.get("_ammo")
+	_check(ammo != null and ammo.ok(), "弹药盒 8 发 / 8 槽全部接上")
+	if ammo != null and ammo.ok():
+		_check(float(ammo.get("rise_from")) >= 0.0, "落位从槽位上方开始（负值会穿盒底）")
+		var rounds: Array = ammo.get("_rounds")
+		var slots: Array = ammo.get("_slots")
+		var shown := 0
+		var off := 0.0
+		for k in rounds.size():
+			if not (rounds[k] as Node3D).visible:
+				continue
+			shown += 1
+			var p: Vector3 = (rounds[k] as Node3D).position
+			var best := 1.0e9
+			for s in slots:
+				best = minf(best, p.distance_to((s as Node3D).position))
+			off = maxf(off, best)
+		_check(shown == chamber, "盒里显示 %d 发（= 本次装填）" % shown)
+		_check(off < 0.001, "每一发都落在某个槽位里（最大偏移 %.4f m）" % off)
+
+	# ---------------- ② 第 1 局输掉 = 被救回来
+	var b0 = flow.battle
+	flow.on_round_ended({"winner": Rules.AI, "hp": [0, b0.hp_max], "hp_max": b0.hp_max})
+	_check(flow.revived and not flow.over and not flow.failed, "第 1 局输：被救回来，整场不结束")
+	_check(int(flow.score[Rules.AI]) == 0, "被救回来的那一局不记局分")
+	game._round_over()
+	_check(await _wait_started(2), "被救回来后重新开了一局（又发牌了）")
+	_check(flow.round_index == 1, "局号不动：还是第 1 局")
+	_check(flow.battle != b0, "换了新的 Battle（重打，不是接着打）")
+	_check(board.round_text() == "1", "计分机中间还是 1")
+	_check(int(board.hp_of(Rules.PLAYER)) == flow.battle.hp_max, "血量归位到本局上限")
+	_check(not hud.overlay_visible(), "救回不摆结算幕")
+
+	# ---------------- ③ 换局：板子 1→2→3、血量 2→4→6
+	flow.on_round_ended({"winner": Rules.PLAYER, "hp": [2, 0], "hp_max": 2})
+	_check(not flow.over and not flow.revived, "赢下第 1 局：进下一局")
+	flow.next_round()
+	game._begin_round()
+	_check(await _wait_started(3), "第 2 局开完")
+	_check(board.round_text() == "2" and flow.hp_max() == 4, "第 2 局：局号 2 / 上限 4")
+
+	flow.on_round_ended({"winner": Rules.PLAYER, "hp": [4, 0], "hp_max": 4})
+	flow.next_round()
+	game._begin_round()
+	_check(await _wait_started(4), "第 3 局开完")
+	_check(board.round_text() == "3" and flow.hp_max() == 6, "第 3 局：局号 3 / 上限 6")
+
+	# ---------------- ③ 第 3 局输掉 = 真死 → 结算幕
+	flow.on_round_ended({"winner": Rules.AI, "hp": [0, 6], "hp_max": 6})
+	_check(flow.over and flow.failed and not flow.revived, "第 3 局输：真死（不能救）")
+	game._round_over()
+	_check(await _wait_until(func() -> bool: return hud.overlay_visible(), 900), "结算幕出现")
+	var title: Label = hud.get("_overlay_title")
+	var body: Label = hud.get("_overlay_body")
+	var btn: Button = hud.get("_overlay_btn")
+	_check(title != null and title.text.contains("哈尽了"), "标题「哈尽了」")
+	_check(body != null and not body.text.contains(" : "), "结算幕不写比分")
+	_check(btn != null and btn.text == "再来一场", "按钮是「再来一场」")
+
+	# 点按钮 → 整场归零，从第 1 局重开
+	hud.overlay_pressed.emit()
+	_check(await _wait_started(5), "点掉结算幕：第 1 局重新开始")
+	_check(flow.round_index == 1 and not flow.over and not flow.failed, "回到第 1 局、整场清零")
+	_check(board.round_text() == "1", "板子重新翻到 1")
+	_check(not hud.overlay_visible(), "结算幕收掉")
+
+	# ---------------- 一场归零：板子回到 "- / 0 / 0"
+	game._reset_match()
+	_check(board.round_text() == HouseScoreboard.ROUND_EMPTY, "归零：中间回到「-」")
+	_check(int(board.hp_of(Rules.PLAYER)) == 0 and int(board.hp_of(Rules.AI)) == 0, "归零：血量写回 0")
+	_check(board.hp_visible(Rules.PLAYER), "归零：0 也显示着（不是隐藏）")
+	_check(board.lit_count() == 0, "归零：灯全黑")
+
+	_finish()
+
+
+## 等「第 n 局开完」（house_game.rounds_started）。
+func _wait_started(n: int, frames := 1200) -> bool:
+	return await _wait_until(func() -> bool: return int(_g.rounds_started) >= n, frames)
+
+
+func _wait_until(cond: Callable, frames := 900) -> bool:
+	for i in frames:
+		if not is_instance_valid(_g):
+			return false
+		if bool(cond.call()):
+			return true
+		await process_frame
+	return false
+
+
+func _check(cond: bool, label: String) -> void:
+	checks += 1
+	if cond:
+		print("  PASS  " + label)
+	else:
+		fails += 1
+		printerr("  FAIL  " + label)
+
+
+func _finish() -> void:
+	print("--------------------------------")
+	print("检查 %d 项，失败 %d 项" % [checks, fails])
+	quit(0 if fails == 0 else 1)

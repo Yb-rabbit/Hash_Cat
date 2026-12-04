@@ -18,6 +18,9 @@ extends Node3D
 
 enum Lamp { OFF, FRESH, EXPIRED, YELLOW, NEUTRAL }
 
+## 还没开局时计分机正中间写的东西（坐下看到 "-"，第 1 局开始才翻成 "1"）。
+const ROUND_EMPTY := "-"
+
 ## 灯珠节点（8 条，左→右）。留空则按 CM_Lamp_L0~L3、R0~R3 自动找。
 @export var lamp_paths: Array[NodePath] = []
 
@@ -28,6 +31,22 @@ enum Lamp { OFF, FRESH, EXPIRED, YELLOW, NEUTRAL }
 ## 两块血量数字（Label3D，挂在正面两块门板上）。
 @export var hp_label_player: NodePath = ^""
 @export var hp_label_ai: NodePath = ^""
+
+@export_group("局号")
+## 计分机正中间那块「第几局」的数字：glb 里没有这块板，运行时按两块血量数字的
+## **中点**造一个 Label3D（同一字体、同一字号、同一朝向）——不往 Room 里加节点、
+## 不改 glb、不改 tscn。字体/字号/像素比直接从血量数字上抄，所以永远一样大。
+@export var round_label_font_size := 84   ## 0 = 抄血量数字的字号
+## 局号颜色（暖白，和血量数字的白色区分开：它是「状态」，不是「生命」）。
+@export var round_label_color := Color(1.0, 0.86, 0.52, 1.0)
+## 局号往上挪多少米。**负值 = 往下**：两块门板中间的缝太窄（一个数字塞不下），
+## 机器下面那条黑色铭牌带才是真正空的、宽的、一直没人用的地方。
+@export var round_label_lift := -0.055
+## 局号沿它自己的**朝向**往外推多少米：机体正中间有机械件（旋钮 / 锁扣），
+## 和门板同深度的话数字会被它挡住 —— 推出来一点才看得见。
+@export var round_label_forward := 0.05
+## 局号「被砸一下」时冲大多少倍。
+@export_range(1.0, 3.0, 0.05) var round_pop := 1.85
 
 @export_group("颜色")
 ## 新鲜（空包弹）：冷蓝。
@@ -69,6 +88,11 @@ var _labels: Array[Label3D] = []
 var _label_rest_scale: Array[Vector3] = []
 var _label_turn_on: Array[bool] = []
 var _hp := [0, 0]
+var _hp_ready := [false, false]     ## 这一侧的数字有没有被写过（写过的 0 要显示成 "0"，不能当"没有"）
+var _round_label: Label3D = null    ## 正中间那块局号（运行时造，见 _make_round_label）
+var _round_text := ROUND_EMPTY
+var _round_tw: Tween = null
+var _round_rest_scale := Vector3.ONE
 var _turn := -1                     ## 现在轮到哪一侧（-1 = 都不亮）
 var _turn_tw: Tween = null
 var _pulse_tw: Array = []           ## 每只铃各一条放缩 tween（连敲要能顶掉上一条）
@@ -88,6 +112,7 @@ func _ready() -> void:
 	_resolve()
 	clear_lamps()
 	set_turn(-1)
+	set_round(ROUND_EMPTY)
 	set_hp(Rules.PLAYER, 0)
 	set_hp(Rules.AI, 0)
 
@@ -127,6 +152,7 @@ func _resolve() -> void:
 			_label_rest_scale.append(lb.scale)
 			_label_turn_on.append(false)
 	_label_tw.resize(_labels.size())
+	_make_round_label()
 
 
 ## 取一份只给这颗零件用的材质：glb 里同类零件共用材质，必须复制一份再改。
@@ -236,19 +262,127 @@ func _set_lamp(i: int, state: int, color: Color, energy: float) -> void:
 # ---------------------------------------------------------------- 血量数字
 
 ## 写下某一侧的血量（side: Rules.PLAYER / Rules.AI）。数字只由规则层给，这里不判断。
+##
+## 0 也要显示成 "0"：以前 `visible = hp > 0`，于是开局两块门板是空的、玩家根本不知道
+## 这一局有几格血。现在「写过一次」就算就位（_hp_ready），0 照样亮在那儿。
 func set_hp(side: int, hp: int) -> void:
 	var idx := 0 if side == Rules.PLAYER else 1
 	_hp[idx] = maxi(0, hp)
+	_hp_ready[idx] = true
 	if idx >= _labels.size():
 		return
+	_kill_label_tw(idx)
+	var lb: Label3D = _labels[idx]
+	lb.scale = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
+	lb.text = str(_hp[idx])
+	lb.visible = true
+
+
+## 血量**滚**到 to（整数递增）：开局 0 → X 用这个，别让数字"啪"地跳一下。
+## 只负责动效与显示，值的真相还是规则层给的。dur <= 0 / 同值 → 直接写。
+func roll_hp(side: int, to: int, dur := 0.35) -> void:
+	var idx := 0 if side == Rules.PLAYER else 1
+	var from := int(_hp[idx])
+	var dst := maxi(0, to)
+	_hp[idx] = dst
+	_hp_ready[idx] = true
+	if idx >= _labels.size():
+		return
+	var lb: Label3D = _labels[idx]
+	_kill_label_tw(idx)
+	lb.visible = true
+	lb.scale = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
+	if dur <= 0.0 or from == dst or not is_inside_tree():
+		lb.text = str(dst)
+		return
+	lb.text = str(from)
+	var tw := create_tween()
+	tw.tween_method(
+		func(v: float) -> void: lb.text = str(int(round(v))),
+		float(from), float(dst), dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_label_tw[idx] = tw
+
+
+## 把某一侧数字的弹跳 tween 掐掉（同一个数字上不许两条 tween fighting）。
+func _kill_label_tw(idx: int) -> void:
 	if idx < _label_tw.size():
 		var old = _label_tw[idx]
 		if old is Tween and (old as Tween).is_valid():
 			(old as Tween).kill()
-	var lb: Label3D = _labels[idx]
-	lb.scale = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
-	lb.text = str(_hp[idx])
-	lb.visible = _hp[idx] > 0
+
+
+# ---------------------------------------------------------------- 局号（正中间）
+
+## 造正中间那块局号数字。
+##
+## 位置不写死：取两块血量数字的**中点**（HpPlayer / HpAi 分别在 z = −0.135 / +0.135，
+## 中点就是计分机正中间那道空档），朝向、字体、字号、像素比、描边全抄血量数字 ——
+## 所以它看起来和那两块是同一台机器上的东西，而不是后贴上去的。
+func _make_round_label() -> void:
+	if _round_label != null or _labels.is_empty():
+		return
+	var src: Label3D = _labels[0]
+	var basis: Basis = src.transform.basis
+	var o: Vector3 = src.transform.origin
+	if _labels.size() >= 2:
+		o = (src.transform.origin + (_labels[1] as Label3D).transform.origin) * 0.5
+	o.y += round_label_lift
+	o += basis.z * round_label_forward     # 推到门板前面（朝向 = +Z）
+	var lb := Label3D.new()
+	lb.name = "RoundLabel"
+	lb.transform = Transform3D(basis, o)
+	lb.pixel_size = src.pixel_size
+	lb.font = src.font
+	lb.font_size = src.font_size if round_label_font_size <= 0 else round_label_font_size
+	lb.outline_size = src.outline_size
+	lb.outline_modulate = src.outline_modulate
+	lb.double_sided = src.double_sided
+	lb.modulate = round_label_color
+	lb.text = _round_text
+	lb.visible = true
+	add_child(lb)
+	_round_rest_scale = lb.scale
+	_round_label = lb
+
+
+## 写局号（"-" = 还没开局；"1" / "2" / "3" = 第几局）。
+## pop = 翻页那一下要冲大再落回（2D 那边是"第几局"标签换字，这里是同一个意思）。
+func set_round(text: String, pop := false) -> void:
+	_round_text = text
+	if _round_label == null:
+		return
+	if _round_tw != null and _round_tw.is_valid():
+		_round_tw.kill()
+	_round_label.scale = _round_rest_scale
+	_round_label.text = text
+	_round_label.visible = true
+	if pop:
+		pop_round()
+
+
+## 现在写的局号（"-" 表示还没开局）。
+func round_text() -> String:
+	return _round_text
+
+
+## 局号"被砸了一下"：冲大 + 闪白，再落回原尺寸（和 pop_hp 同一个路子）。
+func pop_round() -> void:
+	if _round_label == null:
+		return
+	if _round_tw != null and _round_tw.is_valid():
+		_round_tw.kill()
+	var lb := _round_label
+	var base := _round_rest_scale
+	var flash := round_label_color.lightened(0.7)
+	flash.a = 1.0
+	lb.scale = base
+	_round_tw = create_tween()
+	_round_tw.tween_property(lb, "scale", base * maxf(round_pop, 1.0), 0.06) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_round_tw.parallel().tween_property(lb, "modulate", flash, 0.06)
+	_round_tw.tween_property(lb, "scale", base, 0.18) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_round_tw.parallel().tween_property(lb, "modulate", round_label_color, 0.18)
 
 
 ## 数字"被砸了一下"：冲大 + 闪白，再落回原尺寸。
@@ -282,6 +416,12 @@ func pop_hp(side: int, amount := 1.8) -> void:
 
 func hp_of(side: int) -> int:
 	return int(_hp[0] if side == Rules.PLAYER else _hp[1])
+
+
+## 这一侧的数字现在显示着吗（"0" 也要显示 —— 自检用：开局两块门板不许是空的）。
+func hp_visible(side: int) -> bool:
+	var idx := 0 if side == Rules.PLAYER else 1
+	return idx < _labels.size() and _labels[idx].visible
 
 # ---------------------------------------------------------------- 轮到谁
 
