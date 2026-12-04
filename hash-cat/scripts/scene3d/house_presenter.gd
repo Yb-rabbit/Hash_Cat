@@ -17,6 +17,9 @@ extends Node
 ## 零件全按 NodePath 取（和 ShotState / HouseScoreboard / HouseTurret 一致）：
 ## 导出字段就是"路径"，默认值已经填好，tscn 里不用配也能跑。
 
+## 卡位坐标（用户手摆的方块导出而来，见 tools/dump_slots.gd）。
+const HouseSlots := preload("res://scripts/scene3d/house_slots.gd")
+
 ## 某一拍开始 / 结束（id: intro / load / fire …），给调试和测试用。
 signal step_started(id: StringName)
 signal step_finished(id: StringName)
@@ -57,10 +60,6 @@ signal step_finished(id: StringName)
 ## 关掉 = 所有节拍瞬完，只等一帧。
 @export var anim := true
 
-## 打开后：一进场景就用假数据把整条链演一遍（开场 → 装填 → 轮到谁 → 打猫一发）。
-## 纯粹是给自己 F6 看效果的开关，接进真游戏之前记得关掉（规则层接进来之后它不该自己演）。
-@export var demo_on_ready := false
-
 @export_group("节拍（秒）")
 ## 装填：每颗灯之间隔多久。
 @export var fill_step := 0.05
@@ -96,17 +95,7 @@ signal step_finished(id: StringName)
 ## 灭掉用多久。
 @export_range(0.01, 0.5, 0.01) var flash_fade := 0.1
 
-@export_group("卡位（占位）")
-## 每侧卡位数（和 Rules.ITEM_CAP 一致）。
-@export var card_slot_count := 8
-## 卡位所在桌面高度。
-@export var table_top := 0.735
-## 卡位离中线多远（玩家 +Z，猫 -Z）。
-@export var slot_z := 0.72
-## 玩家侧第一个卡位的 x。
-@export var slot_x0 := -0.28
-## 卡位间距。
-@export var slot_dx := 0.08
+@export_group("卡位")
 ## 发牌时每张之间隔多久。
 @export var deal_step := 0.35
 
@@ -137,22 +126,6 @@ func _ready() -> void:
 	_apply_light_blend(0.0)
 	if _flash_light != null:
 		_flash_light.visible = false
-	if demo_on_ready:
-		_run_demo()
-
-## 假数据自演一遍：开场 → 装填（5 发 / 3 新鲜 2 过期）→ 轮到玩家 → 坦克打猫一发。
-## 数字全是写死的，只为了看演出；真接入时删掉这条路径（demo_on_ready = false）。
-func _run_demo() -> void:
-	await get_tree().process_frame
-	if _board != null:
-		_board.set_hp(Rules.PLAYER, 2)
-		_board.set_hp(Rules.AI, 4)
-	await present_intro()
-	await present_load(5, 3, 2)
-	present_turn(Rules.PLAYER)
-	await _hold(0.8)
-	await present_fire(Rules.AI, Rules.Suit.EXPIRED, 3)
-	present_turn(Rules.AI)
 
 ## 演出过程中按任意键 / 点一下 = 跳过当前这一停。
 func _input(event: InputEvent) -> void:
@@ -392,18 +365,16 @@ func _aim_point_for(victim: int) -> Vector3:
 		return cam.global_position
 	return aim_player if victim == Rules.PLAYER else aim_ai
 
-# ---------------------------------------------------------------- 卡位（占位）
+# ---------------------------------------------------------------- 卡位
 
-## 一侧全部卡位的世界变换（牌面朝上）。卡牌模型还没做，这里先把仓位定死：
-## 将来补卡牌只要把 mesh 摆到这些位置上，坐标不用再改。
+## 一侧全部卡位的世界变换（牌面朝上）。坐标来自 HouseSlots —— 那是
+## tools/dump_slots.gd 从场景里读出来的（用户手摆的方块），这里不自己算。
 func slot_transforms(side: int) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
-	var z := slot_z if side == Rules.PLAYER else -slot_z
-	for i in card_slot_count:
-		var x := slot_x0 + slot_dx * i
-		if side != Rules.PLAYER:
-			x = -x
-		out.append(Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(x, table_top, z)))
+	var pts: Array = HouseSlots.NEAR if side == Rules.PLAYER else HouseSlots.FAR
+	var b := Basis(Vector3.UP, deg_to_rad(HouseSlots.CARD_YAW_DEG))
+	for p: Vector3 in pts:
+		out.append(Transform3D(b, p))
 	return out
 
 ## 发牌：只有仓位（卡牌网格由用户后续补）。返回这次占用的几个仓位。

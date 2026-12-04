@@ -7,6 +7,7 @@
 [ext_resource type="Script" path="res://scripts/scene3d/house_turret.gd" id="5_tur"]
 [ext_resource type="Script" path="res://scripts/scene3d/house_presenter.gd" id="6_ph"]
 [ext_resource type="FontFile" path="res://assets/font/AGENCYR.TTF" id="7_font"]
+[ext_resource type="PackedScene" path="res://scenes/Cards3D.tscn" id="8_cards"]
 
 [sub_resource type="Environment" id="Environment_81fc6"]
 background_mode = 1
@@ -190,7 +191,7 @@ billboard = 0
 shaded = false
 double_sided = false
 no_depth_test = false
-text = "2"
+visible = false
 font = ExtResource("7_font")
 font_size = 120
 outline_size = 18
@@ -205,13 +206,15 @@ billboard = 0
 shaded = false
 double_sided = false
 no_depth_test = false
-text = "2"
+visible = false
 font = ExtResource("7_font")
 font_size = 120
 outline_size = 18
 outline_modulate = Color(0.06, 0.06, 0.07, 1)
 horizontal_alignment = 1
 vertical_alignment = 1
+
+[node name="Cards" parent="." instance=ExtResource("8_cards")]
 
 [node name="Turret" type="Node3D" parent="."]
 script = ExtResource("5_tur")
@@ -226,6 +229,5 @@ omni_range = 0.45
 
 [node name="Presenter" type="Node" parent="."]
 script = ExtResource("6_ph")
-demo_on_ready = true
 
 

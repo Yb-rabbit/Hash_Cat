@@ -1,0 +1,141 @@
+[gd_scene format=3 uid="uid://binucdn74248"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_mine"]
+albedo_color = Color(0.901961, 0.858824, 0.776471, 1)
+roughness = 0.85
+
+[sub_resource type="BoxMesh" id="BoxMesh_card"]
+size = Vector3(0.064, 0.002, 0.089)
+
+[sub_resource type="StandardMaterial3D" id="Mat_ai"]
+albedo_color = Color(0.639216, 0.686275, 0.760784, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Mat_pile"]
+albedo_color = Color(0.933333, 0.921569, 0.878431, 1)
+roughness = 0.8
+
+[node name="Cards" type="Node3D" unique_id=1535660395]
+
+[node name="PlayerSlots" type="Node3D" parent="." unique_id=716016272]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.145, 0.751, 0.394)
+
+[node name="Slot_00" type="MeshInstance3D" parent="PlayerSlots" unique_id=225652007]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.6461116, 0, 0)
+material_override = SubResource("Mat_mine")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_01" type="MeshInstance3D" parent="PlayerSlots" unique_id=1809229037]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.50920737, 0, 0)
+material_override = SubResource("Mat_mine")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_02" type="MeshInstance3D" parent="PlayerSlots" unique_id=1369937166]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.3664626, 0, 0)
+material_override = SubResource("Mat_mine")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_03" type="MeshInstance3D" parent="PlayerSlots" unique_id=1994731530]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.20879859, 0, 0)
+material_override = SubResource("Mat_mine")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_04" type="MeshInstance3D" parent="PlayerSlots" unique_id=854066869]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.06585078, 0, 0)
+material_override = SubResource("Mat_mine")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_05" type="MeshInstance3D" parent="PlayerSlots" unique_id=695806187]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08264731, 0, 0)
+material_override = SubResource("Mat_mine")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_06" type="MeshInstance3D" parent="PlayerSlots" unique_id=1728552851]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.21782021, 0, 0)
+material_override = SubResource("Mat_mine")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_07" type="MeshInstance3D" parent="PlayerSlots" unique_id=1197058671]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.35326988, 0, 0)
+material_override = SubResource("Mat_mine")
+mesh = SubResource("BoxMesh_card")
+
+[node name="AiSlots" type="Node3D" parent="." unique_id=779983160]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.145, 0.751, -0.394)
+
+[node name="Slot_00" type="MeshInstance3D" parent="AiSlots" unique_id=1815024382]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.64471453, 0, 0)
+material_override = SubResource("Mat_ai")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_01" type="MeshInstance3D" parent="AiSlots" unique_id=1370953672]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5131554, 0, 0)
+material_override = SubResource("Mat_ai")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_02" type="MeshInstance3D" parent="AiSlots" unique_id=1146140877]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.35970077, 0, 0)
+material_override = SubResource("Mat_ai")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_03" type="MeshInstance3D" parent="AiSlots" unique_id=482740491]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.21164475, 0, 0)
+material_override = SubResource("Mat_ai")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_04" type="MeshInstance3D" parent="AiSlots" unique_id=978906835]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08946292, 0, 0)
+material_override = SubResource("Mat_ai")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_05" type="MeshInstance3D" parent="AiSlots" unique_id=1434690876]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08583318, 0, 0)
+material_override = SubResource("Mat_ai")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_06" type="MeshInstance3D" parent="AiSlots" unique_id=355730544]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.20620988, 0, 0)
+material_override = SubResource("Mat_ai")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Slot_07" type="MeshInstance3D" parent="AiSlots" unique_id=1290823998]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.35947603, 0, 0)
+material_override = SubResource("Mat_ai")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Pile" type="Node3D" parent="." unique_id=2097526836]
+
+[node name="Pile_00" type="MeshInstance3D" parent="Pile" unique_id=1810452390]
+transform = Transform3D(0.978148, 0, -0.207912, 0, 1, 0, 0.207912, 0, 0.978148, -0.3845863, 0.751, 0.1)
+material_override = SubResource("Mat_pile")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Pile_01" type="MeshInstance3D" parent="Pile" unique_id=718133349]
+transform = Transform3D(0.987688, 0, 0.156434, 0, 1, 0, -0.156434, 0, 0.987688, -0.23022479, 0.751, 0.11459695)
+material_override = SubResource("Mat_pile")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Pile_02" type="MeshInstance3D" parent="Pile" unique_id=1908521982]
+transform = Transform3D(0.951057, 0, -0.309017, 0, 1, 0, 0.309017, 0, 0.951057, -0.07571927, 0.753, 0.06)
+material_override = SubResource("Mat_pile")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Pile_03" type="MeshInstance3D" parent="Pile" unique_id=760824096]
+transform = Transform3D(0.994522, 0, 0.104528, 0, 1, 0, -0.104528, 0, 0.994522, 0.07740563, 0.751, 0.15)
+material_override = SubResource("Mat_pile")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Pile_04" type="MeshInstance3D" parent="Pile" unique_id=1707969876]
+transform = Transform3D(0.970296, 0, 0.241922, 0, 1, 0, -0.241922, 0, 0.970296, 0.205589, 0.753, -0.0035433173)
+material_override = SubResource("Mat_pile")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Pile_05" type="MeshInstance3D" parent="Pile" unique_id=571846228]
+transform = Transform3D(0.992546, 0, -0.121869, 0, 1, 0, 0.121869, 0, 0.992546, 0.38744754, 0.751, -0.098771125)
+material_override = SubResource("Mat_pile")
+mesh = SubResource("BoxMesh_card")
+
+[node name="Pile_06" type="MeshInstance3D" parent="Pile" unique_id=707773006]
+transform = Transform3D(0.93358, 0, -0.358368, 0, 1, 0, 0.358368, 0, 0.93358, 0.49260464, 0.755, 0.07236402)
+material_override = SubResource("Mat_pile")
+mesh = SubResource("BoxMesh_card")
