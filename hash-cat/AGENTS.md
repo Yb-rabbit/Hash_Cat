@@ -31,7 +31,7 @@
 | `Table3D.tscn` / `Table3DGame.tscn` / `scripts/game3d/**` | 废稿（旧火锅 + 猫）：**连读都不读**，不碰、不测、不汇报 |
 | `F5` / `run/main_scene` | `StartMenu.tscn` → `Main.tscn`（2D），与 3D 无关 |
 
-## 3D 场景的两条硬约定（写下来免得再踩）
+## 3D 场景的三条硬约定（写下来免得再踩）
 
 - **`Room` 必须是 glb 的纯净实例**：不要把它变成「可编辑子节点」再 `pack()`——
   那样 Godot 会把整套材质/网格复制进 tscn（实测 113 KB + 一份 `MAT_Bulb` 副本），
@@ -39,6 +39,11 @@
 - 吊灯零件 `LAMP_BULB / LAMP_CAP / LAMP_CORD / LAMP_RIM / LAMP_SHADE / LAMP_SHADE_IN`
   在 HOUSE3D 里有 6 条手写 override `cast_shadow = 0`（它们是 `Room` 的子节点，只写这一个属性）。
   删了它们，灯罩会把主光整个罩住、整屋发暗一半。
+- **桌面道具只投影规则层**：桌上有什么永远等于 `Battle.items[side]`。
+  改桌上内容只准调 `CardsView.sync_hand(side, ids, layout)`（`fan` / `deal` / `hold`），
+  玩家和猫走**同一条 diff + 同一份收牌动画**。
+  `set_hand` / `fly_to_row` / `spread` / `consume` 只给测试和手工调试——
+  流程里直接调它们会绕过 diff，重演「牌用了不消失 / 一闪一闪 / 双份重建」那套（2026-12-06 踩过）。
 
 
 ## 汇报口径

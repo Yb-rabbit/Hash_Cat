@@ -295,8 +295,9 @@ func _deal() -> void:
 		return
 	var t0 := _clock
 	_cards.call("clear_all")
-	_cards.call("fly_to_row", 1, b.items[Rules.AI])
-	var n := int(_cards.call("spread", b.items[Rules.PLAYER]))
+	_cards.call("sync_hand", 1, b.items[Rules.AI], &"deal")
+	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], &"fan")
+	var n := int(_cards.call("pending_count"))
 	_dealing = true
 	print("[3d] 发牌：中间 %d 张（你的）/ 猫那排 %d 张" % [n, b.items[Rules.AI].size()])
 	if n <= 0:
@@ -581,7 +582,7 @@ func _on_card_clicked(slot: int, id: String) -> void:
 		return
 	print("[3d] 用牌：%s" % id)
 	_hud.call("flash_item", id)   ## 底部亮 1.8 秒：告诉你它生效了
-	_cards.call("consume", slot)
+	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], &"hold")
 	if bool(res.get("reloaded", false)):
 		await _play_load(true)
 		if gen != _gen:
@@ -613,15 +614,17 @@ func _ai_turn() -> void:
 		if str(d.get("action", "")) == "item":
 			var used := b.use_item(str(d.get("item", "")))
 			if bool(used.get("ok", true)):
-				# 猫用掉一张：**立刻重摆它那排**（以前只在换弹时刷，所以牌「用了不消失、越堆越多」）。
+				# 猫用掉一张：走和玩家**同一条路**（收走那一张 + 使用态动画），
+				# 不再 set_hand 全量重建（那样会闪、会双份、还没有 used 过渡）。
 				if _cards != null:
-					_cards.call("set_hand", 1, b.items[Rules.AI])
+					_cards.call("sync_hand", 1, b.items[Rules.AI], &"hold")
 				if bool(used.get("reloaded", false)):
 					await _play_load(true)
 					if gen != _gen:
 						return
+					# 换弹 = 整批重发（从中间飞入）
 					if _cards != null:
-						_cards.call("fly_to_row", 1, b.items[Rules.AI])
+						_cards.call("sync_hand", 1, b.items[Rules.AI], &"deal")
 				if b.state == Rules.State.ROUND_OVER:
 					break
 				continue

@@ -219,6 +219,39 @@ func _run() -> void:
 	await con.call("dismiss")
 	_check(bool(con.call("is_signed")) and not bool(con.call("is_showing")), "合同：签完淡出，不会再来第二次")
 
+	# ---------------- ⑧ 道具：唯一入口 sync_hand（猫和玩家同一条路）
+	var cv = g.get_node_or_null("CardsView")
+	_check(cv != null, "道具：CardsView 在场景里")
+	if cv != null:
+		cv.call("clear_all")
+		# 猫那排：铺 3 张 → 用掉 1 张 → 剩 2 张（以前是「用了不消失、越堆越多」）
+		cv.call("sync_hand", 1, ["tissue", "gum", "butter"], &"hold")
+		_check(int(cv.call("hand_count", 1)) == 3, "道具：猫那排铺 3 张")
+		var keep_node: Node3D = cv.call("card_at", 1, 0)
+		var keep_xf: Transform3D = keep_node.transform
+		cv.call("sync_hand", 1, ["tissue", "gum"], &"hold")
+		_check(int(cv.call("hand_count", 1)) == 2, "道具：猫用掉一张 → 剩 2 张（不会越堆越多）")
+		var after_node: Node3D = cv.call("card_at", 1, 0)
+		_check(after_node == keep_node and after_node.transform == keep_xf,
+			"道具：没动的那张还是同一个节点、位置一毫米都没挪（不是全量重建）")
+
+		# 玩家中间那堆：散 2 张 → 用掉 1 张 → 剩 1 张
+		cv.call("clear_all")
+		cv.call("sync_hand", 0, ["sausage", "gloves"], &"fan")
+		_check(int(cv.call("pending_count")) == 2, "道具：玩家中间散 2 张")
+		cv.call("sync_hand", 0, ["sausage"], &"hold")
+		_check(int(cv.call("pending_count")) == 1, "道具：玩家用掉一张 → 中间剩 1 张")
+
+		# 猫用 butter：走和玩家同一份「使用态」代码（先换脸 → 停留 → 缩没）
+		cv.call("clear_all")
+		cv.call("sync_hand", 1, ["butter", "gum"], &"hold")
+		cv.call("sync_hand", 1, ["gum"], &"hold")
+		await process_frame
+		var used_nodes := g.get_node("Cards").find_children("*_USED", "", true, false)
+		_check(used_nodes.size() >= 1, "道具：猫用 butter 也走使用态模型（和玩家同一份代码）")
+		cv.call("clear_all")
+		_check(int(cv.call("visible_card_count")) == 0, "道具：clear_all 之后桌上干净")
+
 	_finish()
 
 

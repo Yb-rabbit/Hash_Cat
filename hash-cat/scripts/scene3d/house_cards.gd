@@ -21,10 +21,16 @@ extends Node3D
 ## 中间那排 Pile_00… 占位模板同样在运行时藏掉（它们是发牌位置的「母版」，
 ## 位置早就烘进 HouseSlots 常量，运行时没人读 —— 露出来就是桌上一排白卡）。
 ##
-## 用法（driver 那边）：
-##     cards_view.spread(battle.items[Rules.PLAYER])        # 中间散开你自己的牌
-##     cards_view.fly_to_row(Rules.AI, battle.items[Rules.AI])   # 猫的飞进它那排
-##     await cards_view.placement_done                      # 你放完 → 交回行动权
+## 用法（driver 那边）—— **只有这一个入口**：
+##     cards_view.sync_hand(0, battle.items[Rules.PLAYER], &"fan")    # 你发牌：散在中间
+##     cards_view.sync_hand(1, battle.items[Rules.AI],     &"deal")   # 猫发牌：飞进它那排
+##     cards_view.sync_hand(0, battle.items[Rules.PLAYER], &"hold")   # 你用掉一张：只收那一张
+##     cards_view.sync_hand(1, battle.items[Rules.AI],     &"hold")   # 猫用掉一张：同一份代码
+##     await cards_view.placement_done                                 # 你放完 → 交回行动权
+##
+## ⚠️ 规矩：**流程里只准调 sync_hand**。set_hand / fly_to_row / spread / consume 只留给
+##   测试和手工调试；直接调它们 = 绕过 diff，就会重演「牌用了不消失 / 一闪一闪 / 双份」那套。
+##   桌上有什么永远等于 Battle.items[side] —— 3D 层不「发」牌，只「投影」。
 
 const HouseSlots := preload("res://scripts/scene3d/house_slots.gd")
 const HouseItems := preload("res://scripts/scene3d/house_items.gd")
@@ -336,6 +342,86 @@ func fly_to_row(side: int, ids: Array) -> void:
 		_tween_to(node, _to_local(_slot_xf(side, i)), fly_time, deal_step * float(i))
 
 
+# ---------------------------------------------------------------- 唯一入口：投影
+
+## 把某一侧「桌上」同步成 ids —— **3D 层唯一允许改「桌上有什么」的入口**。
+## 发牌 / 用掉 / 换弹全走它；流程里**别**再直接 set_hand / fly_to_row / queue_free。
+##
+## layout 只决定「新牌从哪出现」，不影响 diff 逻辑：
+##   &"fan"  ：玩家发牌 —— 散到桌子中间，你还得一张张搬进自己的格子
+##   &"deal" ：整批铺进该侧卡位（从中间飞入）—— 猫发牌 / 谁换弹
+##   &"hold" ：不动位置：多收少补，原地无动画 —— 用牌之后
+func sync_hand(side: int, ids: Array, layout: StringName = &"hold") -> void:
+	if _cards == null:
+		return
+	if layout == &"fan":
+		spread(ids)
+		return
+	if layout == &"deal":
+		fly_to_row(side, ids)
+		return
+	_sync_diff(side, ids)
+
+
+## diff：把现有（fan + slots）收/补到 ids。新增的原地落到第一个空位，无动画。
+func _sync_diff(side: int, ids: Array) -> void:
+	var want := _counts(ids)
+	# 1) 收走多出来的。fan 只属于玩家（还没搬上桌的那几张）。
+	if side == SIDE_PLAYER:
+		var i := _fan.size() - 1
+		while i >= 0:
+			var id := str(_fan[i].get("id", ""))
+			var left := int(want.get(id, 0))
+			if left > 0:
+				want[id] = left - 1
+			else:
+				var node = _fan[i].get("node")
+				_fan.remove_at(i)
+				if _held == i:
+					_held = -1
+				elif _held > i:
+					_held -= 1
+				_release(node)
+			i -= 1
+	# 2) 收走卡位里多出来的（走使用态动画 —— 和玩家点牌是同一条路）
+	for i in PER_SIDE:
+		var id := _slot_id(side, i)
+		if id.is_empty():
+			continue
+		var left := int(want.get(id, 0))
+		if left > 0:
+			want[id] = left - 1
+		else:
+			_consume_node(side, i)
+	# 3) 补上缺的（原地，不走飞入动画）
+	for id in want.keys():
+		for _k in int(want[id]):
+			_spawn_in_slot(side, str(id))
+
+
+## 在某一侧第一个空位造一张（没有空位就不造）。
+func _spawn_in_slot(side: int, id: String) -> Node3D:
+	for i in PER_SIDE:
+		if _slots[side][i] == null:
+			return _make_card(side, i, id)
+	return null
+
+
+## 直接把节点收掉（不走使用态）—— 清场 / 玩家还没搬上桌的那种。
+func _release(node) -> void:
+	if node != null and is_instance_valid(node):
+		(node as Node3D).queue_free()
+
+
+## 统计一批 id 的张数（同 id 多张 = 计数 > 1）。
+func _counts(ids: Array) -> Dictionary:
+	var out := {}
+	for x in ids:
+		var k := str(x)
+		out[k] = int(out.get(k, 0)) + 1
+	return out
+
+
 # ---------------------------------------------------------------- 抬起 / 入格
 
 ## 抬起中间那堆的第 i 张（再点同一张没用；点别的会先把手里那张放回去）。
@@ -383,22 +469,33 @@ func place(slot: int) -> void:
 
 ## 桌上某一格那张牌的 id（没有 → 空串）。名字形如 Card_P_03_red_cross → 取前缀后面的部分。
 func card_id_at(slot: int) -> String:
-	var node := card_at(SIDE_PLAYER, slot)
+	return _slot_id(SIDE_PLAYER, slot)
+
+
+## 某一侧第 slot 格那张的 id（没有 → 空串）。名字形如 Card_P_03_red_cross。
+func _slot_id(side: int, slot: int) -> String:
+	var node := card_at(side, slot)
 	if node == null or not is_instance_valid(node):
 		return ""
-	var head := "Card_P_%02d_" % slot
+	var head := "Card_%s_%02d_" % ["P" if side == SIDE_PLAYER else "A", slot]
 	var n := str(node.name)
-	return n.substr(head.length()) if n.begins_with(head) else n
+	return n.substr(head.length()) if n.begins_with(head) else ""
 
 
 ## 这张真的用掉了：从桌上收走（向上飘一点 + 缩没）。
-## **只收节点** —— 规则层 Battle.items 已经由上层改完，这里不碰。
+## 玩家点牌、猫用牌 **都走这一条**（sync_hand → _sync_diff → _consume_node），
+## 所以两边动画永远一致。**只收节点** —— 规则层 Battle.items 已经由上层改完，这里不碰。
 func consume(slot: int) -> String:
-	var id := card_id_at(slot)
+	return _consume_node(SIDE_PLAYER, slot)
+
+
+## 收走某一侧第 slot 格那张（使用态模型 → 停留 used_hold → 缩没）。
+func _consume_node(side: int, slot: int) -> String:
+	var id := _slot_id(side, slot)
 	if id.is_empty():
 		return ""
-	var node := card_at(SIDE_PLAYER, slot)
-	_slots[SIDE_PLAYER][slot] = null
+	var node := card_at(side, slot)
+	_slots[side][slot] = null
 	_clear_glow()
 	if node == null or not is_instance_valid(node):
 		return id
