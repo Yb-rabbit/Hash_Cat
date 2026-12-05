@@ -545,8 +545,12 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	if b == null or _cards == null:
 		return
 	if _dealing or _busy:
+		print("[3d] 用牌被挡：正在演（dealing=%s busy=%s）" % [str(_dealing), str(_busy)])
+		_cards.call("shake", slot)
 		return
 	if b.state != Rules.State.ACTION_SELECT or b.current != Rules.PLAYER:
+		print("[3d] 用牌被挡：state=%d current=%d（不是你的选择阶段）" % [b.state, b.current])
+		_cards.call("shake", slot)
 		return
 	var gen := _gen
 	var res := b.use_item(id)
@@ -639,7 +643,7 @@ func _round_over() -> void:
 			match_flow.round_index, match_flow.round_word(),
 		])
 		if _pres != null:
-			await _pres.present_revive(match_flow.hp_max())
+			await _pres.present_revive(match_flow.hp_max(), true)   ## true = 跳过黑屏（刚才被打黑过了）
 		if not match_flow.next_round():
 			return
 		_advance_round()

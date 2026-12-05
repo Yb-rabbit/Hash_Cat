@@ -543,9 +543,11 @@ func present_round_start(round_index: int, hp_max: int) -> void:
 ## 被救回来（经典第 1、2 局输掉）：黑屏 → 电极（睁眼那一下相机在抖）→ 探身看板 →
 ## 血量重新 0 → X。**局号不动**：还是这一局，只是从头再打。
 ## 局号也要重新点亮一次（它同样是「初始化工具」，点完血格就收走）。
-func present_revive(hp_max: int) -> void:
+func present_revive(hp_max: int, skip_blackout := false) -> void:
 	step_started.emit(&"revive")
-	await _blackout_beat()
+	# 玩家刚被打黑过（致命那一发）就**别再黑一次**：直接从「看板 + 血格归位」接上。
+	if not skip_blackout:
+		await _blackout_beat()
 	if _dir != null:
 		await _dir.play(&"count")
 	if _board != null:
