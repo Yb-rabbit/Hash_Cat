@@ -480,10 +480,11 @@ func _shoot(actor: int, target: int, gen: int) -> Dictionary:
 	var victim := actor if target == Rules.Target.SELF else 1 - actor
 	var aimed_at_me := actor == Rules.AI and target != Rules.Target.SELF
 	var res := b.request_shoot(target)
-	print("[3d] 开炮：%s → %s · %s" % [
+	print("[3d] 开炮：%s → %s · %s · damage=%d · 血 你=%d 猫=%d · 下一手=%d" % [
 		"你" if actor == Rules.PLAYER else "猫",
 		"自己" if target == Rules.Target.SELF else "对面",
 		"过期" if suit == Rules.Suit.EXPIRED else "新鲜",
+		int(res.get("damage", 0)), int(b.hp[0]), int(b.hp[1]), int(b.current),
 	])
 	# 它把炮口转过来 —— 这一句是「对手回合没有动作」的一半解释，得说出口。
 	# 但要说在**炮口已经指着你**的那一拍之后（先在就喊，字会打在推近的画面上）。
@@ -559,6 +560,7 @@ func _on_card_clicked(slot: int, id: String) -> void:
 		_cards.call("shake", slot)
 		return
 	print("[3d] 用牌：%s" % id)
+	_hud.call("flash_item", id)   ## 底部亮 1.8 秒：告诉你它生效了
 	_cards.call("consume", slot)
 	if bool(res.get("reloaded", false)):
 		await _play_load(true)
@@ -591,6 +593,9 @@ func _ai_turn() -> void:
 		if str(d.get("action", "")) == "item":
 			var used := b.use_item(str(d.get("item", "")))
 			if bool(used.get("ok", true)):
+				# 猫用掉一张：**立刻重摆它那排**（以前只在换弹时刷，所以牌「用了不消失、越堆越多」）。
+				if _cards != null:
+					_cards.call("set_hand", 1, b.items[Rules.AI])
 				if bool(used.get("reloaded", false)):
 					await _play_load(true)
 					if gen != _gen:

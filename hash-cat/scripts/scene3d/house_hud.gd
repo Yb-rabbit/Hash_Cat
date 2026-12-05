@@ -26,7 +26,7 @@ const LINES := {
 	&"entry":        ["请查阅知情协议……", "你来了，坐下吧"],
 	&"reload":       ["看清楚。%d 发 —— %d 新鲜、%d 过期。"],
 	&"revived":      ["打起精神……", "别分心……"],
-	&"aim_hint":     ["让我看看能有多大的胆子"],
+	&"aim_hint":     ["让我看看你有多大的胆子"],
 	&"pick_target":  ["想清楚你的目标……"],
 	&"your_turn":    ["现在，该你了", "轮到你了", "手别抖"],
 	&"ai_turn":      ["该我了"],
@@ -69,8 +69,10 @@ const TARGET_NONE := -1
 
 @export_group("道具行（屏幕底部，玩家一侧）")
 ## 离屏幕底部多远（px）。默认在台词条上方。**只在鼠标指到道具时显示**。
-@export var item_row_bottom := 128.0
-@export var item_row_size := 15
+@export var item_row_bottom := 180.0
+## 名称字号 / 用法字号（用法比名称小一号，只占一行）。
+@export var item_name_size := 26
+@export var item_desc_size := 19
 @export var item_row_hot := Color(1.0, 0.86, 0.55, 0.95)
 
 @export_group("目标环")
@@ -151,7 +153,10 @@ var _focus_t := 1.0              ## 锁定脉冲进度 0→1
 var _tween: Tween = null
 var _hint_on := false            ## 「现在能点车」的提示开着吗（只有鼠标真指到车上才画十字）
 var _hint_t := 0.0               ## 提示相位（秒）—— 只用来让十字轻轻起伏
-var _item_row: Label = null          ## 底部那行「名称 —— 用法」（只有指到道具时才显示）
+var _item_box: VBoxContainer = null   ## 底部那块：名称一行 + 用法一行（只有指到道具时才显示）
+var _item_name: Label = null
+var _item_desc: Label = null
+var _item_flash_t := 0.0          ## > 0 = 「刚用过这张」，这段时间别被鼠标移开打断
 var _cursor: int = -1            ## 上一次设的鼠标形状（Input.CursorShape；和 house_cards 不抢）
 var _fx_side := TARGET_NONE      ## 命中白环炸在哪一侧
 var _fx_t := 1.0                 ## 白环进度 0→1（1 = 已经放完）
@@ -239,20 +244,24 @@ func _build() -> void:
 
 	# 信息卡不建了：3D 有计分板，左上角再挂三行常驻文字只会挡视线。
 	# （set_info / clear_info / info_text 都做了 null 保护，不建就是彻底不出现。）
-	# 道具行：屏幕底部一行「名称 —— 用法」。**平时不显示**（玩家不瞎），指到道具才冒出来。
-	_item_row = Label.new()
-	_item_row.name = "ItemRow"
-	_item_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_item_row.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_item_row.add_theme_font_size_override("font_size", item_row_size)
-	_item_row.add_theme_color_override("font_color", item_row_hot)
-	_item_row.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
-	_item_row.add_theme_constant_override("outline_size", 4)
-	_item_row.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	_item_row.offset_top = -(item_row_bottom + 22.0)
-	_item_row.offset_bottom = -item_row_bottom
-	_item_row.visible = false
-	_root.add_child(_item_row)
+	# 道具介绍：屏幕底部**名称一行 + 用法一行**（用法小一号、只占一行）。
+	# 平时不显示（玩家不瞎），鼠标指到道具才冒出来。
+	_item_box = VBoxContainer.new()
+	_item_box.name = "ItemRow"
+	_item_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_item_box.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_item_box.offset_top = -(item_row_bottom + 92.0)
+	_item_box.offset_bottom = -item_row_bottom
+	_item_box.alignment = BoxContainer.ALIGNMENT_END
+	_item_box.add_theme_constant_override("separation", 2)
+	_item_box.visible = false
+	_root.add_child(_item_box)
+
+	_item_name = _mk_item_label(item_name_size, item_row_hot)
+	_item_box.add_child(_item_name)
+	_item_desc = _mk_item_label(item_desc_size, item_row_hot)
+	_item_desc.modulate = Color(1.0, 1.0, 1.0, 0.80)   ## 用法比名称暗一档
+	_item_box.add_child(_item_desc)
 	_build_overlay()
 
 
@@ -550,6 +559,7 @@ func _process(delta: float) -> void:
 	_tick_line(delta)
 	_tick_rings(delta)
 	_tick_fx(delta)
+	_tick_item_flash(delta)
 	_tick_cursor()
 
 
@@ -736,19 +746,50 @@ func aim_point(side: int) -> Vector3:
 const HouseItems := preload("res://scripts/scene3d/house_items.gd")
 
 
-## 鼠标指到哪个道具 → 屏幕底部显示「名称 —— 用法」。空串 = 收起。
-## **平时不显示**：玩家不瞎，指到才说。
+## 鼠标指到哪个道具 → 屏幕底部显示「名称」+「用法」（两行，用法小一号）。
+## 空串 = 收起。**平时不显示**：玩家不瞎，指到才说。
 func set_item_focus(id: String) -> void:
-	if _item_row == null:
+	if _item_box == null:
 		return
 	var info := HouseItems.info_of(id)
 	if info.is_empty():
-		_item_row.visible = false
+		if _item_flash_t > 0.0:
+			return              ## 刚用过、正亮着：别被鼠标移开打断
+		_item_box.visible = false
 		return
-	var title := str(info[0])
-	var desc := str(info[1]) if info.size() > 1 else ""
-	_item_row.text = ("%s —— %s" % [title, desc]) if desc != "" else title
-	_item_row.visible = true
+	_item_name.text = str(info[0])
+	_item_desc.text = str(info[1]) if info.size() > 1 else ""
+	_item_desc.visible = _item_desc.text != ""
+	_item_box.visible = true
+
+
+## 用掉一张道具：底部「名称 + 用法」亮 hold 秒再自己收。
+## 为什么要有：牌一收走，屏幕上什么都没发生 —— 玩家不知道它生效了（这就是「道具没效果」）。
+func flash_item(id: String, hold := 1.8) -> void:
+	set_item_focus(id)
+	_item_flash_t = hold
+	if _item_box != null:
+		_item_box.visible = true
+
+
+func _tick_item_flash(delta: float) -> void:
+	if _item_flash_t <= 0.0:
+		return
+	_item_flash_t = maxf(_item_flash_t - delta, 0.0)
+	if _item_flash_t <= 0.0 and _item_box != null:
+		_item_box.visible = false
+
+
+## 底部道具介绍用的小标签（居中 + 描边，暗场景也读得清）。
+func _mk_item_label(fs: int, col: Color) -> Label:
+	var l := Label.new()
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", fs)
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
+	l.add_theme_constant_override("outline_size", 5)
+	return l
 
 
 ## 注意：打开 ≠ 屏幕上立刻有圈。只有鼠标**真的指到车身上**才画那个十字

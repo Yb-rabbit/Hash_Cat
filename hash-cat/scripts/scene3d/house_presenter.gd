@@ -873,6 +873,7 @@ func _set_lights(s: float, f: float, a: float) -> void:
 func _ledger(side: int, hp: int) -> void:
 	if _board == null:
 		return
+	print("[血] %s → %d" % ["你" if side == Rules.PLAYER else "猫", hp])   ## 排查「血越打越多」：谁写的、写的几
 	_board.set_hp(side, hp)
 	_board.pop_hp(side)
 

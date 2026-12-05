@@ -24,7 +24,7 @@ const USED_MODELS := {
 }
 
 ## 模型统一缩放（Blender 里尺寸不准时用它微调，别回去改模型）。
-const MODEL_SCALE := 1.0
+const MODEL_SCALE := 1.5
 
 ## 临时色块（红橙黄绿青蓝紫，对应 Rules.ITEM_POOL 的七种）。
 ## 只是为了让「我几张、猫几张、各是什么」在 3D 里一眼可读，会和真模型一起作废。
