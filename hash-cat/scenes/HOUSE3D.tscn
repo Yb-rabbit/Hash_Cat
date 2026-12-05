@@ -11,8 +11,8 @@
 [ext_resource type="Script" uid="uid://cl2mp4vctgy6n" path="res://scripts/scene3d/house_entry.gd" id="9_entry"]
 [ext_resource type="Script" uid="uid://bjk5tj5bwbgc8" path="res://scripts/scene3d/house_cards.gd" id="10_cardview"]
 [ext_resource type="PackedScene" path="res://scenes/HouseHud3D.tscn" id="11_hud"]
-[ext_resource type="Script" path="res://scripts/scene3d/house_game.gd" id="12_game"]
-[ext_resource type="Script" path="res://scripts/scene3d/cam_rig.gd" id="13_rig"]
+[ext_resource type="Script" uid="uid://os1uehcub66r" path="res://scripts/scene3d/house_game.gd" id="12_game"]
+[ext_resource type="Script" uid="uid://bqmtxxbwpiqnd" path="res://scripts/scene3d/cam_rig.gd" id="13_rig"]
 
 [sub_resource type="Environment" id="Environment_81fc6"]
 background_mode = 1
@@ -76,24 +76,6 @@ camera_path = NodePath("../Cameras/CamFire")
 [node name="HOUSE3D" type="Node3D" unique_id=2085527485]
 
 [node name="Room" parent="." unique_id=2008272149 instance=ExtResource("1_18wi6")]
-
-[node name="LAMP_BULB" parent="Room"]
-cast_shadow = 0
-
-[node name="LAMP_CAP" parent="Room"]
-cast_shadow = 0
-
-[node name="LAMP_CORD" parent="Room"]
-cast_shadow = 0
-
-[node name="LAMP_RIM" parent="Room"]
-cast_shadow = 0
-
-[node name="LAMP_SHADE" parent="Room"]
-cast_shadow = 0
-
-[node name="LAMP_SHADE_IN" parent="Room"]
-cast_shadow = 0
 
 [node name="Props" type="Node3D" parent="." unique_id=1536492765]
 
@@ -173,7 +155,7 @@ fov = 42.0
 near = 0.03
 far = 200.0
 
-[node name="CamRig" type="Camera3D" parent="Cameras"]
+[node name="CamRig" type="Camera3D" parent="Cameras" unique_id=876431204]
 transform = Transform3D(0.9990947, -0.009539566, 0.04145704, 0, 0.97453237, 0.224247, -0.042540442, -0.224044, 0.97365016, 0.05, 1.24, 1.2753065)
 fov = 56.105835
 near = 0.03
@@ -236,9 +218,9 @@ script = ExtResource("9_entry")
 [node name="CardsView" type="Node3D" parent="." unique_id=1381380919]
 script = ExtResource("10_cardview")
 
-[node name="Hud" parent="." instance=ExtResource("11_hud")]
+[node name="Hud" parent="." unique_id=73864230 instance=ExtResource("11_hud")]
+chars_per_sec = 14.0
+min_show = 1.6
 
-[node name="Game" type="Node" parent="."]
+[node name="Game" type="Node" parent="." unique_id=8952436]
 script = ExtResource("12_game")
-
-

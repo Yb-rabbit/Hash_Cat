@@ -23,16 +23,14 @@ extends CanvasLayer
 # ║  人格：对面是猫。冷脸、极嚣张、不解释。一句 4–8 字，说清事就停。       ║
 # ╚══════════════════════════════════════════════════════════════════════╝
 const LINES := {
-	&"entry":       "来了。坐。",          # 推门进来、定格那一下
-	&"contract":    "签了，就坐下。",      # 生死状（猫把纸推过来）
-	&"round":       "第 %d 轮。",          # 计分机数字滚稳之后（%d = 轮次）
+	&"entry":       "你回来了，招呼都不打",          # 推门进来、定格那一下
 	&"reload":      "装填。%d 发 —— %d 新鲜、%d 过期。过期打中谁，谁掉一格。",
-	&"revived":     "电还有。这局重开。",  # 被救回来（经典第 1、2 局）
-	&"aim_hint":    "点车。",              # **点之前**就说的那半句（鼠标指到车上有十字）
-	&"pick_target": "再点环。",            # 点了坦克之后（环亮着，等玩家指环）
-	&"your_turn":   "该你了。",            # 你那一侧的铃亮
-	&"ai_turn":     "该我了。",            # 它那一侧的铃亮
-	&"ai_aim":      "别动。",              # 它把炮口转过来（接在 ai_turn 之后）
+	&"revived":     "嗯，算在你第八条尾巴的份上……",  # 被救回来（经典第 1、2 局）
+	&"aim_hint":    "你先看这里有哪个最好摸？",              # 开局教学：**只第一局说一次**
+	&"pick_target": "已调整至最蓬松状态……",            # 开局教学：**只第一局说一次**，没改进去
+	&"your_turn":   "该你了",            # 开局教学：**只第一局说一次**
+	&"ai_turn":     "该我了",            # 它那一侧的铃亮
+	&"ai_aim":      "别动",              # 它把炮口转过来（接在 ai_turn 之后）
 	&"hit":         "过期。掉一格。",      # 打中（过期）
 	&"blank":       "这发空的。",          # 空包弹（新鲜）
 	&"win":         "这局给你。",          # 这一局你赢
@@ -350,20 +348,62 @@ func _flat(bg: Color, border: Color, width: int, radius: int) -> StyleBoxFlat:
 
 # ---------------------------------------------------------------- 台词
 
-## **只放行这 7 句**（教程 / 关键点 / 高光）。LINES 里其余的留着备查，但一律说不出声 ——
-## 这样即使某个调用点忘了删，也不会把「该你了」这种噪音又放出来。
+## 放行名单。**不在这里 = 一辈子说不出**（LINES 里留着只是备查）。
+##   entry / revived / ai_aim / win / lose  → 关键点、高光
+##   your_turn / aim_hint                  → 开局教学，走 say_once：**一场只说一次**
 const SAY_KEYS := [
-	&"entry", &"contract", &"round", &"revived", &"ai_aim", &"win", &"lose",
+	&"entry", &"revived", &"ai_aim", &"win", &"lose",
+	&"your_turn", &"aim_hint",
 ]
+
+var _once_said := {}            ## key → true：这场已经说过了
+var _cur_key: StringName = &""  ## 屏幕上这句是哪个 key（调试 / 自检 / 抓图用）
+
 
 ## 按台词表的键说一句（args 会填进 %d / %s）。不在 SAY_KEYS 里 = 静默跳过。
 func say(key: StringName, args := []) -> void:
-	if not SAY_KEYS.has(key):
+	if not SAY_KEYS.has(key) or not LINES.has(key):
 		return
-	var text := str(LINES.get(key, ""))
+	var text := str(LINES[key])
 	if not args.is_empty():
 		text = text % args
+	_cur_key = key
 	say_text(text)
+
+
+## 一次性台词：**这场说过就再也不说**（第二局起彻底安静）。
+## 想让它回到「每局都说」→ 调用点从 say_once 改回 say 就行。
+func say_once(key: StringName, args := []) -> void:
+	if _once_said.has(key):
+		return
+	_once_said[key] = true
+	say(key, args)
+
+
+## 这句这场说过没有（测试断言 / house_game 决定要不要等它读完）。
+func once_said(key: StringName) -> bool:
+	return _once_said.has(key)
+
+
+## 整场归零：**「再来一场」/ 测试重开必须调**，否则第二场一句教学都没有。
+func reset_once() -> void:
+	_once_said.clear()
+
+
+## 屏幕上这句的 key（没在显示就是空）。自检 / 抓图靠它断言「说出口的是哪一句」。
+func current_key() -> StringName:
+	return _cur_key if _showing else &""
+
+
+## 调试快进：台词瞬出瞬收。
+##
+## headless 自检 / 批量跑流程**只翻这一个开关**，别再各自去 set 三个参数 ——
+## 那样测试和实机的台词节奏是两套，测出来的东西不代表画面。
+## **不影响「说没说过」的记录**：once 标记该消耗还是消耗，否则测试和真机行为不一致。
+func debug_fast() -> void:
+	chars_per_sec = 0.0
+	hold_sec = 0.0
+	min_show = 0.0
 
 
 ## 直接说一句（调试 / 临时一句都走这个）。空串 = 这一拍不出字幕。
@@ -373,6 +413,9 @@ func say_text(text: String) -> void:
 		_hide_line(true)
 		return
 	_line_full = text
+	# 台词日志：只在 debug 构建打（正式导出不刷屏）。查「第一局才提示」靠它。
+	if OS.is_debug_build():
+		print("[台词] " + text)
 	_reveal = 0.0
 	_showing = true
 	_fading = false

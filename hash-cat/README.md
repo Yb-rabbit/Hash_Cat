@@ -449,7 +449,7 @@ tests/shot_demo.gd          # 2D 演出截图辅助（开始页三层 / 揭晓 /
 tests/test_scene3d.gd      # headless 3D 灰盒结构自检
 tests/test_game3d.gd       # headless 3D 玩法自检（P0）
 tests/test_game3d_scene.gd # headless 3D 可玩场景自检（P1）
-tests/test_house3d.gd      # headless HOUSE3D **流程**自检（局号初始化后收走 / 被救回来 / 结算幕 / 弹药盒竖立翻盖）
+tests/test_house3d.gd      # headless HOUSE3D **流程**自检（局号初始化后收走 / 被救回来 / 结算幕 / 弹药盒竖立压扁不破盖 / 教学台词只第一局）
 tools/shot_house3d.gd      # HOUSE3D 抓图（等到某一拍再拍：--when=board 局号初始化 / ammo 盒盖翻开）
 shots/2d_mint.png          # 2D 场景截图（本地生成，--shot / --helpopen / --logopen；shots/ 被 gitignore）
 shots/2d_load.png          # 装填演出：分堆亮出（--shotslow --shotdelay 生成）

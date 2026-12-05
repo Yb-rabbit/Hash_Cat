@@ -6,8 +6,10 @@ extends SceneTree
 ##   ① 坐下 → 计分机：中间 "-" → 局号 → 双方 0 → X（血格不许是空的）→ 才装填
 ##   ② 第 1、2 局输掉 = **被救回来**重打同一局（局号不动、血量归位、不摆结算幕）
 ##   ③ 第 3 局输掉 = 结算幕（无比分）；点按钮回到第 1 局
-##   ④ 弹药盒：子弹**竖立**插在槽位上（横躺 0.052 > 列距 0.030，必穿），底面贴内衬
+##   ④ 弹药盒：子弹**竖立 + 压扁**插在槽位上（盒内只有 0.030 深，弹长 0.052，
+##      不压就顶穿盖子），底面贴内衬、顶不出盒口
 ##   ⑤ 局号只是「初始化工具」：点亮两侧血格之后收走，不做常驻悬浮
+##   ⑥ 教学台词（该你了 / 点车）只第一局说一次；整场归零后标记要清掉
 
 var fails := 0
 var checks := 0
@@ -36,9 +38,7 @@ func _run() -> void:
 		pres.set("anim", false)
 	var hud := g.get_node_or_null("Hud")
 	if hud != null:
-		hud.set("chars_per_sec", 0.0)
-		hud.set("hold_sec", 0.0)
-		hud.set("min_show", 0.0)
+		hud.call("debug_fast")     # 台词瞬出瞬收：只翻这一个开关，别各自改参数
 	var rig := g.get_node_or_null("Cameras/CamRig")
 	if rig != null:
 		rig.set("anim", false)
@@ -68,6 +68,11 @@ func _run() -> void:
 	_check(board.lit_count() == chamber, "灯 = 本次装填 %d 发" % chamber)
 	_check(not board.round_visible(), "局号初始化完就收走（不常驻悬浮）")
 
+	# 教学台词：第一局说过（发牌完 _set_idle 才开口，给它几帧）
+	await _wait_until(func() -> bool: return bool(hud.once_said(&"aim_hint")), 240)
+	_check(hud.once_said(&"your_turn"), "开局教学：第一局说了「该你了。」")
+	_check(hud.once_said(&"aim_hint"), "开局教学：第一局说了「点车。」")
+
 	# ---------------- ④ 弹药盒：子弹竖立在槽位上
 	var stage: Dictionary = flow.battle.stage_info()
 	var n_fresh := int(stage.get("fresh", 0))
@@ -92,7 +97,7 @@ func _run() -> void:
 			shown += 1
 			var box: AABB = r.mesh.get_aabb()
 			var c: Vector3 = r.transform * box.get_center()   # 旋转后的网格中心（盒子局部）
-			var half_h: float = absf(box.size.z * 0.5) * r.scale.y
+			var half_h: float = box.size.z * 0.5 * r.scale.z   # 长轴走 z（绕 X 立起来后才是高度）
 			low = minf(low, c.y - half_h)
 			high = maxf(high, c.y + half_h)
 			var best := 1.0e9
@@ -107,7 +112,8 @@ func _run() -> void:
 		_check(shown == chamber, "盒里插着 %d 发（= 本次装填）" % shown)
 		_check(off < 0.001, "每一发都对准某个槽位（最大偏移 %.4f m）" % off)
 		_check(absf(low - floor_y) < 0.001, "子弹底面贴内衬（y=%.4f / 应为 %.4f）" % [low, floor_y])
-		_check(high > 0.038, "子弹顶出盒口（顶到 %.4f）→ 是竖立的，不是躺着" % high)
+		_check(high < 0.038, "子弹顶不出盒口（顶到 %.4f / 盒口 0.0380）→ 合盖不会切断" % high)
+		_check(high - low <= 0.0305, "子弹整根装进盒内（高 %.4f / 内深 0.0300）" % (high - low))
 		_check(n_blank == n_fresh and n_live == n_expired,
 			"颜色对得上配比（空包 %d / 实弹 %d）" % [n_blank, n_live])
 
@@ -159,6 +165,8 @@ func _run() -> void:
 
 	# ---------------- 一场归零：板子回到 "- / 0 / 0"
 	game._reset_match()
+	_check(not hud.once_said(&"your_turn") and not hud.once_said(&"aim_hint"),
+		"归零：教学台词标记也清掉（下一场会重新提示一次）")
 	_check(board.round_text() == HouseScoreboard.ROUND_EMPTY, "归零：中间回到「-」")
 	_check(int(board.hp_of(Rules.PLAYER)) == 0 and int(board.hp_of(Rules.AI)) == 0, "归零：血量写回 0")
 	_check(board.hp_visible(Rules.PLAYER), "归零：0 也显示着（不是隐藏）")

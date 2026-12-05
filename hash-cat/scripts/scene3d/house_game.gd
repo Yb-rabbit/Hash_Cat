@@ -170,7 +170,8 @@ func _begin_round(replay := false) -> void:
 		return
 	if _pres != null:
 		await _pres.present_round_start(match_flow.round_index, match_flow.hp_max())
-	await _say_wait(&"round", [match_flow.round_index])
+	# 局号**不念**：计分机中间那个数字就是局号，再念一遍纯噪音。
+	# （present_round_start 已经把「-」→ 局号 → 血量 → 收回 演完了，画面自己说清楚。）
 	await _play_load(false, true)
 	rounds_started += 1
 	_deal()
@@ -336,18 +337,29 @@ func _set_idle(cards_clickable: bool, do_rest := true) -> void:
 		_turret.rest()         # 按角度慢慢回零位（瞬移 / 0.3 秒硬拉都是一次「诡异跳动」）
 	if _cards != null:
 		_cards.set("interactive", cards_clickable)
+	if cards_clickable:
+		_hint_aim()            # 开局教学：第一局才真说，之后内部直接 return（零耗时）
 
 
-## 交接演完先报「该你了。」，隔一拍再说「点车。」。
+## 开局教学：**只在第一局、第一次轮到玩家时**说「该你了。」+「点车。」。
 ##
-## 为什么要分开：两句挤在同一帧会互相顶掉（后一句直接替换前一句）；
-## 更要紧的是**提示必须在玩家动手之前出现** —— 以前那句「点车，再点环。」是
-## 点了车才说的，等于在事成之后才给说明书。
+## 为什么要分两句：挤在同一帧会互相顶掉（后一句直接替换前一句）；更要紧的是
+## **提示必须在玩家动手之前出现** —— 以前那句「点车，再点环。」是点了车才说的，
+## 等于在事成之后才给说明书。
 ##
-## **已停用**：两句都从台词表里删了（每回合都提醒 = 噪音）。函数体保留说明，
-## 真要恢复操作提示就在这里加一句 _say(&"aim_hint")，并把 key 加回 SAY_KEYS。
+## 为什么只第一局：每回合都提醒 = 噪音。第二局起玩家已经会了，车身上还有可点的
+## 呼吸提示（那是零文字的，永远在）。走 say_once，标记在 HouseHud 里，
+## 整场重开时 _reset_match() 会清掉。
+##
+## **先查再说**：说过之后这里零耗时 —— 不给每回合白加一个 await。
 func _hint_aim() -> void:
-	pass
+	if _hud == null or _hud.once_said(&"aim_hint"):
+		return
+	var gen := _gen
+	await _say_once_wait(&"your_turn")     # 先「该你了。」并让它读完
+	if gen != _gen:
+		return
+	await _say_once_wait(&"aim_hint")      # 再「点车。」
 
 
 ## 焦点锁定：**只有一件事驱动炮口 —— 鼠标指到哪个环上**。
@@ -653,6 +665,9 @@ func _on_overlay_pressed() -> void:
 func _reset_match() -> void:
 	match_flow.start_match()
 	_bind()
+	# 教学台词也跟着归零：新的一场，第一局该重新提示一次。
+	if _hud != null:
+		_hud.reset_once()
 	if _board != null:
 		_board.clear_lamps()
 		_board.set_turn(-1)
@@ -730,6 +745,38 @@ func _say_wait(key: StringName, args := []) -> void:
 		return
 	await _settle()
 	await _hud.say_wait(key, args)
+
+
+## 一次性台词（说完就走）：这场说过就不再说。
+##
+## ⚠️ 顺序是**先 settle、后判 once**：反过来的话，镜头移动那半秒里两次调用会
+## 同时通过检查、把同一句说两遍。
+func _say_once(key: StringName, args := []) -> void:
+	if _hud == null:
+		return
+	await _settle()
+	if _hud.once_said(key):
+		return
+	_hud.say_once(key, args)
+
+
+## 一次性台词 + 等它读完（教学那两句要用这个，不然会说一句顶一句）。
+func _say_once_wait(key: StringName, args := []) -> void:
+	if _hud == null:
+		await get_tree().process_frame
+		return
+	await _settle()
+	if _hud.once_said(key):
+		return
+	_hud.say_once(key, args)
+	# 标记在 say_once 里就置上了，这里要等的是「屏幕上这句」，不是标记。
+	# 借 say_wait 的等待逻辑：它只轮询 _showing，不会再说一遍。
+	if not _hud.is_showing():
+		return
+	var left := maxf(_hud.min_show, _hud.typing_time()) + _hud.hold_sec + 0.05
+	while _hud != null and _hud.is_showing() and left > 0.0:
+		await get_tree().process_frame
+		left -= get_process_delta_time()
 
 
 # ---------------------------------------------------------------- 命令行

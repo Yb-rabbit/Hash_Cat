@@ -13,11 +13,15 @@ extends Node3D
 ##                        1..4 = MAT_Shell_Live（红）/ 5..8 = MAT_Shell_Blank（蓝），纯色无贴图
 ##     AMMO_SLOT_1..8     (±0.045/±0.015, 0.021, ±0.029) = 2 排 × 4 列
 ##
-## 所以这里只做一件事：**把子弹竖起来插进槽位 → 开盖给你看 → 合上**。
+## 所以这里只做一件事：**把子弹立起来、压到盒口以下 → 开盖给你看 → 合上**。
 ##
-## 为什么必须竖起来：横躺时子弹**长度 0.052 > 列距 0.030**，一发跨两格，怎么摆都会
-## 互相穿、顶出盒壁（以前那版「穿模」的真身，不是参数没调好）。
-## 竖起来之后占位 0.026 × 0.026（高 0.052），一发一格、间隙 4mm，永远不碰。
+## 为什么必须压扁（不是「调调参数」）：盒口 = Wall 顶 **y = 0.038**、内衬顶 y = 0.008
+## → **盒内只有 0.030 深**，而弹长 0.052。原样竖起来要高出 0.022（42%），
+## **合盖那一下盖子会把子弹直接切断**。所以 stand_scale 把长轴压到 0.55（高 0.0286，
+## 顶 0.0366，留 1.4mm 不碰盖）、直径压到 0.85（保住一发一格）。
+##
+## （旧注释说「横躺 0.052 > 列距 0.030，一发跨两格」是读错了轴 —— 长轴沿 z、列距沿 x，
+##   横躺其实装得下。这里仍然竖立，是因为**立着才一眼数得清几蓝几红**。）
 ##
 ## 盒子里看到的是**配比**（几蓝几红），不是顺序（谁在第几发）—— 颜色是打乱的，不泄题。
 ##
@@ -41,6 +45,15 @@ extends Node3D
 ## 子弹**底面**坐在多高（米，相对盒子根）。内衬顶面实测 y = 0.008。
 @export var floor_y := 0.008
 
+## 竖立后的缩放，**在旋转前的局部空间**：x/y = 直径、z = 弹轴长度。
+##
+## 为什么必须压：盒口（Wall 顶）y = 0.038、内衬顶 y = 0.008 → **内深只有 0.030**，
+## 而弹长 0.052 —— 竖起来会高出 0.022（42%），**合盖时盖子直接把子弹切断**。
+## 长轴压到 0.55 → 高 0.0286、顶 0.0366，留 1.4mm 不碰盖；
+## 直径压到 0.85（0.0221）保住「一发一格」的间隙（列距 0.030）。
+## 代价是长:径 = 1.29:1 的短胖壳 —— 要 2:1 只能去 Blender 把 Wall 加高。
+@export var stand_scale := Vector3(0.85, 0.85, 0.55)
+
 @export_group("翻盖（秒 / 度）")
 ## 开盖转到多少度（负数 = 向后上方翻）。
 @export_range(-170.0, -30.0, 1.0) var lid_open_deg := -100.0
@@ -59,6 +72,9 @@ extends Node3D
 
 var _rounds: Array[MeshInstance3D] = []
 var _slots: Array[Node3D] = []
+## 每发子弹**在 glb 里的原始 transform**（节点带 x 偏移，网格自带 y/z 偏移）。
+## 复位必须还这个，不能归零 —— 归零等于把 8 发叠到 x=0 的两条线上。
+var _rest: Array[Transform3D] = []
 var _lid: Node3D = null
 var _live_mat: Material = null      ## 实弹（红）：模型里 AMMO_ROUND_1 那份
 var _blank_mat: Material = null     ## 空包（蓝）：模型里 AMMO_ROUND_5 那份
@@ -109,6 +125,7 @@ func _find_box() -> Node3D:
 func _resolve() -> void:
 	_rounds.clear()
 	_slots.clear()
+	_rest.clear()
 	var box := _find_box()
 	if box == null:
 		return
@@ -120,6 +137,7 @@ func _resolve() -> void:
 			break
 		_rounds.append(r)
 		_slots.append(s)
+		_rest.append(r.transform)
 		i += 1
 	if _rounds.is_empty():
 		return
@@ -163,9 +181,11 @@ func _flat(c: Color) -> StandardMaterial3D:
 ## 没装弹的盒子看起来就该是空的、关着的。
 func reset() -> void:
 	_kill_lid_tw()
-	for r in _rounds:
+	for k in _rounds.size():
+		var r: MeshInstance3D = _rounds[k]
 		r.visible = false
-		r.transform = Transform3D(Basis(), Vector3.ZERO)
+		# 还回 glb 里的原姿态（横躺 4×2）。**不能归零**：节点自带 x 偏移。
+		r.transform = _rest[k] if k < _rest.size() else Transform3D()
 		r.material_override = null
 	if _lid != null:
 		_lid.rotation.x = 0.0
@@ -229,26 +249,43 @@ func _arrange(total: int, fresh: int, expired: int) -> void:
 	while tags.size() < n:
 		tags.append(0)
 	_shuffle(tags)
+	# 站位顺序：**先前排，再后排；同一排从中间往两边**。
+	# 按 1..N 顺序填会让 5 发挤在左半边（第 5 发落到后排最左），看着像摆歪了。
+	var order: Array[int] = []
+	for k in _slots.size():
+		order.append(k)
+	order.sort_custom(_slot_near_first)
 	for k in n:
 		var r: MeshInstance3D = _rounds[k]
-		_stand(r, _slots[k])
+		_stand(r, _slots[order[k]])
 		r.material_override = _blank_mat if tags[k] == 0 else _live_mat
 		r.visible = true
 
 
+## 槽位排序：前排优先（z 大 = 靠相机），同排从中间往两边（|x| 小的先）。
+func _slot_near_first(a: int, b: int) -> bool:
+	var pa: Vector3 = _slots[a].position
+	var pb: Vector3 = _slots[b].position
+	if absf(pa.z - pb.z) > 0.001:
+		return pa.z > pb.z
+	return absf(pa.x) < absf(pb.x)
+
+
 ## 一发子弹竖起来、落在槽位上：
-##   · 绕自己的 X 轴转 stand_pitch（横躺 → 竖立）
-##   · **绕网格中心转**（节点原点和网格中心差 (0, 0.021, ±0.029)，直接转会甩出去）
+##   · 绕自己的 X 轴转 stand_pitch（横躺 → 竖立），再套上 stand_scale 压扁
+##   · **绕网格中心转 / 缩放**（节点原点和网格中心差 (0, 0.021, ±0.029)，直接转会甩出去）
 ##   · 底面贴到 floor_y，x / z 对齐槽位
 func _stand(r: MeshInstance3D, slot: Node3D) -> void:
 	var box := AABB()
 	if r.mesh != null:
 		box = r.mesh.get_aabb()
+	var sc := stand_scale
 	var b := Basis(Vector3.RIGHT, deg_to_rad(stand_pitch))
-	var rc: Vector3 = b * box.get_center()               # 旋转后的网格中心（相对节点原点）
-	var half_h: float = absf(box.size.z * 0.5)           # 竖立后的半高
+	var full := b * Basis.from_scale(sc)                  # 旋转 × 缩放（一次算完）
+	var rc: Vector3 = full * box.get_center()             # 变换后的网格中心（相对节点原点）
+	var half_h: float = box.size.z * 0.5 * sc.z           # 竖立后的半高（长轴是原来的 z）
 	var target := Vector3(slot.position.x, floor_y + half_h, slot.position.z)
-	r.transform = Transform3D(b, target - rc)
+	r.transform = Transform3D(full, target - rc)
 
 
 ## Fisher–Yates（种子固定 → 同一条推演每次跑出来一样，方便回归）。
