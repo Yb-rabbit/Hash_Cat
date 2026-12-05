@@ -21,6 +21,8 @@ class_name HouseGame
 @export var hud: NodePath = ^"../Hud"
 @export var turret: NodePath = ^"../Turret"
 @export var scoreboard: NodePath = ^"../Scoreboard"
+## 桌上那台「免责书」终端（Props/Contract）。找不到 = 合同环节跳过。
+@export var contract: NodePath = ^"../Props/Contract"
 
 @export_group("节拍")
 ## 进门落座后先静多久再开口（秒）—— 先让人看清这间屋子，别一进门就开打。
@@ -38,6 +40,9 @@ var _cards: Node = null
 var _hud: HouseHud = null
 var _turret: HouseTurret = null
 var _board: HouseScoreboard = null
+const ContractScript := preload("res://scripts/scene3d/house_contract.gd")
+var _contract = null                  ## HouseContract（走 preload：class_name 缓存没刷新时也不会编不过）
+var _contract_done := false           ## 签过了（一次性：「再来一场」不再要）
 
 var _busy := false              ## 正在演 / 正在等玩家（true 时不吃新的开枪请求）
 var _armed := false             ## 目标环亮着（点了坦克、还没点环）
@@ -51,12 +56,15 @@ var _focus_side := -1           ## 炮口现在锁在哪个环上（-1 = 没锁�
 var _awaiting_overlay := false  ## 结算幕摆着、等玩家点按钮（这时不吃别的输入）
 var _auto_restarts := 0         ## --auto3d：结算幕自动点过一次就够了（别无限循环）
 var rounds_started := 0         ## 已经开过几局（自检 / 冒烟靠它等「这一局开完了」）
+var _lmb_prev := false          ## 上一帧左键按着吗（合同点击靠边沿检测）
+var _tick_logged := false        ## 合同轮询第一次跑到时打一行日志
 
 
 
 func _process(delta: float) -> void:
 	_clock += delta
 	_tick_focus()
+	_tick_contract(delta)   ## 合同：每帧轮询鼠标（不靠合同自己那套钩子）
 
 
 func _ready() -> void:
@@ -66,6 +74,9 @@ func _ready() -> void:
 	_hud = get_node_or_null(hud) as HouseHud
 	_turret = get_node_or_null(turret) as HouseTurret
 	_board = get_node_or_null(scoreboard) as HouseScoreboard
+	_contract = get_node_or_null(contract)
+	if _contract == null:
+		push_warning("[3d] 找不到 Props/Contract：合同环节跳过")
 
 	_auto = _has_arg("--auto3d")
 
@@ -74,6 +85,7 @@ func _ready() -> void:
 		_hud.target_pressed.connect(_on_target_pressed)
 		_hud.targeting_canceled.connect(_on_target_canceled)
 		_hud.overlay_pressed.connect(_on_overlay_pressed)
+		_hud.contract_click.connect(_on_contract_click)      ## 合同期间的点击由 HUD 转发（GUI 一定收得到）
 	if _cards != null:
 		if _cards.has_signal("card_placed"):
 			_cards.connect("card_placed", _on_card_placed)
@@ -86,6 +98,8 @@ func _ready() -> void:
 	match_flow = MatchFlow.new(Rules.make_rng(_int_arg("--seed=")), null)
 	match_flow.start_match()
 	_bind()
+	if _hud != null:
+		_hud.call("set_mode", match_flow.rules.rounds < 0)
 	_await_entry()
 
 
@@ -133,6 +147,39 @@ func _await_entry() -> void:
 	await _say_wait(&"entry")
 	if gen != _gen:
 		return
+	# 合同：入场后**必须先签**，签完才进第一轮。一次性 —— 「再来一场」不会再要。
+	# 三段：纸摊在桌上 → 点它（镜头低头凑近）→ 在近处签 → 抬回来 → 纸淡出。
+	if _contract != null and not _contract_done and not _has_arg("--skip-contract"):
+		var con_on = _contract.get("enabled")
+		if con_on == null or bool(con_on):
+			print("[3d] 合同：纸摊在桌上（点它才靠近）")
+			_contract.call("appear")
+			if _hud != null:
+				_hud.set_blocked(true)      ## 合同没签之前：坦克 / 目标环全部待机
+			if _auto:
+				_auto_sign_contract()
+			await _contract.tapped
+			if gen != _gen:
+				return
+			if _pres != null:
+				_pres.present_contract_look(true)            ## 低头凑近（**不 await**：别让镜头卡住签名）
+			if gen != _gen:
+				return
+			_contract.call("set_near", true)               ## 现在点 = 签名
+			var mode: int = await _contract.signed
+			print("[3d] 合同：签了 mode=%d" % mode)
+			if gen != _gen:
+				return
+			_contract_done = true
+			if _pres != null:
+				await _pres.present_contract_look(false)     ## 抬回来
+			await _contract.call("dismiss")                 ## 纸淡出 1 秒
+			if _hud != null:
+				_hud.set_blocked(false)     ## 签完才放行
+			_apply_mode(mode)
+			_reset_match()
+			if gen != _gen:
+				return
 	_begin_round()
 
 
@@ -155,6 +202,7 @@ func _begin_round(replay := false) -> void:
 		# 但屏幕状态不会自己复原）。
 		_hud.set_blackout(0.0, 0.0)
 		_hud.set_tank_hint(false)
+		_hud.call("reset_round_once")      ## 换局：每局一次的台词重新可用
 	if not replay and _board != null and match_flow.round_index <= 1:
 		# 一场的第一局：板子从 "-" 起（换到第 2/3 局时留着上一个数字，直接翻成本局）
 		_board.set_round(HouseScoreboard.ROUND_EMPTY)
@@ -298,6 +346,7 @@ func _on_tank_pressed() -> void:
 	if _hud != null:
 		_hud.arm(true)
 		_hud.set_tank_hint(false)      # 已经点过车了，可点提示收掉
+		_say_once(&"pick_target")
 	if _turret != null:
 		_turret.hold_ready()               # 准备攻击：抬到待发角，然后**停住不动**
 	if _cards != null:
@@ -338,6 +387,8 @@ func _set_idle(cards_clickable: bool, do_rest := true) -> void:
 	if _cards != null:
 		_cards.set("interactive", cards_clickable)
 	if cards_clickable:
+		if _hud != null:
+			_hud.call("say_round_once", &"your_turn")   ## 每局第一次轮到玩家，说一句
 		_hint_aim()            # 开局教学：第一局才真说，之后内部直接 return（零耗时）
 
 
@@ -439,7 +490,13 @@ func _shoot(actor: int, target: int, gen: int) -> Dictionary:
 		await _pres.present_fire(actor, victim, suit, int(b.hp[victim]),
 			func() -> void:
 				if aimed_at_me:
-					_say(&"ai_aim"))
+					_say(&"ai_aim"),
+		func() -> void:
+			# 揭晓完、炮响前：猫只对「玩家身上发生的事」开口
+			if aimed_at_me and suit == Rules.Suit.EXPIRED:
+				_say(&"hit")
+			elif suit == Rules.Suit.FRESH and actor == Rules.PLAYER and victim == Rules.PLAYER:
+				_hud.call("say_round_once", &"blank"))
 	if gen != _gen:
 		return res
 	if bool(res.get("reloaded", false)):
@@ -660,11 +717,30 @@ func _on_overlay_pressed() -> void:
 	await _wait(0.2)
 	_begin_round()
 
+## 合同里选了模式就换掉 rules；没选（-1）或和现在一样就什么都不做。
+## **只换 MatchFlow 对象** —— start_match 由紧接着的 _reset_match() 负责。
+func _apply_mode(mode: int) -> void:
+	if mode < 0 or match_flow == null:
+		return
+	var want_endless := mode == 1
+	var is_endless: bool = match_flow.rules.rounds < 0
+	if want_endless == is_endless:
+		return
+	match_flow = MatchFlow.new(Rules.make_rng(_int_arg("--seed=")),
+		RunRules.endless() if want_endless else RunRules.classic())
+	_bind()
+	if _hud != null:
+		_hud.call("set_mode", match_flow.rules.rounds < 0)
+	print("[3d] 模式：%s" % ("无尽" if want_endless else "经典"))
+
+
 
 ## 一场归零：MatchFlow 重开 + 计分机回到「- / 0 / 0」（灯全黑、铃都不亮）。
 func _reset_match() -> void:
 	match_flow.start_match()
 	_bind()
+	if _hud != null:
+		_hud.call("set_mode", match_flow.rules.rounds < 0)
 	# 教学台词也跟着归零：新的一场，第一局该重新提示一次。
 	if _hud != null:
 		_hud.reset_once()
@@ -802,3 +878,54 @@ func _int_arg(prefix: String) -> int:
 			return int(s.substr(prefix.length()))
 	return 0
 
+
+
+
+## 冒烟 / 截图：不等鼠标，自己点两下（走的是同一条路：click_at + tick_look）。
+func _auto_sign_contract() -> void:
+	await _wait(0.8)
+	if _contract == null or not bool(_contract.call("is_showing")):
+		return
+	var sp := Vector2(640.0, 360.0)
+	var scr = _contract.get("_screen")
+	var cam := get_viewport().get_camera_3d()
+	if scr != null and cam != null:
+		sp = cam.unproject_position((scr as Node3D).global_position)
+	_contract.call("click_at", sp)
+	_contract.call("tick_look", sp, 0.2)      ## 走完 0.12 秒确认 → tapped
+	print("[CONTRACT] auto click #1")
+	await _wait(2.2)                             ## 等镜头凑近 + set_near
+	if _contract == null:
+		return
+	# 镜头已经凑近：**重新算**纸的屏幕坐标（远处那套坐标已经打不中了）
+	var scr2 = _contract.get("_screen")
+	var cam2 := get_viewport().get_camera_3d()
+	var sp2 := sp
+	if scr2 != null and cam2 != null:
+		sp2 = cam2.unproject_position((scr2 as Node3D).global_position)
+	if bool(_contract.call("click_at", sp2)):
+		_contract.call("tick_look", sp2, 0.2)
+		print("[CONTRACT] auto click #2")
+
+
+## 合同的交互：**每帧轮询**，不依赖合同自己那套 _input / _process 钩子
+## （真机路径上那套没跑起来 —— 这就是「点纸没反应」的真身）。
+func _tick_contract(delta: float) -> void:
+	if _contract == null:
+		return
+	if not bool(_contract.call("is_showing")):
+		_lmb_prev = false
+		return
+	var mp := get_viewport().get_mouse_position()
+	if not _tick_logged:
+		_tick_logged = true
+		print("[CONTRACT] tick 在跑（鼠标 %s）" % str(mp))
+	_contract.call("tick_look", mp, delta)            ## 悬停高亮 + 手形 + 呼吸
+
+
+## HUD 在合同期间转过来的点击（这是唯一可靠的路径：HudRoot 铺满屏幕，必然收到）。
+func _on_contract_click(pos: Vector2) -> void:
+	if _contract == null:
+		return
+	print("[CONTRACT] screen-click %s" % str(pos))
+	_contract.call("click_at", pos)

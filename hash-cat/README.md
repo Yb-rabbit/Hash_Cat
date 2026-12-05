@@ -408,6 +408,7 @@ scenes/Table3D.tscn        # 3D 灰盒场景（独立），根节点挂 diorama.
 scenes/Table3DGame.tscn    # 3D 可玩场景 = Table3D + HUD
 scenes/HotpotPreview.tscn  # Blender 火锅店 v5 的实时预览（独立，只读美术数据）
 assets/hotpot/             # HashCat_Hotpot_v5.glb（152 节点 / 16 灯 / 4 相机 / 1 条运镜）
+assets/items/              # 七件道具的 glb（tissue/gum/butter/gloves/red_cross/sausage/headphones，规格见该目录 README.md）
 scripts/
   rules.gd                 # 常量 / 枚举 / 七张道具表（基础四张 + 解锁三张）/ 使用说明文案
   run_rules.gd             # 一场对局的规则：局数、血量曲线/游走、道具与装填阶梯、换弹先手
@@ -450,7 +451,7 @@ tests/test_scene3d.gd      # headless 3D 灰盒结构自检
 tests/test_game3d.gd       # headless 3D 玩法自检（P0）
 tests/test_game3d_scene.gd # headless 3D 可玩场景自检（P1）
 tests/test_house3d.gd      # headless HOUSE3D **流程**自检（局号初始化后收走 / 被救回来 / 结算幕 / 弹药盒竖立压扁不破盖 / 教学台词只第一局）
-tools/shot_house3d.gd      # HOUSE3D 抓图（等到某一拍再拍：--when=board 局号初始化 / ammo 盒盖翻开）
+tools/shot_house3d.gd      # HOUSE3D 抓图（等到某一拍再拍：--when=board 局号初始化 / ammo 盒盖翻开 / contract 合同终端 / items 七件道具）
 shots/2d_mint.png          # 2D 场景截图（本地生成，--shot / --helpopen / --logopen；shots/ 被 gitignore）
 shots/2d_load.png          # 装填演出：分堆亮出（--shotslow --shotdelay 生成）
 shots/p2_tray.png          # 可玩场景截图（--shot --demo 生成）

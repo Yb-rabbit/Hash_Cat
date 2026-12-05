@@ -13,6 +13,7 @@
 [ext_resource type="PackedScene" path="res://scenes/HouseHud3D.tscn" id="11_hud"]
 [ext_resource type="Script" uid="uid://os1uehcub66r" path="res://scripts/scene3d/house_game.gd" id="12_game"]
 [ext_resource type="Script" uid="uid://bqmtxxbwpiqnd" path="res://scripts/scene3d/cam_rig.gd" id="13_rig"]
+[ext_resource type="Script" uid="uid://ciqeop7x37frg" path="res://scripts/scene3d/house_contract.gd" id="14_contract"]
 
 [sub_resource type="Environment" id="Environment_81fc6"]
 background_mode = 1
@@ -78,6 +79,17 @@ camera_path = NodePath("../Cameras/CamFire")
 [node name="Room" parent="." unique_id=2008272149 instance=ExtResource("1_18wi6")]
 
 [node name="Props" type="Node3D" parent="." unique_id=1536492765]
+
+[node name="Contract" type="Node3D" parent="Props" unique_id=1004821321]
+script = ExtResource("14_contract")
+title_text = "RED HASH NOTICE"
+body_text = "一、免责声明
+你已被困于底层校验协议。你不是实体，想不被彻底抹除？证明你的值，足够硬。
+二、操作指南
+左侧有计分板，确保你不被清零。右侧的坦克是你唯一的反制手段……
+留意红色。对面那家伙管它叫过期薄荷，想办法让对面吃个饱吧。额啊——
+温馨提醒：	珍爱生命，远离赌博。"
+sign_text = "[ 我已知晓 ]"
 
 [node name="Lights" type="Node3D" parent="." unique_id=1845236608]
 

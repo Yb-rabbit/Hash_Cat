@@ -23,18 +23,18 @@ extends CanvasLayer
 # ║  人格：对面是猫。冷脸、极嚣张、不解释。一句 4–8 字，说清事就停。       ║
 # ╚══════════════════════════════════════════════════════════════════════╝
 const LINES := {
-	&"entry":       "你回来了，招呼都不打",          # 推门进来、定格那一下
-	&"reload":      "装填。%d 发 —— %d 新鲜、%d 过期。过期打中谁，谁掉一格。",
-	&"revived":     "嗯，算在你第八条尾巴的份上……",  # 被救回来（经典第 1、2 局）
-	&"aim_hint":    "你先看这里有哪个最好摸？",              # 开局教学：**只第一局说一次**
-	&"pick_target": "已调整至最蓬松状态……",            # 开局教学：**只第一局说一次**，没改进去
-	&"your_turn":   "该你了",            # 开局教学：**只第一局说一次**
-	&"ai_turn":     "该我了",            # 它那一侧的铃亮
-	&"ai_aim":      "别动",              # 它把炮口转过来（接在 ai_turn 之后）
-	&"hit":         "过期。掉一格。",      # 打中（过期）
-	&"blank":       "这发空的。",          # 空包弹（新鲜）
-	&"win":         "这局给你。",          # 这一局你赢
-	&"lose":        "这局我的。坐下。",    # 这一局你输
+	&"entry":        ["请查阅知情协议，坐吧……", "来了，你坐吧"],
+	&"reload":       ["看清楚。%d 发 —— %d 新鲜、%d 过期。"],
+	&"revived":      ["嗯，算在你第八条尾巴的份上……", "让你看看什么是幕后黑手"],
+	&"aim_hint":     ["你先看这里有哪个最好摸？"],
+	&"pick_target":  ["过期打中谁，谁掉一格。已调整至最蓬松状态……"],
+	&"your_turn":    ["现在该你了", "轮到你了", "手别抖"],
+	&"ai_turn":      ["该我了"],
+	&"ai_aim":       ["别动", "看着这儿", "别眨眼"],
+	&"hit":          ["过期薄荷的臭味", "这一下记住了。", "疼吗。"],
+	&"blank":        ["运气挺好", "怎么是滚木", "哈！"],
+	&"win":          ["哈希匹配准确", "这局你胜出。"],
+	&"lose":         ["你也没什么实力嘛", "放轻松，头晕是正常的"],
 }
 
 ## 信息卡第三行：这一条永远不变，变了就是规则变了、该去改 2D。
@@ -349,30 +349,48 @@ func _flat(bg: Color, border: Color, width: int, radius: int) -> StyleBoxFlat:
 # ---------------------------------------------------------------- 台词
 
 ## 放行名单。**不在这里 = 一辈子说不出**（LINES 里留着只是备查）。
-##   entry / revived / ai_aim / win / lose  → 关键点、高光
-##   your_turn / aim_hint                  → 开局教学，走 say_once：**一场只说一次**
-const SAY_KEYS := [
-	&"entry", &"revived", &"ai_aim", &"win", &"lose",
-	&"your_turn", &"aim_hint",
+## 经典：全套（含开荒教学 + 被救回来）
+const SAY_KEYS_CLASSIC := [
+	&"entry", &"revived", &"aim_hint", &"pick_target",
+	&"your_turn", &"ai_aim", &"hit", &"blank", &"win", &"lose",
 ]
 
+## 无尽：去掉「被救回来」和开荒教学 —— 无尽输一轮直接回起点，也没有新手可教。
+const SAY_KEYS_ENDLESS := [
+	&"entry", &"your_turn", &"ai_aim", &"hit", &"blank", &"win", &"lose",
+]
+
+## 关掉 = 永远取池里第一条（测试 / 复现某句话时用）。
+@export var random_lines := true
+
+var _say_keys: Array = SAY_KEYS_CLASSIC
 var _once_said := {}            ## key → true：这场已经说过了
-var _cur_key: StringName = &""  ## 屏幕上这句是哪个 key（调试 / 自检 / 抓图用）
+var _round_once := {}           ## key → true：这一局已经说过了（换局清空）
+var _cur_key: StringName = &""  ## 屏幕上这句是哪个 key
 
 
-## 按台词表的键说一句（args 会填进 %d / %s）。不在 SAY_KEYS 里 = 静默跳过。
+## 切模式（house_game 在开局 / 换模式时调）。
+func set_mode(endless: bool) -> void:
+	_say_keys = SAY_KEYS_ENDLESS if endless else SAY_KEYS_CLASSIC
+
+
+## 按台词表的键说一句。池里**随机抽一条**；不在放行名单 = 静默跳过。
 func say(key: StringName, args := []) -> void:
-	if not SAY_KEYS.has(key) or not LINES.has(key):
+	if not _say_keys.has(key) or not LINES.has(key):
 		return
-	var text := str(LINES[key])
+	var pool: Array = LINES[key]
+	if pool.is_empty():
+		return
+	var text := str(pool[0])
+	if random_lines and pool.size() > 1:
+		text = str(pool[randi() % pool.size()])
 	if not args.is_empty():
 		text = text % args
 	_cur_key = key
 	say_text(text)
 
 
-## 一次性台词：**这场说过就再也不说**（第二局起彻底安静）。
-## 想让它回到「每局都说」→ 调用点从 say_once 改回 say 就行。
+## 整场一次。
 func say_once(key: StringName, args := []) -> void:
 	if _once_said.has(key):
 		return
@@ -380,7 +398,18 @@ func say_once(key: StringName, args := []) -> void:
 	say(key, args)
 
 
-## 这句这场说过没有（测试断言 / house_game 决定要不要等它读完）。
+## 每局一次（house_game 在 _begin_round 里调 reset_round_once 清空）。
+func say_round_once(key: StringName, args := []) -> void:
+	if _round_once.has(key):
+		return
+	_round_once[key] = true
+	say(key, args)
+
+
+func reset_round_once() -> void:
+	_round_once.clear()
+
+
 func once_said(key: StringName) -> bool:
 	return _once_said.has(key)
 
@@ -717,6 +746,8 @@ func paint_tank_hint(_c: Control) -> void:
 ## 免得每帧跟别处抢默认光标。
 ## 注意枚举是 Input.CursorShape（不是 Control.CursorShape）：set_default_cursor_shape 只收前者。
 func _tick_cursor() -> void:
+	if input_blocked:
+		return          ## 合同在管光标，别抢
 	var mouse := get_viewport().get_mouse_position()
 	var want: Input.CursorShape = Input.CURSOR_ARROW
 	if _overlay_on:
@@ -849,8 +880,26 @@ func _on_overlay_button() -> void:
 
 # ---------------------------------------------------------------- 鼠标
 
+## 合同没签之前：HUD 一个点击都不接（连「点坦克」都不算）。
+## 用 mouse_filter = IGNORE 比在 handle_click 里 return 更彻底：GUI 阶段就不派发给它。
+var input_blocked := false
+## 合同期间：HUD 自己不干活，但**仍然接住点击**，转给合同。
+signal contract_click(pos: Vector2)
+
+
+## 合同期间把 HUD 变成「不存在」，签完再放开。
+func set_blocked(v: bool) -> void:
+	input_blocked = v
+
+
 ## 只在 _gui_input 里被 HudRoot 调：认领这一下点击（认领了就 accept）。
 func handle_click(event: InputEvent, c: Control) -> void:
+	if input_blocked:
+		var mb2 := event as InputEventMouseButton
+		if mb2 != null and mb2.pressed and mb2.button_index == MOUSE_BUTTON_LEFT:
+			contract_click.emit(mb2.position)     ## 转给合同
+		c.accept_event()                          ## 吃掉：坦克不会响应
+		return
 	if _overlay_on:
 		return                       # 遮罩自己吃点击：只有它的按钮算数
 	if not (event is InputEventMouseButton):

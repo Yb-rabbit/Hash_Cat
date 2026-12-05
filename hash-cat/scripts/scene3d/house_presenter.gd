@@ -180,6 +180,16 @@ signal step_finished(id: StringName)
 ## 发牌时每张之间隔多久。
 @export var deal_step := 0.35
 
+@export_group("合同（桌上那张纸）")
+## 纸的中心（和 HouseContract.board_pos 对齐）。
+@export var contract_point := Vector3(0.0, 0.7575, 0.22)
+## 凑近时相机在纸上方多高（米）。
+@export var contract_height := 0.40
+## 凑近时的**绝对 FOV**（度）。48 ≈ 纸占屏幕八成高。
+@export_range(20.0, 80.0, 1.0) var contract_fov_abs := 48.0
+## 凑近 / 抬回来用多久（秒）。
+@export var contract_move_t := 0.75
+
 @export_group("弹药盒（装填的实体版）")
 ## 打开 = 装填时**切到你的 CamAmmo 机位**，把盒盖翻开给你看一盒子弹，然后合上。
 ## **灯那一套原样保留**（灯说配比、盒子说封存），两段演出前后分开、互不顶替。
@@ -627,10 +637,24 @@ func present_load(total: int, fresh: int, expired: int, short := false,
 	await _tick(0.2)
 	step_finished.emit(&"load")
 
-## 空桌：第 1 局没有道具（RunRules.items_for_round(1) = []）—— 把「空」演成故意的。
+
+## 合同：凑近看桌上那张纸（on = true）/ 看完抬回来（on = false）。
 ##
-## **不飞天**：就坐在椅子上低头凑近桌面看一眼。
-## （原来切的是 overview 那台 2.85 米高的俯视机位 —— 人不会飘，那读起来就是「镜头飞天上」。）
+## **垂直俯视，不是低头斜看**：纸上的小字一旦用 60° 俯角看，垂直方向被压掉一半，
+## 分辨率再高也是糊的。凑近就必须移到纸的正上方 —— 仍然是一次连续移动，不硬切。
+func present_contract_look(on: bool) -> void:
+	step_started.emit(&"contract")
+	if on:
+		var xf := Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.FORWARD), contract_point + Vector3(0.0, contract_height, 0.0))
+		if _rig != null:
+			await _rig.move_to(xf, contract_fov_abs, contract_move_t)
+		else:
+			await _tick(contract_move_t)
+	else:
+		await _sit(contract_move_t)
+	step_finished.emit(&"contract")
+
+
 func present_empty_table(t := -1.0) -> void:
 	step_started.emit(&"empty")
 	var hold := empty_table_hold if t < 0.0 else t
@@ -705,7 +729,7 @@ func present_hp(side: int, hp: int) -> void:
 ## on_aim：炮口**已经指着目标**的那一拍回调一次（"别动。"就挂在这儿说，
 ## 不能在开头就喊 —— 那时候镜头还在推近）。
 func present_fire(actor: int, victim: int, suit: int, hp_after: int,
-		on_aim := Callable()) -> void:
+		on_aim := Callable(), on_reveal := Callable()) -> void:
 	step_started.emit(&"fire")
 	var live := suit == Rules.Suit.EXPIRED
 	var aimed_at_me := victim == Rules.PLAYER and actor != Rules.PLAYER
@@ -728,6 +752,7 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 	await _tick(reveal_t)
 	print("[3d] 揭晓：%s · 停 %.1fs（不跳）" % ["过期" if live else "新鲜", reveal_hold])
 	await _tick(reveal_hold)
+	_cue(on_reveal)                    ## 灯亮完、炮还没响的那一拍
 	# ③ 开炮：实弹才有火光 + 后坐；空包只有机件松一下（2D 那边也是"空的"）。
 	if _turret != null:
 		if live:

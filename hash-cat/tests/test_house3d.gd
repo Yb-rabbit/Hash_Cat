@@ -21,6 +21,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	Input.use_accumulated_input = false          ## 自检要立刻分发模拟的鼠标事件
 	print("== 恶猫转盘 · HOUSE3D 流程自检 ==")
 	var packed := load("res://scenes/HOUSE3D.tscn") as PackedScene
 	_check(packed != null, "场景可加载")
@@ -36,6 +37,10 @@ func _run() -> void:
 	var pres := g.get_node_or_null("Presenter")
 	if pres != null:
 		pres.set("anim", false)
+	# 合同要玩家点，自检直接关掉（不然永远等不到第 1 局）
+	var con := g.get_node_or_null("Props/Contract")
+	if con != null:
+		con.set("enabled", false)
 	var hud := g.get_node_or_null("Hud")
 	if hud != null:
 		hud.call("debug_fast")     # 台词瞬出瞬收：只翻这一个开关，别各自改参数
@@ -72,6 +77,12 @@ func _run() -> void:
 	await _wait_until(func() -> bool: return bool(hud.once_said(&"aim_hint")), 240)
 	_check(hud.once_said(&"your_turn"), "开局教学：第一局说了「该你了。」")
 	_check(hud.once_said(&"aim_hint"), "开局教学：第一局说了「点车。」")
+
+	# 教学第三句：点了车之后猫才答（第一局）
+	game._on_tank_pressed()
+	await _wait_until(func() -> bool: return bool(hud.once_said(&"pick_target")), 240)
+	_check(hud.once_said(&"pick_target"), "开局教学：点车之后说了「已调整至最蓬松状态……」")
+	game._on_target_canceled()
 
 	# ---------------- ④ 弹药盒：子弹竖立在槽位上
 	var stage: Dictionary = flow.battle.stage_info()
@@ -171,6 +182,42 @@ func _run() -> void:
 	_check(int(board.hp_of(Rules.PLAYER)) == 0 and int(board.hp_of(Rules.AI)) == 0, "归零：血量写回 0")
 	_check(board.hp_visible(Rules.PLAYER), "归零：0 也显示着（不是隐藏）")
 	_check(board.lit_count() == 0, "归零：灯全黑")
+
+
+	# ---------------- ⑦ 合同：点一下 → 可签 → 再点 → 签完
+	# 运行时是 HUD 转发（_on_contract_click），这里直接调 click_at 验状态机。
+	var tap_hit := [false]
+	var signed_mode := [-99]
+	con.connect("tapped", func() -> void: tap_hit[0] = true)
+	con.connect("signed", func(m: int) -> void: signed_mode[0] = m)
+	con.set("enabled", true)
+	con.call("appear")
+	await process_frame
+	_check(bool(con.call("is_showing")), "合同：纸摊在桌上，等玩家点")
+	_check(bool(con.get("click_anywhere")), "合同：整块屏幕都能点（不会点空）")
+
+	# 合同期间 HUD 让路：点击由它转发给合同，坦克不响应
+	hud.call("set_blocked", true)
+	var tank_fired := [false]
+	hud.tank_pressed.connect(func() -> void: tank_fired[0] = true)
+	var ev_t := InputEventMouseButton.new()
+	ev_t.button_index = MOUSE_BUTTON_LEFT
+	ev_t.pressed = true
+	ev_t.position = Vector2(1100.0, 380.0)      ## 坦克那一侧
+	hud.call("handle_click", ev_t, hud.get("_root"))
+	_check(not tank_fired[0], "合同期间：点坦克不发火（HUD 已让路）")
+
+	# 第一下：进「可签」
+	_check(tap_hit[0], "合同：HUD 转发的点击被吃下（发了 tapped）")
+	_check(int(con.get("_stage")) == 2, "合同：点一下就进「可签」态（不停在中间态）")
+
+	# 第二下：签名
+	_check(bool(con.call("click_at", Vector2(1100.0, 380.0))), "合同：凑近后再点被吃下")
+	_check(int(signed_mode[0]) == -1, "合同：第二次点击 = 签名（mode_pick 关着 = -1）")
+	hud.call("set_blocked", false)
+	_check(not bool(hud.get("input_blocked")), "签完之后 HUD 才放行")
+	await con.call("dismiss")
+	_check(bool(con.call("is_signed")) and not bool(con.call("is_showing")), "合同：签完淡出，不会再来第二次")
 
 	_finish()
 

@@ -33,6 +33,9 @@ const SIDE_PLAYER := 0
 const SIDE_AI := 1
 const PER_SIDE := 8
 
+## 七件道具全名（`-- --debug-items` 用：一次把全部散在桌上，换模型时一眼看完）。
+const ALL_ITEMS := ["tissue", "gum", "butter", "gloves", "red_cross", "sausage", "headphones"]
+
 ## 中间那堆抬起来的牌：pick() 抬起 / place() 入格 / 点空白收摊。
 signal card_picked(index: int)
 signal card_placed(slot: int, id: String)
@@ -118,14 +121,15 @@ func _ready() -> void:
 	print("[cards] 可见牌=%d 可见标记=%d 隐藏模板=%d" % [
 		visible_card_count(), visible_marker_count(), _pile_templates.size(),
 	])
-	var want_spread := debug_spread or _has_arg("--debug-spread")
+	var want_all := _has_arg("--debug-items")
+	var want_spread := debug_spread or _has_arg("--debug-spread") or want_all
 	if want_spread or debug_deal:
 		# 调试也不许抢跑：等进门演完再摆牌 —— 门口那张桌上必须是空的。
 		await _wait_entry()
 		if not is_inside_tree() or _cards == null:
 			return
 		if want_spread:
-			var n := spread(debug_player)
+			var n := spread(ALL_ITEMS if want_all else debug_player)
 			fly_to_row(SIDE_AI, debug_ai)
 			print("[cards] 散牌：中间 %d 张（可点），猫 %d 张飞入，标记块已隐藏 = %s" % [
 				n, debug_ai.size(), str(markers_hidden()),
@@ -246,12 +250,21 @@ func spread(ids: Array) -> int:
 	if n <= 0:
 		_done_sent = true
 		return 0
-	var xfs := fan_transforms(n)
+	# 先造出来、量出每件真实占地，再排位置：模型化以后宽窄不一，
+	# 还按标记块那一套固定间距排，不是挤成一坨就是散得像没人要。
+	var made: Array[Node3D] = []
+	var widest := _card_size().x
 	for i in n:
-		var id := str(ids[i])
-		var node := HouseItems.make_visual(id, _card_size() * card_scale)
+		var node := HouseItems.make_visual(str(ids[i]), _card_size() * card_scale)
+		made.append(node)
+		if node != null:
+			widest = maxf(widest, HouseItems.footprint_of(node).x)
+	var xfs := fan_transforms(n, widest)
+	for i in n:
+		var node: Node3D = made[i]
 		if node == null:
 			continue
+		var id := str(ids[i])
 		node.transform = _to_local(xfs[i])
 		node.name = "Fan_%02d_%s" % [i, id]
 		_cards.add_child(node)
@@ -260,15 +273,14 @@ func spread(ids: Array) -> int:
 		_done_sent = true
 	return _fan.size()
 
-
 ## 一手牌的位置：以 Pile 中点为心、按 pile_gap 收紧（「拉紧凑」就调这一个数）；
 ## z 的摇晃和每张的偏转角取样自你在场景里摆的 Pile，保住手摆的随意感。
-func fan_transforms(n: int) -> Array[Transform3D]:
+func fan_transforms(n: int, widest := -1.0) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	if n <= 0:
 		return out
 	var center: Vector3 = HouseSlots.PILE_CENTER
-	var step := _card_size().x * pile_gap
+	var step := (widest if widest > 0.0 else _card_size().x) * pile_gap
 	var yaws: Array = HouseSlots.PILE_YAW_DEG
 	var zs: Array = HouseSlots.PILE_SPREAD_Z
 	for i in n:
@@ -596,16 +608,29 @@ func _hit_node(node: Node3D, screen: Vector2, pad := 0.004) -> bool:
 
 
 func _node_half(node: Node3D) -> Vector3:
-	if node is MeshInstance3D:
-		return (node as MeshInstance3D).get_aabb().size * 0.5
-	return Vector3(0.04, 0.005, 0.06)
+	var box := _node_box(node)
+	if box.size.length() <= 0.0:
+		return Vector3(0.04, 0.005, 0.06)
+	return box.size * 0.5
 
 
 func _node_center(node: Node3D) -> Vector3:
-	if node is MeshInstance3D:
-		return (node as MeshInstance3D).get_aabb().get_center()
-	return Vector3.ZERO
+	return _node_box(node).get_center()
 
+
+## 这个节点在自己局部空间里的包围盒。
+## 模型根是 Node3D（网格挂在子节点上）—— 只认 MeshInstance3D 会让点击盒
+## 退化成一个固定小方块，模型化的道具就点不着了（看着有、点不到）。
+func _node_box(node: Node3D) -> AABB:
+	if node == null:
+		return AABB()
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			return mi.mesh.get_aabb()
+	if not node.is_inside_tree():
+		return AABB()
+	return HouseItems.aabb_of(node)
 
 ## 射线和轴对齐盒相交（slab 法）。
 func _ray_box(o: Vector3, d: Vector3, bmin: Vector3, bmax: Vector3) -> bool:

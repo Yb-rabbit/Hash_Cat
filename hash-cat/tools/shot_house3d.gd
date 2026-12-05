@@ -38,6 +38,9 @@ func _initialize() -> void:
 
 func _run(node: Node) -> void:
 	await process_frame                     # 等 _ready 全部跑完
+	var con := node.get_node_or_null("Props/Contract")
+	if con != null and _when != "contract" and _when != "contract_zoom":
+		con.set("enabled", false)        # 截图不等玩家签字
 	Engine.time_scale = maxf(_fast, 1.0)    # 抓图不用真等十几秒
 	var board := node.get_node_or_null("Scoreboard")
 	var ok := await _wait_until(func() -> bool: return _moment(node, board), 6000)
@@ -83,6 +86,12 @@ func _moment(node: Node, board) -> bool:
 			if lid == null:
 				return false
 			return absf((lid as Node3D).rotation.x) > 1.2
+		"contract":
+			var cn := node.get_node_or_null("Props/Contract")
+			return cn != null and bool(cn.call("is_showing")) and not bool(cn.call("is_near"))      ## 远处：纸摊在桌上
+		"contract_zoom":
+			var cz := node.get_node_or_null("Props/Contract")
+			return cz != null and bool(cz.call("is_near"))
 	return false
 
 
