@@ -1,0 +1,765 @@
+extends Node3D
+## 桌面上的道具卡：中间散一手牌 → 你一张张抬起来放进自己的格子；猫那几张从中间飞进它自己那排。
+##
+## 三层分工（谁都不越界）：
+##   HouseSlots  = 槽位 / 牌堆坐标（tools/dump_slots.gd 从场景 dump 出来的唯一真相）
+##   HouseItems  = 某种道具长什么样（现在 7 个临时色块，以后换模型）
+##   本文件      = 只做搬运和点选，不认识规则、不认识血量、不认识回合
+##
+## ⚠️ 重要：玩家不是在「挑」道具。牌是规则层（Loader.refill）先抽好的，
+##   Battle.items[PLAYER] 里就是那几张；抬起 → 放进格子只是把它们搬到自己桌上，
+##   改变不了抽到什么。所以这一步是摆放动作，不是选择，不算作弊。
+##
+## 交互（鼠标左键，零文字）：
+##   点中间那堆里的牌   → 抬起（微微朝你倾），同时你名下第一个空格的候选位亮起来
+##   再点自己的空格     → 飞进去（空格都收，顺序你自己定）
+##   点猫那一排的牌     → 猫生气（cat_annoyed，只是表情信号，不动牌、不改规则）
+##   点空白处           → 收摊：剩下的牌自动按最左空位入格
+##
+## 隐藏那 16 个标记方块是**运行时**做的，永不写回 Cards3D.tscn：
+## 你在编辑器里照样能看见、能继续拖，游戏里它们一个都不出现。
+## 中间那排 Pile_00… 占位模板同样在运行时藏掉（它们是发牌位置的「母版」，
+## 位置早就烘进 HouseSlots 常量，运行时没人读 —— 露出来就是桌上一排白卡）。
+##
+## 用法（driver 那边）：
+##     cards_view.spread(battle.items[Rules.PLAYER])        # 中间散开你自己的牌
+##     cards_view.fly_to_row(Rules.AI, battle.items[Rules.AI])   # 猫的飞进它那排
+##     await cards_view.placement_done                      # 你放完 → 交回行动权
+
+const HouseSlots := preload("res://scripts/scene3d/house_slots.gd")
+const HouseItems := preload("res://scripts/scene3d/house_items.gd")
+
+const SIDE_PLAYER := 0
+const SIDE_AI := 1
+const PER_SIDE := 8
+
+## 七件道具全名（`-- --debug-items` 用：一次把全部散在桌上，换模型时一眼看完）。
+const ALL_ITEMS := ["tissue", "gum", "butter", "gloves", "red_cross", "sausage", "headphones"]
+
+## 中间那堆抬起来的牌：pick() 抬起 / place() 入格 / 点空白收摊。
+signal card_picked(index: int)
+signal card_placed(slot: int, id: String)
+## 点了桌上**已经摆好**的自己那张牌 = 要用它（真用不用由上层问规则；这里只报坐标）。
+signal card_clicked(slot: int, id: String)
+signal placement_done
+## 点了猫那一排的牌（它该生气了 —— 动效交给上层）。
+signal cat_annoyed(slot: int)
+signal slot_hovered(slot: int)
+
+@export_group("接线")
+## Cards3D 的实例（HOUSE3D/Cards）。
+@export var cards: NodePath = ^"../Cards"
+## 藏掉那 16 个标记方块（它们只是给你拖位置用的）。
+@export var hide_markers := true
+## 收不收鼠标。上层在「不是发牌阶段」时把它关掉，免得误触。
+@export var interactive := true
+## 进场控制器（HouseEntry）：它还没演完之前，点牌一律不理 —— 免得「点一下进门」顺手抓走一张牌。
+@export var entry: NodePath = ^"../Entry"
+
+@export_group("卡")
+## 卡相对标记方块的缩放：1 = 和标记块一样大。
+@export_range(0.2, 3.0, 0.01) var card_scale := 1.0
+## 抬离桌面多少米（防和桌布打架）。
+@export_range(0.0, 0.02, 0.001) var lift := 0.002
+
+@export_group("中间散牌（你自己的手牌）")
+## 相邻两张的间距 = 卡宽 × 这个倍数。1.6 = 紧凑一手牌；嫌散调小、嫌挤调大。
+@export_range(1.1, 4.0, 0.05) var pile_gap := 1.6
+## 纵向随机幅度：取样自你手摆的 Pile 的 z 散布，0 = 排成一条死线。
+@export_range(0.0, 1.0, 0.05) var pile_wobble := 0.5
+## 选中时抬多高（米）。
+@export_range(0.0, 0.08, 0.001) var pick_lift := 0.03
+## 选中时朝你倾多少度（0 = 平放不动，看不清牌面）。
+@export_range(0.0, 60.0, 1.0) var pick_tilt := 18.0
+## 抬起 / 放下用多久（秒）。
+@export_range(0.0, 0.5, 0.01) var pick_time := 0.12
+## 入格 / 飞走用多久（秒）。
+@export_range(0.0, 0.8, 0.01) var fly_time := 0.28
+## 用掉的牌从桌上收走用多久（秒）。
+@export_range(0.0, 0.6, 0.01) var consume_time := 0.18
+## 一次发好几张时，每张之间隔多久（秒）。
+@export_range(0.0, 0.4, 0.01) var deal_step := 0.07
+
+@export_group("验色（跑流程前先看色块落点用）")
+## 打开 = 开局先发一手假牌（下面两个数组），和真对局无关。
+@export var debug_deal := false
+## 打开 = 假牌直接散在中间，可以立刻 F6 试「抬起 / 入格 / 点猫的牌」的手感。
+@export var debug_spread := false
+@export var debug_player: Array[String] = ["tissue", "gum", "butter"]
+@export var debug_ai: Array[String] = ["red_cross", "sausage"]
+
+var _cards: Node3D = null
+var _entry: Node = null                           ## 进场控制器（还没演完之前不吃点击）
+var _markers: Array[MeshInstance3D] = []          ## 16 个标记方块（下标 = side * 8 + i）
+var _pile_templates: Array[MeshInstance3D] = []   ## 中间那排 Pile_00… 模板方块（纯占位，运行时只用来对照位置）
+var _slots: Array = [[], []]                      ## 每侧 8 格：已是 Node3D 或 null
+var _fan: Array = []                              ## 中间散着的牌：[{id, node, home}]
+var _held := -1                                   ## 正在抬着的那张（_fan 下标），-1 = 没抬
+var _glow: MeshInstance3D = null                  ## 空格候选位的高亮块
+var _glow_slot := -1
+var _done_sent := false
+
+
+func _ready() -> void:
+	_cards = get_node_or_null(cards) as Node3D
+	if _cards == null:
+		push_warning("[cards] 找不到 Cards 节点：%s" % str(cards))
+		return
+	_scan_markers()
+	_scan_pile_templates()
+	_entry = get_node_or_null(entry)
+	if hide_markers:
+		for m in _markers:
+			m.visible = false
+		for p in _pile_templates:
+			p.visible = false
+	for side in 2:
+		_slots[side] = []
+		for _i in PER_SIDE:
+			_slots[side].append(null)
+	set_process(false)
+	print("[cards] 可见牌=%d 可见标记=%d 隐藏模板=%d" % [
+		visible_card_count(), visible_marker_count(), _pile_templates.size(),
+	])
+	var want_all := _has_arg("--debug-items")
+	var want_spread := debug_spread or _has_arg("--debug-spread") or want_all
+	if want_spread or debug_deal:
+		# 调试也不许抢跑：等进门演完再摆牌 —— 门口那张桌上必须是空的。
+		await _wait_entry()
+		if not is_inside_tree() or _cards == null:
+			return
+		if want_spread:
+			var n := spread(ALL_ITEMS if want_all else debug_player)
+			fly_to_row(SIDE_AI, debug_ai)
+			print("[cards] 散牌：中间 %d 张（可点），猫 %d 张飞入，标记块已隐藏 = %s" % [
+				n, debug_ai.size(), str(markers_hidden()),
+			])
+		else:
+			set_hand(SIDE_PLAYER, debug_player)
+			set_hand(SIDE_AI, debug_ai)
+			print("[cards] 验色：玩家 %d 张 / 猫 %d 张，标记块已隐藏 = %s" % [
+				hand_count(SIDE_PLAYER), hand_count(SIDE_AI), str(markers_hidden()),
+			])
+
+
+## 扫一遍两侧的 Slot_00..07：记下节点（要拿它的 mesh 尺寸）并藏起来。
+func _scan_markers() -> void:
+	_markers.clear()
+	for side in 2:
+		var group := _group(side)
+		for i in PER_SIDE:
+			var m := group.get_node_or_null("Slot_%02d" % i) as MeshInstance3D
+			_markers.append(m)
+
+
+## 中间那排 Pile_00… 是**纯占位模板**：发牌位置早就烘进 HouseSlots.PILE_CENTER /
+## PILE_YAW_DEG / PILE_SPREAD_Z 了，运行时没有任何脚本读这些节点。露在桌上就是
+## 「一排白卡」，所以和标记方块一起藏掉。**不删** —— tools/dump_slots.gd 还要读它们
+## 来重新生成 HouseSlots，删了就报「中间散牌一个都没读到」。
+func _scan_pile_templates() -> void:
+	_pile_templates.clear()
+	if _cards == null:
+		return
+	var group := _cards.get_node_or_null("Pile") as Node3D
+	if group == null:
+		return
+	var i := 0
+	while true:
+		var mi := group.get_node_or_null("Pile_%02d" % i) as MeshInstance3D
+		if mi == null:
+			break
+		_pile_templates.append(mi)
+		i += 1
+
+
+func _group(side: int) -> Node3D:
+	if _cards == null:
+		return null
+	return _cards.get_node_or_null("PlayerSlots" if side == SIDE_PLAYER else "AiSlots") as Node3D
+
+
+## 标记方块的尺寸（= 真卡该有多大）；读不到就给个默认。
+func _marker_size(side: int, i: int) -> Vector3:
+	var idx := side * PER_SIDE + i
+	if idx < _markers.size():
+		var m: MeshInstance3D = _markers[idx]
+		if m != null and m.mesh is BoxMesh:
+			return (m.mesh as BoxMesh).size
+	return Vector3(0.12, 0.002, 0.16)
+
+
+# ---------------------------------------------------------------- 直接摆牌（自检 / 老接口）
+
+## 直接把某一侧摆满（不动中间那堆）。真流程走 spread() / fly_to_row()。
+func set_hand(side: int, ids: Array) -> void:
+	clear_hand(side)
+	var n := mini(ids.size(), PER_SIDE)
+	for i in n:
+		_make_card(side, i, str(ids[i]))
+
+
+## 收走某一侧摆着的卡。
+func clear_hand(side: int) -> void:
+	for i in PER_SIDE:
+		var node: Node3D = _slots[side][i]
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+		_slots[side][i] = null
+
+
+## 两侧一起收（换局 / 重开时调），中间那堆也收。
+func clear_all() -> void:
+	clear_hand(SIDE_PLAYER)
+	clear_hand(SIDE_AI)
+	clear_fan()
+	_done_sent = false
+
+
+## 在某一侧第 i 格造一张卡（不碰 _fan）。
+func _make_card(side: int, i: int, id: String) -> Node3D:
+	if _cards == null or i < 0 or i >= PER_SIDE:
+		return null
+	var node := HouseItems.make_visual(id, _marker_size(side, i) * card_scale)
+	if node == null:
+		return null
+	node.transform = _to_local(_slot_xf(side, i))
+	node.name = "Card_%s_%02d_%s" % ["P" if side == SIDE_PLAYER else "A", i, id]
+	_cards.add_child(node)
+	_slots[side][i] = node
+	return node
+
+
+## 某一侧第 i 格的世界变换（牌面朝上 + CARD_YAW_DEG 的朝向）。
+func _slot_xf(side: int, i: int) -> Transform3D:
+	var pts: Array = HouseSlots.NEAR if side == SIDE_PLAYER else HouseSlots.FAR
+	if i < 0 or i >= pts.size():
+		return Transform3D.IDENTITY
+	var p: Vector3 = pts[i] + Vector3(0.0, lift, 0.0)
+	return Transform3D(Basis(Vector3.UP, deg_to_rad(HouseSlots.CARD_YAW_DEG)), p)
+
+
+# ---------------------------------------------------------------- 中间散牌（你自己的手牌）
+
+## 把你自己那几张散在桌子中间：位置收敛成一手牌，偏转角取样自你手摆的 Pile。
+## ids 原样来自 Battle.items[PLAYER] —— 这里只搬不选，改变不了抽到什么。
+## 返回真正散出来几张；0 张时直接算「不用等玩家」。
+func spread(ids: Array) -> int:
+	clear_fan()
+	_done_sent = false
+	var n := mini(ids.size(), PER_SIDE)
+	if n <= 0:
+		_done_sent = true
+		return 0
+	# 先造出来、量出每件真实占地，再排位置：模型化以后宽窄不一，
+	# 还按标记块那一套固定间距排，不是挤成一坨就是散得像没人要。
+	var made: Array[Node3D] = []
+	var widest := _card_size().x
+	for i in n:
+		var node := HouseItems.make_visual(str(ids[i]), _card_size() * card_scale)
+		made.append(node)
+		if node != null:
+			widest = maxf(widest, HouseItems.footprint_of(node).x)
+	var xfs := fan_transforms(n, widest)
+	for i in n:
+		var node: Node3D = made[i]
+		if node == null:
+			continue
+		var id := str(ids[i])
+		node.transform = _to_local(xfs[i])
+		node.name = "Fan_%02d_%s" % [i, id]
+		_cards.add_child(node)
+		_fan.append({"id": id, "node": node, "home": xfs[i]})
+	if _fan.is_empty():
+		_done_sent = true
+	return _fan.size()
+
+## 一手牌的位置：以 Pile 中点为心、按 pile_gap 收紧（「拉紧凑」就调这一个数）；
+## z 的摇晃和每张的偏转角取样自你在场景里摆的 Pile，保住手摆的随意感。
+func fan_transforms(n: int, widest := -1.0) -> Array[Transform3D]:
+	var out: Array[Transform3D] = []
+	if n <= 0:
+		return out
+	var center: Vector3 = HouseSlots.PILE_CENTER
+	var step := (widest if widest > 0.0 else _card_size().x) * pile_gap
+	var yaws: Array = HouseSlots.PILE_YAW_DEG
+	var zs: Array = HouseSlots.PILE_SPREAD_Z
+	for i in n:
+		var t := 0.0 if n <= 1 else float(i) / float(n - 1)
+		var x := center.x + (float(i) - float(n - 1) * 0.5) * step
+		var yaw := _sample(yaws, t)
+		var z := center.z + _sample(zs, t) * pile_wobble
+		out.append(Transform3D(
+			Basis(Vector3.UP, deg_to_rad(yaw)),
+			Vector3(x, center.y + lift, z)))
+	return out
+
+
+## 按 0~1 的比例从模板数组里取样（下标对齐，不做插值：偏转角插值没意义）。
+func _sample(arr: Array, t: float) -> float:
+	if arr.is_empty():
+		return 0.0
+	var idx := clampi(int(round(t * float(arr.size() - 1))), 0, arr.size() - 1)
+	return float(arr[idx])
+
+
+## 收走中间那堆（抬着的那张也算）。
+func clear_fan() -> void:
+	for e in _fan:
+		var node: Node3D = e.node
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+	_fan.clear()
+	_held = -1
+	_clear_glow()
+	set_process(false)
+
+
+## 猫那几张：从中间飞进它自己那一排（公开信息 —— 玩家看得见它拿到什么）。
+func fly_to_row(side: int, ids: Array) -> void:
+	clear_hand(side)
+	var n := mini(ids.size(), PER_SIDE)
+	if n <= 0:
+		return
+	var from := fan_transforms(n)
+	for i in n:
+		var id := str(ids[i])
+		var node := HouseItems.make_visual(id, _marker_size(side, i) * card_scale)
+		if node == null:
+			continue
+		node.transform = _to_local(from[i])
+		node.name = "Card_%s_%02d_%s" % ["P" if side == SIDE_PLAYER else "A", i, id]
+		_cards.add_child(node)
+		_slots[side][i] = node
+		_tween_to(node, _to_local(_slot_xf(side, i)), fly_time, deal_step * float(i))
+
+
+# ---------------------------------------------------------------- 抬起 / 入格
+
+## 抬起中间那堆的第 i 张（再点同一张没用；点别的会先把手里那张放回去）。
+func pick(i: int) -> void:
+	if i < 0 or i >= _fan.size():
+		return
+	if _held == i:
+		return
+	if _held >= 0:
+		_drop_held()
+	_held = i
+	var e: Dictionary = _fan[i]
+	var home: Transform3D = e.home
+	var xf := Transform3D(
+		home.basis * Basis(Vector3.RIGHT, deg_to_rad(pick_tilt)),
+		home.origin + Vector3(0.0, pick_lift, 0.0))
+	_tween_to(e.node as Node3D, xf, pick_time)
+	set_process(true)
+	card_picked.emit(i)
+
+
+## 把抬着的那张放进自己的第 slot 格（空格都收，顺序你自己定）。
+func place(slot: int) -> void:
+	if _held < 0 or _held >= _fan.size():
+		return
+	if slot < 0 or slot >= PER_SIDE or _slots[SIDE_PLAYER][slot] != null:
+		return
+	var e: Dictionary = _fan[_held]
+	var id := str(e.id)
+	var node := e.node as Node3D
+	_slots[SIDE_PLAYER][slot] = node
+	_fan.remove_at(_held)
+	_held = -1
+	_clear_glow()
+	set_process(false)
+	if node != null and is_instance_valid(node):
+		node.name = "Card_P_%02d_%s" % [slot, id]
+		_tween_to(node, _to_local(_slot_xf(SIDE_PLAYER, slot)), fly_time)
+	card_placed.emit(slot, id)
+	if _fan.is_empty():
+		_finish()
+
+
+# ---------------------------------------------------------------- 用牌：收走 / 用不了抖一下
+
+## 桌上某一格那张牌的 id（没有 → 空串）。名字形如 Card_P_03_red_cross → 取前缀后面的部分。
+func card_id_at(slot: int) -> String:
+	var node := card_at(SIDE_PLAYER, slot)
+	if node == null or not is_instance_valid(node):
+		return ""
+	var head := "Card_P_%02d_" % slot
+	var n := str(node.name)
+	return n.substr(head.length()) if n.begins_with(head) else n
+
+
+## 这张真的用掉了：从桌上收走（向上飘一点 + 缩没）。
+## **只收节点** —— 规则层 Battle.items 已经由上层改完，这里不碰。
+func consume(slot: int) -> String:
+	var id := card_id_at(slot)
+	if id.is_empty():
+		return ""
+	var node := card_at(SIDE_PLAYER, slot)
+	_slots[SIDE_PLAYER][slot] = null
+	_clear_glow()
+	if node != null and is_instance_valid(node):
+		var tw := create_tween().set_parallel(true)
+		tw.tween_property(node, "scale", Vector3.ONE * 0.02, consume_time) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+		tw.tween_property(node, "position", node.position + Vector3(0.0, 0.05, 0.0), consume_time)
+		tw.finished.connect(node.queue_free)
+	return id
+
+
+## 这张现在用不了：左右抖三下 —— 零文字下唯一能给的「不行」。
+func shake(slot: int) -> void:
+	var node := card_at(SIDE_PLAYER, slot)
+	if node == null or not is_instance_valid(node):
+		return
+	var home := node.position
+	var tw := create_tween()
+	for i in 3:
+		var off := 0.004 if i % 2 == 0 else -0.004
+		tw.tween_property(node, "position", home + Vector3(off, 0.0, 0.0), 0.05)
+	tw.tween_property(node, "position", home, 0.05)
+
+
+## 收摊：抬着的放回去，剩下的一路按最左空格入位，然后发 placement_done。
+func finish_placement() -> void:
+	if _held >= 0:
+		_drop_held()
+	var guard := 0
+	while not _fan.is_empty() and guard < PER_SIDE:
+		var slot := _first_free_slot()
+		if slot < 0:
+			break
+		_held = 0
+		place(slot)
+		guard += 1
+	_finish()
+
+
+func _finish() -> void:
+	_clear_glow()
+	set_process(false)
+	if _done_sent:
+		return
+	_done_sent = true
+	placement_done.emit()
+
+
+## 把抬着的那张放回原来的位置（没入格）。
+func _drop_held() -> void:
+	if _held < 0 or _held >= _fan.size():
+		_held = -1
+		return
+	var e: Dictionary = _fan[_held]
+	_tween_to(e.node as Node3D, e.home, pick_time)
+	_held = -1
+	_clear_glow()
+
+
+func _first_free_slot() -> int:
+	for i in PER_SIDE:
+		if _slots[SIDE_PLAYER][i] == null:
+			return i
+	return -1
+
+
+## 动一张牌到某个本地变换（delay > 0 = 排队飞，发牌用）。
+func _tween_to(node: Node3D, dst: Transform3D, t: float, delay := 0.0) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if t <= 0.0 and delay <= 0.0:
+		node.transform = dst
+		return
+	var tw := create_tween()
+	tw.tween_property(node, "transform", dst, maxf(t, 0.01)) \
+		.set_delay(delay).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+
+## 世界坐标 → Cards 本地坐标。HouseSlots 给的是世界坐标，Cards 挪过也不会错。
+func _to_local(xf: Transform3D) -> Transform3D:
+	if _cards != null and _cards.is_inside_tree():
+		return _cards.global_transform.affine_inverse() * xf
+	return xf
+
+
+# ---------------------------------------------------------------- 鼠标（只认左键，零文字）
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not interactive or _cards == null or _entry_blocking():
+		return
+	if not (event is InputEventMouseButton):
+		return
+	var mb := event as InputEventMouseButton
+	if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	_click(mb.position)
+
+
+## 调试散布也守时序：等进门演完再摆（门口桌上空着）。没有 Entry / 它被 disabled 就立刻摆。
+func _wait_entry() -> void:
+	if _entry == null or not is_instance_valid(_entry):
+		return
+	if not _entry.has_signal("entered"):
+		return
+	var en = _entry.get("enabled")
+	if en != null and not bool(en):
+		return
+	await _entry.entered
+
+
+## 命令行参数（和 house_entry 的 _has_arg 一个路子）：`-- --debug-spread` 也能起调试散布。
+func _has_arg(name: String) -> bool:
+	for a in OS.get_cmdline_user_args():
+		if str(a) == name:
+			return true
+	return false
+
+
+## 进场还没演完 = 现在不吃任何点击（那一下是「进门」，不是「拿牌」）。
+func _entry_blocking() -> bool:
+	if _entry == null or not is_instance_valid(_entry):
+		return false
+	if _entry.has_method("is_done"):
+		return not bool(_entry.is_done())
+	return false
+
+
+## 一次点击的裁决顺序：中间那堆 → 自己的空格（抬着牌时） → 自己已摆的牌（= 要用它）
+## → 猫那排（生气） → 空白（收摊）。
+func _click(pos: Vector2) -> void:
+	var i := fan_at(pos)
+	if i >= 0:
+		pick(i)
+		return
+	if _held >= 0:
+		var slot := free_slot_at(pos)
+		if slot >= 0:
+			place(slot)
+			return
+	else:
+		var own := row_at(SIDE_PLAYER, pos)
+		if own >= 0:
+			card_clicked.emit(own, card_id_at(own))
+			return
+	var ai := row_at(SIDE_AI, pos)
+	if ai >= 0:
+		cat_annoyed.emit(ai)
+		return
+	if _held >= 0 or not _fan.is_empty():
+		finish_placement()
+
+
+## 抬着牌的时候，把「点下去就会落进去的那一格」点亮 —— 零文字下的唯一提示。
+func _process(_delta: float) -> void:
+	if not interactive or _held < 0 or _entry_blocking():
+		_clear_glow()
+		return
+	var slot := free_slot_at(get_viewport().get_mouse_position())
+	if slot < 0:
+		_clear_glow()
+		return
+	if slot != _glow_slot:
+		_glow_slot = slot
+		slot_hovered.emit(slot)
+	var glow := _ensure_glow()
+	var xf := _slot_xf(SIDE_PLAYER, slot)
+	glow.transform = _to_local(Transform3D(xf.basis, xf.origin + Vector3(0.0, 0.0015, 0.0)))
+	glow.visible = true
+
+
+## 屏幕上这一点点中的中间牌（-1 = 没点中）。后摆的在上层，先测。
+func fan_at(screen: Vector2) -> int:
+	for i in range(_fan.size() - 1, -1, -1):
+		if _hit_node(_fan[i].node as Node3D, screen):
+			return i
+	return -1
+
+
+## 屏幕上这一点点中的某一侧已入位的卡（-1 = 没有）。
+func row_at(side: int, screen: Vector2) -> int:
+	for i in range(PER_SIDE - 1, -1, -1):
+		var node: Node3D = _slots[side][i]
+		if node != null and is_instance_valid(node) and _hit_node(node, screen):
+			return i
+	return -1
+
+
+## 屏幕上这一点点中的、你自己还空着的格子（-1 = 没有）。
+func free_slot_at(screen: Vector2) -> int:
+	for i in PER_SIDE:
+		if _slots[SIDE_PLAYER][i] != null:
+			continue
+		var idx := SIDE_PLAYER * PER_SIDE + i
+		if idx >= _markers.size() or _markers[idx] == null:
+			continue
+		if _hit_node(_markers[idx], screen, 0.006):
+			return i
+	return -1
+
+
+## 射线 vs 那个小盒子（OBB）：不挂碰撞体 —— headless 里也能直接喂屏幕坐标验。
+func _hit_node(node: Node3D, screen: Vector2, pad := 0.004) -> bool:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or node == null or not node.is_inside_tree():
+		return false
+	var inv := node.global_transform.affine_inverse()
+	var o := inv * cam.project_ray_origin(screen)
+	var d := inv.basis * cam.project_ray_normal(screen)
+	var half := _node_half(node) + Vector3(pad, pad * 3.0, pad)
+	return _ray_box(o - _node_center(node), d, -half, half)
+
+
+func _node_half(node: Node3D) -> Vector3:
+	var box := _node_box(node)
+	if box.size.length() <= 0.0:
+		return Vector3(0.04, 0.005, 0.06)
+	return box.size * 0.5
+
+
+func _node_center(node: Node3D) -> Vector3:
+	return _node_box(node).get_center()
+
+
+## 这个节点在自己局部空间里的包围盒。
+## 模型根是 Node3D（网格挂在子节点上）—— 只认 MeshInstance3D 会让点击盒
+## 退化成一个固定小方块，模型化的道具就点不着了（看着有、点不到）。
+func _node_box(node: Node3D) -> AABB:
+	if node == null:
+		return AABB()
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			return mi.mesh.get_aabb()
+	if not node.is_inside_tree():
+		return AABB()
+	return HouseItems.aabb_of(node)
+
+## 射线和轴对齐盒相交（slab 法）。
+func _ray_box(o: Vector3, d: Vector3, bmin: Vector3, bmax: Vector3) -> bool:
+	var tmin := -INF
+	var tmax := INF
+	for axis in 3:
+		var oa := o[axis]
+		var da := d[axis]
+		if absf(da) < 0.000001:
+			if oa < bmin[axis] or oa > bmax[axis]:
+				return false
+			continue
+		var t1 := (bmin[axis] - oa) / da
+		var t2 := (bmax[axis] - oa) / da
+		if t1 > t2:
+			var tmp := t1
+			t1 = t2
+			t2 = tmp
+		tmin = maxf(tmin, t1)
+		tmax = minf(tmax, t2)
+		if tmin > tmax:
+			return false
+	return tmax >= 0.0
+
+
+# ---------------------------------------------------------------- 空格高亮
+
+## 光标下那个格子的高亮块（懒造，只造一次）。
+func _ensure_glow() -> MeshInstance3D:
+	if _glow != null and is_instance_valid(_glow):
+		return _glow
+	var size := _card_size() * 1.16
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(size.x, 0.004, size.z)
+	mi.mesh = box
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.45, 1.0, 0.7, 0.30)
+	mat.emission_enabled = true
+	mat.emission = Color(0.45, 1.0, 0.7)
+	mat.emission_energy_multiplier = 1.2
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visible = false
+	_cards.add_child(mi)
+	_glow = mi
+	return mi
+
+
+func _clear_glow() -> void:
+	_glow_slot = -1
+	if _glow != null and is_instance_valid(_glow):
+		_glow.visible = false
+
+
+## 卡该多大：直接读你摆的标记方块（第 0 格）的 mesh 尺寸。
+func _card_size() -> Vector3:
+	var s := _marker_size(SIDE_PLAYER, 0)
+	if s.length() <= 0.0:
+		return Vector3(0.064, 0.002, 0.089)
+	return s
+
+
+# ---------------------------------------------------------------- 查询（调试 / 测试用）
+
+## 某一侧现在摆着几张。
+func hand_count(side: int) -> int:
+	var n := 0
+	for i in PER_SIDE:
+		var node: Node3D = _slots[side][i]
+		if node != null and is_instance_valid(node):
+			n += 1
+	return n
+
+## 第 i 个槽位上的节点（没有 → null）。
+func card_at(side: int, i: int) -> Node3D:
+	if i < 0 or i >= PER_SIDE:
+		return null
+	return _slots[side][i] as Node3D
+
+
+## 中间还散着几张（= 你还没搬完几张）。
+func pending_count() -> int:
+	return _fan.size()
+
+
+## 中间第 i 张的 id（越界 → 空串）。
+func fan_id_at(i: int) -> String:
+	if i < 0 or i >= _fan.size():
+		return ""
+	return str(_fan[i].id)
+
+
+## 现在抬着的是第几张（-1 = 没抬）。
+func held_index() -> int:
+	return _held
+
+## 标记方块现在是藏着的吗（验「关掉显示」有没有生效）。
+func markers_hidden() -> bool:
+	if _markers.is_empty():
+		return false
+	for m in _markers:
+		if m != null and m.visible:
+			return false
+	return true
+
+
+## 还露着的标记方块数（正常 = 0）。
+func visible_marker_count() -> int:
+	var n := 0
+	for m in _markers:
+		if m != null and is_instance_valid(m) and m.visible:
+			n += 1
+	return n
+
+
+## 桌上真正露着的卡有几张（中间那堆 + 两侧入位的；开局 = 0）。
+func visible_card_count() -> int:
+	var n := 0
+	for e in _fan:
+		var node: Node3D = e.node
+		if node != null and is_instance_valid(node) and node.visible:
+			n += 1
+	for side in 2:
+		for i in PER_SIDE:
+			var node: Node3D = _slots[side][i]
+			if node != null and is_instance_valid(node) and node.visible:
+				n += 1
+	return n
+

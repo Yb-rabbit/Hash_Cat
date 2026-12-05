@@ -8,7 +8,20 @@ extends RefCounted
 ## 真模型：id → PackedScene。做好了就填这里，填了优先于颜色。
 ##     "tissue": preload("res://assets/items/tissue.glb"),
 ## 注意：preload 是解析期解析的，路径写错 = 脚本直接编不过，所以先留空。
-const MODELS := {}
+const MODELS := {
+	"tissue": preload("res://assets/items/tissue.glb"),
+	"gum": preload("res://assets/items/gum.glb"),
+	"butter": preload("res://assets/items/butter.glb"),
+	"gloves": preload("res://assets/items/gloves.glb"),
+	"red_cross": preload("res://assets/items/red_cross.glb"),
+	"sausage": preload("res://assets/items/sausage.glb"),
+	"headphones": preload("res://assets/items/headphones.glb"),
+}
+
+## 使用态模型（用掉那一刻换的脸）。目前只有 butter（抹开的一片黄油）。
+const USED_MODELS := {
+	"butter": preload("res://assets/items/butter_used.glb"),
+}
 
 ## 模型统一缩放（Blender 里尺寸不准时用它微调，别回去改模型）。
 const MODEL_SCALE := 1.0
@@ -28,6 +41,21 @@ const COLORS := {
 ## 认不出来的 id 给一块中性灰：看得见、但一眼知道「没登记」。
 const UNKNOWN_COLOR := Color(0.62, 0.62, 0.66)
 
+## 道具在屏幕上怎么写 —— **名称 / 一句用法**。改文案只改这张表。
+const INFO := {
+	"tissue":     ["纸巾",       "下一枪伤害 +1，打自己也加"],
+	"gum":        ["风味口香糖", "回一格血"],
+	"butter":     ["黄油",       "对方整个回合被跳过"],
+	"gloves":     ["手套",       "看当前这发是真是假"],
+	"red_cross":  ["大红叉",     "把当前这发弹出去"],
+	"sausage":    ["火腿肠",     "新鲜翻成过期"],
+	"headphones": ["耳机",       "听出剩余某一条的真假"],
+}
+
+## 某个道具要显示的文案（认不出来 → 空数组）。
+static func info_of(id: String) -> Array:
+	return INFO.get(id, [])
+
 ## 色块的自发光能量。屋里的灯会往暗走，纯 albedo 的卡会糊成一片黑。
 const EMISSION := 0.55
 
@@ -40,6 +68,24 @@ static func color_of(id: String) -> Color:
 ## 这个 id 有没有真模型。
 static func has_model(id: String) -> bool:
 	return MODELS.get(id, null) != null
+
+
+## 这个 id 有没有「使用态」模型（用掉那一瞬间换的样子）。
+static func has_used_model(id: String) -> bool:
+	return USED_MODELS.get(id, null) != null
+
+
+## 造一个「使用态」节点；没登记就返回 null（调用方保持原行为）。
+static func make_used_visual(id: String) -> Node3D:
+	var packed := USED_MODELS.get(id, null) as PackedScene
+	if packed == null:
+		return null
+	var inst := packed.instantiate()
+	if inst is Node3D:
+		return _prep_model(inst as Node3D)
+	if inst != null:
+		inst.free()
+	return null
 
 
 ## 造一个「这个道具」的可视节点：有模型用模型，没有就按 size 造一块色块。

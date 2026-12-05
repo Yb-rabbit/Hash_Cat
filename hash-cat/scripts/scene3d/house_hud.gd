@@ -67,6 +67,12 @@ const TARGET_NONE := -1
 @export var bar_size := Vector2(800, 72)
 @export var bar_bottom := 48.0
 
+@export_group("道具行（屏幕底部，玩家一侧）")
+## 离屏幕底部多远（px）。默认在台词条上方。**只在鼠标指到道具时显示**。
+@export var item_row_bottom := 128.0
+@export var item_row_size := 15
+@export var item_row_hot := Color(1.0, 0.86, 0.55, 0.95)
+
 @export_group("目标环")
 ## 环的半径（像素）和四根刻度的长度 / 离环多远。
 @export var ring_radius := 46.0
@@ -145,6 +151,7 @@ var _focus_t := 1.0              ## 锁定脉冲进度 0→1
 var _tween: Tween = null
 var _hint_on := false            ## 「现在能点车」的提示开着吗（只有鼠标真指到车上才画十字）
 var _hint_t := 0.0               ## 提示相位（秒）—— 只用来让十字轻轻起伏
+var _item_row: Label = null          ## 底部那行「名称 —— 用法」（只有指到道具时才显示）
 var _cursor: int = -1            ## 上一次设的鼠标形状（Input.CursorShape；和 house_cards 不抢）
 var _fx_side := TARGET_NONE      ## 命中白环炸在哪一侧
 var _fx_t := 1.0                 ## 白环进度 0→1（1 = 已经放完）
@@ -232,6 +239,20 @@ func _build() -> void:
 
 	# 信息卡不建了：3D 有计分板，左上角再挂三行常驻文字只会挡视线。
 	# （set_info / clear_info / info_text 都做了 null 保护，不建就是彻底不出现。）
+	# 道具行：屏幕底部一行「名称 —— 用法」。**平时不显示**（玩家不瞎），指到道具才冒出来。
+	_item_row = Label.new()
+	_item_row.name = "ItemRow"
+	_item_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_item_row.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_item_row.add_theme_font_size_override("font_size", item_row_size)
+	_item_row.add_theme_color_override("font_color", item_row_hot)
+	_item_row.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
+	_item_row.add_theme_constant_override("outline_size", 4)
+	_item_row.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_item_row.offset_top = -(item_row_bottom + 22.0)
+	_item_row.offset_bottom = -item_row_bottom
+	_item_row.visible = false
+	_root.add_child(_item_row)
 	_build_overlay()
 
 
@@ -361,7 +382,7 @@ const SAY_KEYS_ENDLESS := [
 ]
 
 ## 关掉 = 永远取池里第一条（测试 / 复现某句话时用）。
-@export var random_lines := true
+@export var random_lines := false   ## 默认不随机：一台词一句，别循环
 
 var _say_keys: Array = SAY_KEYS_CLASSIC
 var _once_said := {}            ## key → true：这场已经说过了
@@ -536,10 +557,13 @@ func _process(delta: float) -> void:
 func _tick_fx(delta: float) -> void:
 	if _hint_on:
 		_hint_t += delta
+	var was := _fx_t
 	if _fx_t < 1.0:
 		_fx_t = minf(_fx_t + delta / maxf(hit_ring_t, 0.01), 1.0)
-	if _root != null and (_hint_on or _fx_t < 1.0):
-		_root.queue_redraw()
+		if _fx_t >= 1.0:
+			_fx_side = TARGET_NONE          ## 到点就清索引
+	if _root != null and (_hint_on or was < 1.0):
+		_root.queue_redraw()            ## 用 was：到点那一帧也要重画一次（画成空）
 
 
 func _tick_line(delta: float) -> void:
@@ -709,6 +733,24 @@ func aim_point(side: int) -> Vector3:
 # ---------------------------------------------------------------- 提示 / 命中 / 黑屏
 
 ## 打开 / 关掉「现在能点车」的提示。**零文字** —— 3D 场景里一个字都不加。
+const HouseItems := preload("res://scripts/scene3d/house_items.gd")
+
+
+## 鼠标指到哪个道具 → 屏幕底部显示「名称 —— 用法」。空串 = 收起。
+## **平时不显示**：玩家不瞎，指到才说。
+func set_item_focus(id: String) -> void:
+	if _item_row == null:
+		return
+	var info := HouseItems.info_of(id)
+	if info.is_empty():
+		_item_row.visible = false
+		return
+	var title := str(info[0])
+	var desc := str(info[1]) if info.size() > 1 else ""
+	_item_row.text = ("%s —— %s" % [title, desc]) if desc != "" else title
+	_item_row.visible = true
+
+
 ## 注意：打开 ≠ 屏幕上立刻有圈。只有鼠标**真的指到车身上**才画那个十字
 ## （以前是一圈常亮的呼吸环，自己在那儿动，难看还抢目标环的戏）。
 func set_tank_hint(on: bool) -> void:
@@ -771,7 +813,10 @@ func flash_hit(side: int) -> void:
 
 
 func paint_hit(c: Control) -> void:
-	if _fx_side == TARGET_NONE or _fx_t >= 1.0:
+	if _fx_side == TARGET_NONE:
+		return
+	if _fx_t >= 1.0:
+		_fx_side = TARGET_NONE          ## 状态坏了：清掉，别画
 		return
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
@@ -783,6 +828,17 @@ func paint_hit(c: Control) -> void:
 	col.a = (1.0 - _fx_t) * 0.9
 	var r := ring_radius * (1.0 + (hit_ring_scale - 1.0) * _fx_t)
 	c.draw_arc(cam.unproject_position(w), r, 0.0, TAU, 64, col, 2.0, true)
+
+
+## 白环 / 悬停 / 焦点全部收掉（黑幕上来、换局、结算时用）。
+## 为什么要它：环的 alpha 到 0 之后**画布还留着最后一帧**，不重画就一直挂在那儿。
+func clear_fx() -> void:
+	_fx_side = TARGET_NONE
+	_fx_t = 1.0
+	_hover = TARGET_NONE
+	_focus = TARGET_NONE
+	if _root != null:
+		_root.queue_redraw()
 
 
 ## 黑屏到 a（0 = 透明，1 = 全黑），用 t 秒（0 = 立刻）。

@@ -77,6 +77,9 @@ signal slot_hovered(slot: int)
 @export_range(0.0, 0.8, 0.01) var fly_time := 0.28
 ## 用掉的牌从桌上收走用多久（秒）。
 @export_range(0.0, 0.6, 0.01) var consume_time := 0.18
+
+## 有使用态模型的牌：换脸后原地停多久（秒）。0 = 不换，直接收。
+@export_range(0.0, 2.0, 0.05) var used_hold := 0.7
 ## 一次发好几张时，每张之间隔多久（秒）。
 @export_range(0.0, 0.4, 0.01) var deal_step := 0.07
 
@@ -397,13 +400,33 @@ func consume(slot: int) -> String:
 	var node := card_at(SIDE_PLAYER, slot)
 	_slots[SIDE_PLAYER][slot] = null
 	_clear_glow()
-	if node != null and is_instance_valid(node):
-		var tw := create_tween().set_parallel(true)
-		tw.tween_property(node, "scale", Vector3.ONE * 0.02, consume_time) \
-			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-		tw.tween_property(node, "position", node.position + Vector3(0.0, 0.05, 0.0), consume_time)
-		tw.finished.connect(node.queue_free)
+	if node == null or not is_instance_valid(node):
+		return id
+	# 有「使用态」模型（目前只有 butter）：先换脸、原地停 used_hold 秒，再收走。
+	if used_hold > 0.0 and HouseItems.has_used_model(id):
+		var used := HouseItems.make_used_visual(id)
+		if used != null:
+			used.transform = node.transform
+			used.name = str(node.name) + "_USED"
+			_cards.add_child(used)
+			node.queue_free()
+			var wait := create_tween()
+			wait.tween_interval(used_hold)
+			wait.tween_callback(_shrink_out.bind(used))
+			return id
+	_shrink_out(node)
 	return id
+
+
+## 从桌上收走：向上飘一点 + 缩没。consume() 和「使用态」停留之后都用它。
+func _shrink_out(node: Node3D) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(node, "scale", Vector3.ONE * 0.02, consume_time) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	tw.tween_property(node, "position", node.position + Vector3(0.0, 0.05, 0.0), consume_time)
+	tw.finished.connect(node.queue_free)
 
 
 ## 这张现在用不了：左右抖三下 —— 零文字下唯一能给的「不行」。
@@ -582,7 +605,23 @@ func row_at(side: int, screen: Vector2) -> int:
 	return -1
 
 
-## 屏幕上这一点点中的、你自己还空着的格子（-1 = 没有）。
+## 屏幕上这一点指着哪个道具（返回 id，没有 = 空串）。玩家侧和猫那侧都查。
+## 底部那行「名称 —— 用法」靠它。名字形如 Card_P_03_tissue / Card_A_01_red_cross。
+func item_under(screen: Vector2) -> String:
+	for side in 2:
+		var i := row_at(side, screen)
+		if i < 0:
+			continue
+		var node := card_at(side, i)
+		if node == null or not is_instance_valid(node):
+			continue
+		var parts := str(node.name).split("_")
+		if parts.size() >= 4:
+			return "_".join(parts.slice(3))
+		return str(node.name)
+	return ""
+
+
 func free_slot_at(screen: Vector2) -> int:
 	for i in PER_SIDE:
 		if _slots[SIDE_PLAYER][i] != null:

@@ -566,6 +566,7 @@ func present_revive(hp_max: int) -> void:
 ## 「你被过期弹打中」和「被救回来」共用这一拍 —— 后者多一句台词、多一次血量归位。
 func _blackout_beat() -> void:
 	if _hud != null:
+		_hud.clear_fx()          ## 黑幕盖上去之前先把白环擦掉（不然醒来又露出来）
 		_hud.set_blackout(1.0, black_in)
 	await _tick(black_in + black_hold)
 	# 醒来：**镜头从被打歪的姿势滑回座位**（和睁眼同时），归位之后再抖一下。

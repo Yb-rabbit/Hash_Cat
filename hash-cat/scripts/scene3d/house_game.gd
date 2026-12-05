@@ -56,7 +56,8 @@ var _focus_side := -1           ## 炮口现在锁在哪个环上（-1 = 没锁�
 var _awaiting_overlay := false  ## 结算幕摆着、等玩家点按钮（这时不吃别的输入）
 var _auto_restarts := 0         ## --auto3d：结算幕自动点过一次就够了（别无限循环）
 var rounds_started := 0         ## 已经开过几局（自检 / 冒烟靠它等「这一局开完了」）
-var _lmb_prev := false          ## 上一帧左键按着吗（合同点击靠边沿检测）
+var _lmb_prev := false
+var _focus_item := ""             ## 鼠标现在指着哪个道具（底部那行用）          ## 上一帧左键按着吗（合同点击靠边沿检测）
 var _tick_logged := false        ## 合同轮询第一次跑到时打一行日志
 
 
@@ -65,6 +66,7 @@ func _process(delta: float) -> void:
 	_clock += delta
 	_tick_focus()
 	_tick_contract(delta)   ## 合同：每帧轮询鼠标（不靠合同自己那套钩子）
+	_tick_item_focus()      ## 底部「名称——用法」：指到道具才显示
 
 
 func _ready() -> void:
@@ -202,7 +204,8 @@ func _begin_round(replay := false) -> void:
 		# 但屏幕状态不会自己复原）。
 		_hud.set_blackout(0.0, 0.0)
 		_hud.set_tank_hint(false)
-		_hud.call("reset_round_once")      ## 换局：每局一次的台词重新可用
+		_hud.call("reset_round_once")
+		_hud.call("clear_fx")          ## 换局：白环 / 悬停全部清掉      ## 换局：每局一次的台词重新可用
 	if not replay and _board != null and match_flow.round_index <= 1:
 		# 一场的第一局：板子从 "-" 起（换到第 2/3 局时留着上一个数字，直接翻成本局）
 		_board.set_round(HouseScoreboard.ROUND_EMPTY)
@@ -280,8 +283,7 @@ func _deal() -> void:
 		# 规则如此：经典第 1 局是空桌（RunRules.items_for_round(1) = []）。
 		# 把「空」演出来 —— 拍一下桌子，别让它看着像坏了。
 		print("[3d] 这局没有道具（规则：第 1 局空桌）")
-		if _pres != null:
-			await _pres.present_empty_table()
+		# 桌上本来就空：**不运镜**（为一件不存在的东西运镜很怪）
 		if gen != _gen:
 			return
 		print("[3d] 幕=空桌 用时=%.2fs" % (_clock - t0))
@@ -389,8 +391,6 @@ func _set_idle(cards_clickable: bool, do_rest := true) -> void:
 	if _cards != null:
 		_cards.set("interactive", cards_clickable)
 	if cards_clickable:
-		if _hud != null:
-			_hud.call("say_round_once", &"your_turn")   ## 每局第一次轮到玩家，说一句
 		_hint_aim()            # 开局教学：第一局才真说，之后内部直接 return（零耗时）
 
 
@@ -495,13 +495,12 @@ func _shoot(actor: int, target: int, gen: int) -> Dictionary:
 					_say(&"ai_aim"),
 		func() -> void:
 			# 揭晓完、炮响前：只留「玩家自射空包」（那时没有黑幕，这句说得完）
-			if suit == Rules.Suit.FRESH and actor == Rules.PLAYER and victim == Rules.PLAYER:
-				_hud.call("say_round_once", &"blank"))
+			pass)                            ## 空包不说了：炮声和灯已经说明
 	if gen != _gen:
 		return res
 	# 猫的余味：玩家刚睁眼、血格少了一格，这时候才开口（黑幕挡不着了）
-	if aimed_at_me and suit == Rules.Suit.EXPIRED:
-		_say(&"hit")
+	if aimed_at_me and suit == Rules.Suit.EXPIRED and int(b.hp[victim]) <= 0:
+		_say(&"hit")               ## 只在致命那一发
 	if bool(res.get("reloaded", false)):
 		await _play_load(true)
 	return res
@@ -932,3 +931,16 @@ func _on_contract_click(pos: Vector2) -> void:
 		return
 	print("[CONTRACT] screen-click %s" % str(pos))
 	_contract.call("click_at", pos)
+
+
+
+## 底部的「名称 —— 用法」：鼠标指到哪个道具就显示哪个。**不指 = 不显示**。
+func _tick_item_focus() -> void:
+	if _hud == null or _cards == null:
+		return
+	var id := ""
+	if _cards.get("interactive") == true:
+		id = str(_cards.call("item_under", get_viewport().get_mouse_position()))
+	if id != _focus_item:
+		_focus_item = id
+		_hud.call("set_item_focus", id)

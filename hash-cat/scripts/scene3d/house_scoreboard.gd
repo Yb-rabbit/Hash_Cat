@@ -117,9 +117,21 @@ func _ready() -> void:
 	_resolve()
 	clear_lamps()
 	set_turn(-1)
-	set_round(ROUND_EMPTY)
-	set_hp(Rules.PLAYER, 0)
-	set_hp(Rules.AI, 0)
+	# **进场先全黑**：计分板要等玩家签完合同、抬头看它时才启动。
+	# 「-」和「0」都由 present_round_start 在合同之后才写上去。
+	hide_all()
+
+
+## 全部收掉：局号 + 两块血量数字。进场 / 换场时用。
+## **不创建任何东西** —— 局号 Label 是懒创建的，这里只在它已存在时隐藏。
+func hide_all() -> void:
+	if _round_label != null:
+		_round_label.visible = false
+	for lb in _labels:
+		if lb != null:
+			lb.visible = false
+			lb.text = ""
+	_hp = [0, 0]
 
 
 ## 把 glb 里的零件接上。找不到的灯珠直接跳过（宁可少一颗，也不要 nil 崩）。

@@ -173,9 +173,9 @@ fov = 56.105835
 near = 0.03
 far = 200.0
 script = ExtResource("13_rig")
-impact_pitch = 22.0
-impact_back = 0.03
-impact_fov = 15.0
+impact_pitch = 17.0
+impact_back = 0.1
+impact_fov = 17.0
 impact_t = 0.04
 
 [node name="Director" type="Node" parent="." unique_id=283445706 node_paths=PackedStringArray("anim_player")]
