@@ -60,6 +60,22 @@ extends Camera3D
 ## 「醒来」的滚转幅度（度）。命中不用它。
 @export_range(0.0, 5.0, 0.05) var shake_wake_roll := 0.8
 
+@export_group("受击（玩家挨打：硬推）")
+## 被撞歪多少度（左右 / 俯仰），往后仰多少米，FOV 散开多少度，推这一下用多久。
+@export var impact_yaw := 6.0
+@export var impact_pitch := 4.0
+@export var impact_back := 0.06
+@export var impact_fov := 14.0
+@export_range(0.02, 0.5, 0.01) var impact_t := 0.09
+
+@export_group("对面挨打（慢半拍的余震）")
+## 延迟多久才开始抖（秒）—— 让「炮响」先落地，镜头才反应过来。
+@export_range(0.0, 0.6, 0.01) var foe_shake_delay := 0.16
+@export_range(0.0, 0.1, 0.001) var foe_shake_amp := 0.014
+@export_range(1.0, 20.0, 0.5) var foe_shake_hz := 4.0
+@export_range(0.2, 3.0, 0.01) var foe_shake_t := 1.20
+@export_range(0.0, 5.0, 0.05) var foe_shake_roll := 0.45
+
 var _seat := Transform3D.IDENTITY      ## 座位基准位姿（bind_seat 记下来，只读）
 var _seat_fov := 70.0
 var _base := Transform3D.IDENTITY      ## 当前该站的位姿（呼吸只叠在它上面）
@@ -155,7 +171,7 @@ func face(point: Vector3, fov_delta := 0.0, dolly := 0.0, t := -1.0) -> void:
 
 
 ## 直接给姿势（给以后要动画驱动的时候用）。
-func move_to(to: Transform3D, to_fov: float, t := -1.0) -> void:
+func move_to(to: Transform3D, to_fov: float, t := -1.0, trans := Tween.TRANS_SINE, ease := Tween.EASE_IN_OUT) -> void:
 	_kill()
 	_move_id += 1
 	var my := _move_id
@@ -172,7 +188,7 @@ func move_to(to: Transform3D, to_fov: float, t := -1.0) -> void:
 	_tw = create_tween()
 	_tw.tween_method(
 		func(w: float) -> void: _apply(from, to, from_fov, to_fov, w),
-		0.0, 1.0, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		0.0, 1.0, dur).set_trans(trans).set_ease(ease)
 	# 必须由 tween 自己收尾把 _moving 放掉，否则下面的轮询永远等不到它变 false（死锁）。
 	_tw.tween_callback(func() -> void: _moving = false)
 	# 轮询而不是 await tween.finished：被打断时 finished 永远不会发，await 会挂死。
@@ -274,3 +290,21 @@ func _process(delta: float) -> void:
 		if _sh_roll != 0.0:
 			basis = basis * Basis(Vector3.BACK, deg_to_rad(_sh_roll) * k * sin(ph * 0.83))
 	global_transform = Transform3D(basis, _base.origin + off)
+
+
+
+# ---------------------------------------------------------------- 受击（两种挨打）
+
+## 玩家被过期弹撞了一下：**硬推**到偏掉 + 变焦的姿势，然后**停在那儿**。
+## 黑幕会在这一下之后压上来，醒来时 goto_seat() 才回去 —— 所以这里绝不能自己复位。
+func impact() -> void:
+	var basis := _seat.basis * Basis(Vector3.UP, deg_to_rad(impact_yaw)) * Basis(Vector3.RIGHT, deg_to_rad(impact_pitch)) * Basis(Vector3.BACK, deg_to_rad(impact_yaw * 0.35))
+	var origin := _seat.origin + basis.z * impact_back
+	await move_to(Transform3D(basis, origin), _seat_fov + impact_fov, impact_t, Tween.TRANS_EXPO, Tween.EASE_OUT)
+
+
+## 对面挨打：**慢一拍**才开始抖，而且低频长时长 —— 震屏不是「啪」，是「嗡」。
+func shake_foe() -> void:
+	if foe_shake_delay > 0.0:
+		await get_tree().create_timer(foe_shake_delay).timeout
+	shake(foe_shake_amp, foe_shake_hz, foe_shake_t, foe_shake_roll)

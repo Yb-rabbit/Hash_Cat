@@ -126,6 +126,8 @@ signal step_finished(id: StringName)
 @export var fire_dolly_hit := 0.26
 ## 凑近 / 回座位用多久。
 @export var fire_move_t := 0.45
+## 对面被打中：镜头推过去**慢一档**（配合余震，世界像慢了半拍）。
+@export var fire_move_t_foe := 0.85
 ## 炮口火光亮多久（**空包不亮**，只抖一下）。
 @export var flash_on_t := 0.08
 ## 空包：炮管只轻轻抖一下（后坐倍率）。1 = 和实弹一样，0 = 完全不动。
@@ -133,11 +135,11 @@ signal step_finished(id: StringName)
 
 @export_group("玩家被打中（黑屏 → 醒来 → 计分板特写）")
 ## 这一段**只**在「玩家被过期弹打中」时才走：闭眼 / 全黑停 / 睁眼（秒）。
-@export var black_in := 0.06
+@export var black_in := 0.0
 ## 全黑停住。**2.10** = 原来 0.10 的基础上按用户要求 +2 秒：
 ## 挨了实弹要有一整段「什么都看不见」的时间，那才是惩罚；一闪而过的黑屏等于没罚。
-@export var black_hold := 2.10
-@export var black_out := 0.18
+@export var black_hold := 2.40
+@export var black_out := 0.22
 ## 睁开眼之后相机还要"噩梦醒来"一样抖多久。
 @export var wake_t := 0.55
 ## 计分板特写里数字落账之后停多久（这是全场唯一会改你这个数字的地方）。
@@ -145,12 +147,17 @@ signal step_finished(id: StringName)
 
 @export_group("对面被打中（灯闪暗，不黑屏）")
 ## 灯光压到原来的多少倍。0.5 = 暗一半。
-@export_range(0.1, 1.0, 0.01) var foe_dim := 0.5
+@export_range(0.1, 1.0, 0.01) var foe_dim := 0.25
 ## 比玩家那一段**多**停几秒。玩家黑屏总长 = black_in + black_hold + black_out
 ## = 0.06 + 2.10 + 0.18 = 2.34s → 对面 3.34s。
 @export_range(0.0, 5.0, 0.1) var foe_extra := 1.0
 ## 暗下去 / 亮回来用多久（秒）。0 = 硬切（别用）。
 @export_range(0.0, 1.0, 0.01) var foe_dim_t := 0.16
+
+## 对面挨打：**短暂慢动作**（世界慢半拍）。关掉 = 只靠镜头余震。
+@export var foe_slowmo := true
+@export_range(0.1, 1.0, 0.05) var foe_slowmo_scale := 0.35
+@export_range(0.05, 0.6, 0.01) var foe_slowmo_t := 0.18
 
 @export_group("交接（换手）")
 ## 抬头看对面多少度（正数 = 抬头）。
@@ -561,8 +568,15 @@ func _blackout_beat() -> void:
 	if _hud != null:
 		_hud.set_blackout(1.0, black_in)
 	await _tick(black_in + black_hold)
+	# 醒来：**镜头从被打歪的姿势滑回座位**（和睁眼同时），归位之后再抖一下。
+	# revive 时镜头本来就在座位，这一下是空操作，不会出副作用。
 	if _rig != null:
-		_rig.shake_wake()
+		_rig.goto_seat(0.35)          ## 不 await：和睁眼同时滑回正
+	if _hud != null:
+		_hud.set_blackout(0.0, black_out)
+	await _tick(maxf(0.35, black_out))
+	if _rig != null:
+		_rig.shake_wake()             ## 归位之后再抖一下
 	if _hud != null:
 		_hud.set_blackout(0.0, black_out)
 	await _tick(black_out)
@@ -738,8 +752,9 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 		lamp = _board.first_lit()
 	# ① 凑近：原地转头 + 推近。**和炮塔转向同时开始**（不 await 就是后台起跑），
 	#    不然一枪会凭空多等一秒多 —— 炮塔现在是按角度慢慢转的。
+	var move_t := fire_move_t_foe if victim == Rules.AI else fire_move_t
 	_face(fire_look_point(victim), fire_fov,
-		fire_dolly_hit if aimed_at_me else fire_dolly, fire_move_t)
+		fire_dolly_hit if aimed_at_me else fire_dolly, move_t)
 	if _turret != null:
 		await _turret.aim_to(_aim_point_for(victim))      # 时长按角度算（坦克转速）
 	else:
@@ -791,7 +806,11 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 
 ## 玩家吃到过期弹的专属四段：黑屏 → 醒来（抖）→ 计分板特写 → **数字在这时才改**。
 func _player_hit_beat(hp_after: int) -> void:
-	print("[3d] 噩梦醒来 → 计分特写（数字在特写上才改）")
+	print("[3d] 被撞了一下 → 黑幕 → 醒来归位 → 计分特写")
+	# 炮响之后：**镜头被撞歪 + 变焦**，停在那儿，黑幕紧跟着压上来。
+	if _rig != null:
+		_rig.impact()
+		await _tick(0.10)
 	await _blackout_beat()
 	# 计分板特写：探身过去看那两块数字（就是你手摆的 count 机位）。
 	if _dir != null:
@@ -804,6 +823,13 @@ func _player_hit_beat(hp_after: int) -> void:
 ## 时长 = 玩家那一段黑屏的总长 + foe_extra，也就是「它挨的那一下比你多一秒」。
 func _foe_hit_beat(hp_after: int) -> void:
 	_ledger(Rules.AI, hp_after)
+	# 一快一慢的对比：对面是「慢半拍 + 低频余震 + 短暂慢动作」。
+	if _rig != null:
+		_rig.shake_foe()               ## 不 await：和压灯同时
+	if foe_slowmo and anim:
+		Engine.time_scale = foe_slowmo_scale
+		await get_tree().create_timer(foe_slowmo_t, true, false, true).timeout
+		Engine.time_scale = 1.0
 	var hold := black_in + black_hold + black_out + foe_extra
 	print("[3d] 它挨了一下 → 灯暗到 %.2f 倍，停 %.2fs" % [foe_dim, hold])
 	var s0: float = _spot.light_energy if _spot != null else 0.0

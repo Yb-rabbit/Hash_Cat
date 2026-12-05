@@ -10,7 +10,7 @@
 [ext_resource type="PackedScene" uid="uid://binucdn74248" path="res://scenes/Cards3D.tscn" id="8_cards"]
 [ext_resource type="Script" uid="uid://cl2mp4vctgy6n" path="res://scripts/scene3d/house_entry.gd" id="9_entry"]
 [ext_resource type="Script" uid="uid://bjk5tj5bwbgc8" path="res://scripts/scene3d/house_cards.gd" id="10_cardview"]
-[ext_resource type="PackedScene" path="res://scenes/HouseHud3D.tscn" id="11_hud"]
+[ext_resource type="PackedScene" uid="uid://ctcueoojgv8uk" path="res://scenes/HouseHud3D.tscn" id="11_hud"]
 [ext_resource type="Script" uid="uid://os1uehcub66r" path="res://scripts/scene3d/house_game.gd" id="12_game"]
 [ext_resource type="Script" uid="uid://bqmtxxbwpiqnd" path="res://scripts/scene3d/cam_rig.gd" id="13_rig"]
 [ext_resource type="Script" uid="uid://ciqeop7x37frg" path="res://scripts/scene3d/house_contract.gd" id="14_contract"]
@@ -173,6 +173,10 @@ fov = 56.105835
 near = 0.03
 far = 200.0
 script = ExtResource("13_rig")
+impact_pitch = 22.0
+impact_back = 0.03
+impact_fov = 15.0
+impact_t = 0.04
 
 [node name="Director" type="Node" parent="." unique_id=283445706 node_paths=PackedStringArray("anim_player")]
 script = ExtResource("2_3wknv")

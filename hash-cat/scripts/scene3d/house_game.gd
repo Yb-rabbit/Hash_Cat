@@ -248,7 +248,9 @@ func _play_load(short := false, from_board := false) -> void:
 	])
 	await _cut_line(0.8)      # 上一句结果字先让玩家看清再切
 	t0 = _clock               # 计时从运镜真的开始算（不含"等字看完"）
-	await _pres.present_load(total, fresh, expired, short, Callable(), from_board)
+	await _pres.present_load(total, fresh, expired, short,
+		func() -> void: _say(&"reload", [total, fresh, expired]),   ## 镜头到位、灯亮之前：报数
+		from_board)
 	if gen != _gen:
 		return
 	print("[3d] 幕=装填 用时=%.2fs" % (_clock - t0))
@@ -476,6 +478,7 @@ func _shoot(actor: int, target: int, gen: int) -> Dictionary:
 		return {}
 	var suit := b.current_suit()
 	var victim := actor if target == Rules.Target.SELF else 1 - actor
+	var aimed_at_me := actor == Rules.AI and target != Rules.Target.SELF
 	var res := b.request_shoot(target)
 	print("[3d] 开炮：%s → %s · %s" % [
 		"你" if actor == Rules.PLAYER else "猫",
@@ -486,19 +489,19 @@ func _shoot(actor: int, target: int, gen: int) -> Dictionary:
 	# 但要说在**炮口已经指着你**的那一拍之后（先在就喊，字会打在推近的画面上）。
 	await _cut_line(0.6)
 	if _pres != null:
-		var aimed_at_me := actor == Rules.AI and target != Rules.Target.SELF
 		await _pres.present_fire(actor, victim, suit, int(b.hp[victim]),
 			func() -> void:
 				if aimed_at_me:
 					_say(&"ai_aim"),
 		func() -> void:
-			# 揭晓完、炮响前：猫只对「玩家身上发生的事」开口
-			if aimed_at_me and suit == Rules.Suit.EXPIRED:
-				_say(&"hit")
-			elif suit == Rules.Suit.FRESH and actor == Rules.PLAYER and victim == Rules.PLAYER:
+			# 揭晓完、炮响前：只留「玩家自射空包」（那时没有黑幕，这句说得完）
+			if suit == Rules.Suit.FRESH and actor == Rules.PLAYER and victim == Rules.PLAYER:
 				_hud.call("say_round_once", &"blank"))
 	if gen != _gen:
 		return res
+	# 猫的余味：玩家刚睁眼、血格少了一格，这时候才开口（黑幕挡不着了）
+	if aimed_at_me and suit == Rules.Suit.EXPIRED:
+		_say(&"hit")
 	if bool(res.get("reloaded", false)):
 		await _play_load(true)
 	return res
