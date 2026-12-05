@@ -102,6 +102,7 @@ func _ready() -> void:
 	_bind()
 	if _hud != null:
 		_hud.call("set_mode", match_flow.rules.rounds < 0)
+	_hide_model_garbage()
 	_await_entry()
 
 
@@ -127,6 +128,25 @@ func _on_logged(text: String) -> void:
 
 func _battle() -> Battle:
 	return match_flow.battle if match_flow != null else null
+
+
+## 美工模型里残留了四个没命名的「球体」（Blender 默认中文名，挂在桌子底下那一小簇），
+## 全项目零引用 —— 直接藏掉，别让它们露头。
+## **只动 `球体`，别碰 `立方体` / `柱体`**：那两批里可能有正常的结构件。
+## 要彻底铲掉请在建模软件里删源文件（在 tscn 里删会被重新导入冲掉）。
+func _hide_model_garbage() -> void:
+	# 注意：本脚本挂在 Game 上，Room 是 **兄弟** 节点（Game 的父节点 HOUSE3D 下），
+	# 所以必须走 ../Room —— 写成 "Room" 会静默拿到 null，然后什么都不藏。
+	var room := get_node_or_null("../Room")
+	if room == null:
+		return
+	var hidden := 0
+	for n in room.find_children("球体*", "", true, false):
+		if n is Node3D:
+			(n as Node3D).visible = false
+			hidden += 1
+	if hidden > 0:
+		print("[3d] 藏掉 %d 个模型残留球" % hidden)
 
 
 # ---------------------------------------------------------------- 幕 0 / 1：进门 → 第一幕装填

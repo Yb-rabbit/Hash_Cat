@@ -1,0 +1,20 @@
+[gd_scene format=3 uid="uid://cm24b7rwpg3n8"]
+
+[ext_resource type="PackedScene" uid="uid://duaew3hgjcyb7" path="res://assets/hotpot/HashCat_Hotpot_v7_merged.glb" id="1_room"]
+[ext_resource type="PackedScene" uid="uid://binucdn74248" path="res://scenes/Cards3D.tscn" id="2_cards"]
+[ext_resource type="Script" uid="uid://bjk5tj5bwbgc8" path="res://scripts/scene3d/house_cards.gd" id="3_cardview"]
+[ext_resource type="Script" uid="uid://ivlgyrwcexf1" path="res://scripts/scene3d/item_lab.gd" id="4_lab"]
+
+[node name="ItemLab" type="Node3D" unique_id=423220045]
+script = ExtResource("4_lab")
+
+[node name="Room" parent="." unique_id=1920394650 instance=ExtResource("1_room")]
+
+[node name="Cards" parent="." unique_id=1465981893 instance=ExtResource("2_cards")]
+
+[node name="CardsView" type="Node3D" parent="." unique_id=1112491930]
+script = ExtResource("3_cardview")
+
+[node name="Cam" type="Camera3D" parent="." unique_id=1783239397]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 1.04, 1.22)
+fov = 55.0
