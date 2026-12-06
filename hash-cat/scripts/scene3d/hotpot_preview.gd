@@ -65,6 +65,7 @@ var _start_frame := 126.0
 var _room_light: SpotLight3D
 var _fill_light: SpotLight3D
 var _washers: Array[SpotLight3D] = []
+var _probe: ReflectionProbe
 
 ## 步行模式：一个贴着地面的 CharacterBody3D 当脚，相机跟着它走
 var _walking := false
@@ -139,6 +140,7 @@ func _load_preset(name: String) -> void:
 		_apply_environment()      # 环境已建好：只刷字段
 	if _room_light != null:
 		_rebuild_lights()         # 灯光已建好：拆了重建
+	_apply_probe()                # 探针已建好：只刷位置 / 尺寸
 	print("[light] 预设 = %s" % name)
 
 ## P 键：按文件名顺序切下一套预设。
@@ -295,6 +297,7 @@ func _build_environment() -> void:
 	we.environment = _env
 	add_child(we)
 	_apply_environment()
+	_build_probe()
 
 ## 把当前预设的环境 / 曝光 / 后处理数值刷进 _env。切预设时也走这里，所以节点不用重建。
 func _apply_environment() -> void:
@@ -319,6 +322,45 @@ func _apply_environment() -> void:
 	_env.fog_light_color = LIGHT.fog_color
 	_env.fog_density = LIGHT.fog_density
 	_env.fog_sky_affect = 0.0
+	## 屏幕空间反射：补探针拍不到的动态细节（打枪时的枪口闪等）
+	if "ssr_enabled" in _env:
+		_env.set("ssr_enabled", LIGHT.ssr_enabled)
+	if "ssr_max_steps" in _env:
+		_env.set("ssr_max_steps", LIGHT.ssr_max_steps)
+
+# ---------------------------------------------------------------- 反射探针
+## 房间级 ReflectionProbe：在房间里拍一张 cubemap，盒子内的金属 / 玻璃拿它做间接反射。
+## 只作用于 specular —— 不会给任何表面增加漫反射亮度，所以灯光参数不用跟着改。
+## 初值 UPDATE_ONCE：首帧拍一次就定格，之后零开销（灯是静态的，枪口闪是瞬时的）。
+func _build_probe() -> void:
+	if not LIGHT.reflect_enabled:
+		print("[reflect] 反射探针已关闭（预设 %s）" % _preset)
+		return
+	_probe = ReflectionProbe.new()
+	_probe.name = "RoomReflection"
+	add_child(_probe)
+	_probe.interior = true                # 室内：只在自己盒子里生效，不漏到走廊外
+	_probe.box_projection = false         # 房间够大，盒子投影反而会拉歪反射
+	_probe.enable_shadows = LIGHT.reflect_shadows
+	if "blend_distance" in _probe:
+		_probe.set("blend_distance", LIGHT.reflect_blend_distance)
+	_apply_probe()
+
+## 探针位置 / 尺寸从预设刷进来。天花板包围盒给 x/z 中线与 y 高度，找不到就用兜底值。
+func _apply_probe() -> void:
+	if not is_instance_valid(_probe):
+		return
+	_probe.size = LIGHT.reflect_size
+	_probe.enable_shadows = LIGHT.reflect_shadows
+	if "blend_distance" in _probe:
+		_probe.set("blend_distance", LIGHT.reflect_blend_distance)
+	var pos := LIGHT.reflect_origin
+	var ceiling := room.get_node_or_null("CEILING") as MeshInstance3D
+	if ceiling != null and ceiling.mesh != null:
+		var box: AABB = ceiling.global_transform * ceiling.get_aabb()
+		pos = Vector3(box.get_center().x, box.position.y - LIGHT.reflect_drop, box.get_center().z)
+	_probe.global_position = pos
+	print("[reflect] probe @ %s size %s" % [pos, _probe.size])
 
 # ---------------------------------------------------------------- 输入
 
@@ -536,6 +578,14 @@ func _apply_cmdline() -> void:
 				w.light_energy = float(raw.substr(7))
 		elif raw.begins_with("--exposure="):
 			_env.tonemap_exposure = float(raw.substr(11))
+		elif raw.begins_with("--ssr="):
+			## --ssr=0 关掉屏幕空间反射，只留探针（排查反射到底是谁的功劳）
+			if "ssr_enabled" in _env:
+				_env.set("ssr_enabled", raw.substr(6) != "0")
+		elif raw.begins_with("--probe="):
+			## --probe=0 关掉反射探针
+			if is_instance_valid(_probe):
+				_probe.visible = raw.substr(8) != "0"
 	match which:
 		"player": _goto_frame(_start_frame)     # 运镜末帧 = Blender 里 K 好的玩家机位
 		"opponent": _goto("CAM_Opponent")

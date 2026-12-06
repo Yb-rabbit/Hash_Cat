@@ -144,3 +144,35 @@ class_name HotpotLighting
 
 ## 雾浓度
 @export_range(0.0, 0.1, 0.0005, "or_greater") var fog_density: float = 0.005
+
+# ================================================================ 6. 反射
+## 没有这一段时，金属 / 玻璃的间接反射 = 采样 background_color 那个纯色，
+## 等于「一片均匀灰」—— 弹药盒、炮管、梯子、灯罩、窗玻璃全都没有反射细节。
+## 这里给房间放一个 ReflectionProbe（只喂 specular，不增加任何漫反射亮度），
+## 再开屏幕空间反射补动态细节。
+@export_group("6. 反射（金属 / 玻璃的环境反射）")
+
+## 反射探针总开关。关掉后金属会退回「只有直射高光 + 一片纯色」的样子
+@export var reflect_enabled: bool = true
+
+## 探针包围盒尺寸（米）。盒子内的物体吃这个探针，房间 6×5 m 给 6×3×6 够用
+@export var reflect_size: Vector3 = Vector3(6.0, 3.0, 6.0)
+
+## 探针离天花板向下的距离（米）。天花板 3.2 m → 2.1 得到 y≈1.1，落在桌面和视线之间
+@export_range(0.1, 3.0, 0.05) var reflect_drop: float = 2.1
+
+## 探针兜底位置（找不到 CEILING 时用）。x/z = 房间中线，y = 视高附近
+@export var reflect_origin: Vector3 = Vector3(0.0, 1.3, 0.0)
+
+## 探针捕捉时是否算阴影。开着反射里的明暗关系才正确，首帧多几毫秒
+@export var reflect_shadows: bool = true
+
+## 盒子边缘的过渡距离（米）。0 = 硬切，房间内看不到边界问题，1.0 足够
+@export_range(0.0, 4.0, 0.05) var reflect_blend_distance: float = 1.0
+
+## 屏幕空间反射。补探针拍不到的动态细节；关闭后只剩探针的静态反射
+@export var ssr_enabled: bool = true
+
+## SSR 最大步进数。越大越准也越贵，720p 给 48 够用
+@export_range(8, 128, 1) var ssr_max_steps: int = 48
+
