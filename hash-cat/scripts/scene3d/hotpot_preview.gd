@@ -28,6 +28,8 @@ const ROOM: PackedScene = preload("res://assets/hotpot/HashCat_Hotpot_v7fix.glb"
 const ANIM := "CAM_PlayerAction"
 ## 反射探针的「先连拍再锁定」补丁（首帧 UPDATE_ONCE 会拍到全黑 cubemap，见脚本注释）
 const PROBE_WARMUP: Script = preload("res://scripts/scene3d/reflect_warmup.gd")
+## 对面椅子上的猫：Idle 循环 + Hiss 哈气。预览里 G = 手动哈气，T = idle/hiss 循环切换。
+const CAT: Script = preload("res://scripts/scene3d/cat_actor.gd")
 
 # ---------------------------------------------------------------- 灯光预设（独立资源）
 ## 一个时刻 = presets/ 下的一个 .tres，文件名就是预设名（night.tres → "night"）。
@@ -56,6 +58,8 @@ var room: Node3D
 var cam: Camera3D
 var anim: AnimationPlayer
 var hud: Label
+## 对面椅子上那只猫（HashCat_VoxelCat_v1.glb：Idle / Hiss）
+var cat: Node3D
 
 var _yaw := 0.0
 var _pitch := 0.0
@@ -88,6 +92,7 @@ func _ready() -> void:
 	_build_collision()
 	_build_environment()
 	_build_hud()
+	_spawn_cat()
 
 	cam = room.get_node_or_null("CAM_Player") as Camera3D
 	if cam == null:
@@ -538,7 +543,15 @@ func _on_anim_finished(_name: String) -> void:
 
 func _hud_text() -> String:
 	var who := "切到步行" if not _walking else "切到飞行"
-	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 玩家  2 对面  3 俯瞰  4 弹药盒  5 运镜起点  6 门口  7 西窗\nF=播放运镜  H=隐藏  P=切换灯光预设（当前 %s）" % [who, _preset]
+	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 玩家  2 对面  3 俯瞰  4 弹药盒  5 运镜起点  6 门口  7 西窗\nF=播放运镜  H=隐藏  P=切换灯光预设（当前 %s）  G=猫哈气  T=猫 idle/hiss 循环" % [who, _preset]
+
+## 对面椅子上的猫：.tscn 不动，运行时挂上去。落座 / 缩放 / 播 Idle 全在 cat_actor.gd 里自己干。
+func _spawn_cat() -> void:
+	cat = CAT.new()
+	cat.name = "Cat"
+	cat.set("debug_keys", true)      # 预览里 G = 手动哈气，T = idle/hiss 循环切换
+	add_child(cat)
+
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -602,6 +615,9 @@ func _apply_cmdline() -> void:
 			## --interior=1 让探针接管环境光（排查整屋压暗是不是它干的）
 			if is_instance_valid(_probe):
 				_probe.interior = raw.substr(11) != "0"
+	## --cat=hiss：让猫直接进循环哈气（截图 / 对位用，正常玩是按 T）
+	if args.has("--cat=hiss") and cat != null:
+		cat.call("toggle_loop_hiss")
 	match which:
 		"player": _goto_frame(_start_frame)     # 运镜末帧 = Blender 里 K 好的玩家机位
 		"opponent": _goto("CAM_Opponent")

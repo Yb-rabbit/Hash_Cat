@@ -41,6 +41,8 @@ var _hud: HouseHud = null
 var _turret: HouseTurret = null
 var _board: HouseScoreboard = null
 const ContractScript := preload("res://scripts/scene3d/house_contract.gd")
+const CatActor: Script = preload("res://scripts/scene3d/cat_actor.gd")
+var _cat: Node3D = null               ## 对面椅子上那只猫（Idle / Hiss，见 cat_actor.gd）
 var _contract = null                  ## HouseContract（走 preload：class_name 缓存没刷新时也不会编不过）
 var _contract_done := false           ## 签过了（一次性：「再来一场」不再要）
 
@@ -111,6 +113,7 @@ func _ready() -> void:
 	if _hud != null:
 		_hud.call("set_mode", match_flow.rules.rounds < 0)
 	_hide_model_garbage()
+	_spawn_cat()
 	_await_entry()
 
 
@@ -714,9 +717,19 @@ func _on_card_clicked(slot: int, id: String) -> void:
 		_round_over()
 
 
-## 点了猫那一排的牌：现在只是「它该生气了」，动效留给后面接。
+## 点了猫那一排的牌：它该生气了 —— 现在真会哈气（猫自己的 Hiss 片段，播完自己回 Idle）。
 func _on_cat_annoyed(_slot: int) -> void:
-	pass
+	if _cat != null:
+		_cat.call("hiss")
+
+
+func _spawn_cat() -> void:
+	_cat = CatActor.new()
+	_cat.name = "Cat"
+	# 挂在自己身上：这里不能往父节点 add_child（父节点还在 setup children），
+	# 猫自己会从 current_scene 里找房间的坐垫，挂在哪一层都行。
+	add_child(_cat)
+	print("[3d] 猫已落座（Idle 循环，点它的牌会哈气）")
 
 
 # ---------------------------------------------------------------- 猫的回合
