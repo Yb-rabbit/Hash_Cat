@@ -272,7 +272,9 @@ func _play_load(short := false, from_board := false) -> void:
 	await _cut_line(0.8)      # 上一句结果字先让玩家看清再切
 	t0 = _clock               # 计时从运镜真的开始算（不含"等字看完"）
 	await _pres.present_load(total, fresh, expired, short,
-		func() -> void: _say(&"reload", [total, fresh, expired]),   ## 镜头到位、灯亮之前：报数
+		# 整场只说一次：每局开局都念「看清楚。N 发 —— X 新鲜、Y 过期。」会变成噪音，
+		# 而且计分板那排灯本身就把发数说清楚了。弹匣打空的重装同理（_say_once 一起管了）。
+		func() -> void: _say_once(&"reload", [total, fresh, expired]),   ## 镜头到位、灯亮之前：报数
 		from_board)
 	if gen != _gen:
 		return
@@ -461,6 +463,7 @@ func _present_turn() -> void:
 	var b := _battle()
 	if b == null or _pres == null:
 		return
+	_sync_hp(false)     # 兜底：换手前血板一定对齐（diff 过的，没变就什么都不做）
 	if _turn_side != b.current:
 		_turn_side = b.current
 		_busy = true
@@ -552,6 +555,32 @@ func _after_shot(res: Dictionary) -> void:
 
 # ---------------------------------------------------------------- 用牌
 
+## 血量也只投影：板子永远等于 Battle.hp。
+##
+## 以前血板只在四处被写（开局 0→X / 被救回来 / 开枪掉血 / 一场归零），
+## 口香糖在规则层把 hp +1 之后**没人接** —— 于是「牌收走了、血还是 1」。
+## 现在统一成投影，和 sync_hand 同一个道理：**diff 过了才写**。
+## 所以它可以被随便调（兜底、演出回调、每回合一次都行），
+## 没变化时一个字节都不写，也不会把正在跑的 pop_hp 打断。
+##   pop = true  → 涨了要「被砸一下」（冲大 + 闪白），和扣血同一个动作语言
+##   pop = false → 平滑滚过去（兜底用；值没变就完全不动）
+func _sync_hp(pop := false) -> void:
+	var b := _battle()
+	if b == null or _board == null:
+		return
+	for side in [Rules.PLAYER, Rules.AI]:
+		var want := int(b.hp[side])
+		if _board.hp_of(side) == want:
+			continue
+		var who := "你" if side == Rules.PLAYER else "猫"
+		print("[血] 同步 %s → %d" % [who, want])
+		if pop:
+			_board.set_hp(side, want)
+			_board.pop_hp(side)
+		else:
+			_board.roll_hp(side, want, 0.25)
+
+
 ## 你把一张牌摆上了桌 —— **不是**用掉它（摆牌只是把它从中间搬到自己的格子里）。
 ## 真正的使用是再点它一下 → _on_card_clicked。
 func _on_card_placed(slot: int, id: String) -> void:
@@ -583,6 +612,28 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	print("[3d] 用牌：%s" % id)
 	_hud.call("flash_item", id)   ## 底部亮 1.8 秒：告诉你它生效了
 	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], &"hold")
+	# 口香糖是唯一会改血的道具 → 它有一段自己的演出（低头嚼 → 看计分板 → 数字涨）。
+	# 手套不改血，但它手里有**私有信息**要交给你（当前这一发是真是假）→ 也有自己的演出。
+	# 其余道具两样都不沾，走 _sync_hp(false) 的兜底（diff 全跳过 = 一个字节都不写）。
+	if id == Rules.GUM and _pres != null:
+		_busy = true                     # 演出这两三秒不许再点牌
+		await _pres.present_gum(Rules.PLAYER, func() -> void: _sync_hp(true))
+		_busy = false                    # 演完立刻放开（gen 变了也要放，不然牌再也点不动）
+		if gen != _gen:
+			return
+	elif id == Rules.GLOVES and _pres != null:
+		# 手套：探身看计分机，把「当前这一发」那颗灯点亮。
+		# 用规则层**已经授权给你**的那一份（known_suit），不是现查 current_suit() ——
+		# 演出层不许自己偷看规则层的底牌（AI 的手套就绝不演）。
+		var known := int(b.known_suit[Rules.PLAYER])
+		if known >= 0:
+			_busy = true
+			await _pres.present_gloves(Rules.PLAYER, known)
+			_busy = false
+			if gen != _gen:
+				return
+	else:
+		_sync_hp(false)
 	if bool(res.get("reloaded", false)):
 		await _play_load(true)
 		if gen != _gen:
@@ -612,12 +663,20 @@ func _ai_turn() -> void:
 			break
 		var d: Dictionary = Ai.next_decision(b, match_flow.rng)
 		if str(d.get("action", "")) == "item":
-			var used := b.use_item(str(d.get("item", "")))
+			var item_id := str(d.get("item", ""))
+			var used := b.use_item(item_id)
 			if bool(used.get("ok", true)):
 				# 猫用掉一张：走和玩家**同一条路**（收走那一张 + 使用态动画），
 				# 不再 set_hand 全量重建（那样会闪、会双份、还没有 used 过渡）。
 				if _cards != null:
 					_cards.call("sync_hand", 1, b.items[Rules.AI], &"hold")
+				# 回血和玩家同一个演法：低头嚼 → 看计分板 → 数字涨。
+				if item_id == Rules.GUM and _pres != null:
+					await _pres.present_gum(Rules.AI, func() -> void: _sync_hp(true))
+					if gen != _gen:
+						return
+				else:
+					_sync_hp(false)
 				if bool(used.get("reloaded", false)):
 					await _play_load(true)
 					if gen != _gen:

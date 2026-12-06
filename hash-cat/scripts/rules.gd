@@ -166,6 +166,18 @@ static func item_flavor(id: String) -> String:
 static func side_name(side: int) -> String:
 	return "你" if side == PLAYER else "对面那只"
 
+## 某一侧的「座位」在这盘的目标环里是哪一环。
+##
+## **Target 和 Side 都是 0/1，含义正好相反**：
+##   Target { ENEMY = 0, SELF = 1 }   ← 目标环（屏幕上那个圈）
+##   Side   { PLAYER = 0, AI = 1 }    ← 座位 / 血量 / 牌
+## 混用就会出现两种错法，2026-12-06 两种都被报上来了：
+##   打中对面 → 环锚在玩家座位（在相机背后 → is_position_behind 直接裁掉，屏幕什么都没有）
+##   被猫打中 → 环炸在对面的椅子上
+## 全场只准用这一个函数做转换，别在调用点再抄一遍。
+static func ring_of(side: int) -> int:
+	return Target.SELF if side == PLAYER else Target.ENEMY
+
 ## 日志专用短名：流水一行一件事，「对面那只」三个字太占地方，这里压到一个字。
 static func side_tag(side: int) -> String:
 	return "你" if side == PLAYER else "猫"

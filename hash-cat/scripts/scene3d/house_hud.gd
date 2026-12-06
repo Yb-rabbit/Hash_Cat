@@ -129,7 +129,7 @@ const TARGET_NONE := -1
 @export_group("命中 / 黑屏")
 ## 命中那一拍：目标处白环炸开用多久（秒）/ 炸到几倍大。
 @export_range(0.05, 1.0, 0.01) var hit_ring_t := 0.35
-@export_range(1.0, 4.0, 0.05) var hit_ring_scale := 2.2
+@export_range(1.0, 4.0, 0.05) var hit_ring_scale := 3.2
 ## 黑屏（只给"玩家被过期弹打中"用）：闭眼 / 全黑停 / 睁眼（秒）。
 @export var black_in := 0.06
 @export var black_hold := 0.10
@@ -158,7 +158,7 @@ var _item_name: Label = null
 var _item_desc: Label = null
 var _item_flash_t := 0.0          ## > 0 = 「刚用过这张」，这段时间别被鼠标移开打断
 var _cursor: int = -1            ## 上一次设的鼠标形状（Input.CursorShape；和 house_cards 不抢）
-var _fx_side := TARGET_NONE      ## 命中白环炸在哪一侧
+var _fx_target := TARGET_NONE    ## 命中白环炸在哪一**环**（Rules.Target，不是 Side）
 var _fx_t := 1.0                 ## 白环进度 0→1（1 = 已经放完）
 var _black_tw: Tween = null
 var _info_bar: PanelContainer = null   ## 左上角信息卡（容器面板：板子跟着字长）
@@ -571,7 +571,7 @@ func _tick_fx(delta: float) -> void:
 	if _fx_t < 1.0:
 		_fx_t = minf(_fx_t + delta / maxf(hit_ring_t, 0.01), 1.0)
 		if _fx_t >= 1.0:
-			_fx_side = TARGET_NONE          ## 到点就清索引
+			_fx_target = TARGET_NONE          ## 到点就清索引
 	if _root != null and (_hint_on or was < 1.0):
 		_root.queue_redraw()            ## 用 was：到点那一帧也要重画一次（画成空）
 
@@ -715,29 +715,32 @@ func ring_target_at(screen: Vector2) -> int:
 
 
 ## 某侧环心的屏幕坐标（在相机背后 → Vector2.INF）。公开给 driver / 自检用。
-func ring_screen(side: int) -> Vector2:
+func ring_screen(target: int) -> Vector2:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return Vector2.INF
-	var p := _anchor(side)
+	var p := _anchor(target)
 	if cam.is_position_behind(p):
 		return Vector2.INF
 	return cam.unproject_position(p)
 
 
-## 某侧锚点的世界坐标（填了节点就用节点，否则用导出的点）。
-func _anchor(side: int) -> Vector3:
-	var path := enemy_node if side == 0 else self_node
+## 某一环锚点的世界坐标（填了节点就用节点，否则用导出的点）。
+## **参数是 Rules.Target 语义**：0 = 对面环（enemy_node / enemy_point）、
+## 1 = 自己环（self_node / self_point）—— **不是 Rules.Side**（0 = 玩家 / 1 = 猫）。
+## 两者的数字撞车但含义相反，转换一律走 Rules.ring_of。
+func _anchor(target: int) -> Vector3:
+	var path := enemy_node if target == 0 else self_node
 	if path != ^"":
 		var n := get_node_or_null(path) as Node3D
 		if n != null:
 			return n.global_position
-	return enemy_point if side == 0 else self_point
+	return enemy_point if target == 0 else self_point
 
 
 ## 某侧"焦点"的世界坐标：炮塔锁定用它（和画环用同一个锚点，所以锁到的就是看到的）。
-func aim_point(side: int) -> Vector3:
-	return _anchor(side)
+func aim_point(target: int) -> Vector3:
+	return _anchor(target)
 
 
 # ---------------------------------------------------------------- 提示 / 命中 / 黑屏
@@ -844,25 +847,25 @@ func _tick_cursor() -> void:
 		Input.set_default_cursor_shape(want)
 
 
-## 命中：在被打的那一侧炸开一个白环。
+## 命中：在**被打中的那一环**炸开一个白环。
 ## 对齐 2D 的 HIT_T（"白环炸开 + 目标抖一下"）—— 3D 里"抖一下"由相机的震屏负责。
-func flash_hit(side: int) -> void:
-	_fx_side = side
+func flash_hit(target: int) -> void:
+	_fx_target = target
 	_fx_t = 0.0
 	if _root != null:
 		_root.queue_redraw()
 
 
 func paint_hit(c: Control) -> void:
-	if _fx_side == TARGET_NONE:
+	if _fx_target == TARGET_NONE:
 		return
 	if _fx_t >= 1.0:
-		_fx_side = TARGET_NONE          ## 状态坏了：清掉，别画
+		_fx_target = TARGET_NONE          ## 状态坏了：清掉，别画
 		return
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
-	var w := _anchor(_fx_side)
+	var w := _anchor(_fx_target)
 	if cam.is_position_behind(w):
 		return
 	var col := ring_color
@@ -874,7 +877,7 @@ func paint_hit(c: Control) -> void:
 ## 白环 / 悬停 / 焦点全部收掉（黑幕上来、换局、结算时用）。
 ## 为什么要它：环的 alpha 到 0 之后**画布还留着最后一帧**，不重画就一直挂在那儿。
 func clear_fx() -> void:
-	_fx_side = TARGET_NONE
+	_fx_target = TARGET_NONE
 	_fx_t = 1.0
 	_hover = TARGET_NONE
 	_focus = TARGET_NONE

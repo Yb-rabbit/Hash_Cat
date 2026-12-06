@@ -252,6 +252,67 @@ func _run() -> void:
 		cv.call("clear_all")
 		_check(int(cv.call("visible_card_count")) == 0, "道具：clear_all 之后桌上干净")
 
+	# ---------------- ⑨ 血量：血板永远等于 Battle.hp（口香糖回血就是那个漏网的口子）
+	var b3 := flow.battle
+	b3.hp[Rules.PLAYER] = 1
+	b3.hp[Rules.AI] = 2
+	game.call("_sync_hp")
+	_check(board.hp_of(Rules.PLAYER) == 1 and board.hp_of(Rules.AI) == 2,
+		"血量：_sync_hp 把 Battle.hp 整个投影到板子")
+	game.call("_sync_hp")
+	_check(board.hp_of(Rules.PLAYER) == 1, "血量：再调一次也不动（幂等，不闪）")
+
+	# 口香糖：规则层真回血 → 投影之后板子跟上（这就是那个 bug 的修复点）
+	b3.items[Rules.PLAYER] = ["gum"]
+	b3.state = Rules.State.ACTION_SELECT
+	b3.current = Rules.PLAYER
+	var gum_res: Dictionary = b3.use_item(Rules.GUM)
+	_check(bool(gum_res.get("ok", false)), "血量：掉过一格 → 口香糖可以用")
+	_check(int(b3.hp[Rules.PLAYER]) == 2, "血量：规则层回血 1→2")
+	game.call("_sync_hp", true)
+	_check(board.hp_of(Rules.PLAYER) == 2, "血量：板子也跟上 1→2（原来卡在 1）")
+
+	# 不改血的道具：走完一轮板子一个数字都不许动
+	b3.items[Rules.PLAYER] = ["tissue"]
+	b3.hp[Rules.PLAYER] = 2
+	b3.state = Rules.State.ACTION_SELECT
+	b3.current = Rules.PLAYER
+	b3.use_item(Rules.TISSUE)
+	game.call("_sync_hp")
+	_check(board.hp_of(Rules.PLAYER) == 2 and board.hp_of(Rules.AI) == 2,
+		"血量：纸巾这种不改血的道具，板子一帧都没动过")
+
+	# ---------------- ⑩ Target / Side 不许串 + 手套看完必须还原灯
+	# 「打对面 → 自己亮」「自己挨打 → 对面亮」就是这两个枚举撞车：
+	# Target { ENEMY=0, SELF=1 } vs Side { PLAYER=0, AI=1 } —— 都 0/1，含义正好相反。
+	_check(Rules.ring_of(Rules.PLAYER) == Rules.Target.SELF, "命中环：你挨打 → 白环锚在自己环")
+	_check(Rules.ring_of(Rules.AI) == Rules.Target.ENEMY, "命中环：猫挨打 → 白环锚在对面环")
+
+	# 手套：点亮「当前这一发」之后必须回到待打档（NEUTRAL），**不是 OFF**。
+	# first_lit() 靠"最左边还亮着的那颗"定位下一发 —— 熄成 OFF 会让它跳过一发，
+	# 后面开炮就会点亮错误的灯。
+	board.clear_lamps()
+	board.lamp_on(0, Rules.Suit.FRESH)
+	board.lamp_neutral(0)
+	board.lamp_on(1, Rules.Suit.EXPIRED)
+	board.lamp_neutral(1)
+	var gl := board.first_lit()
+	_check(gl == 0, "手套：装填之后第一发就是可点的那一颗")
+	var idle_state := board.lamp_state(gl)
+	board.lamp_on(gl, Rules.Suit.EXPIRED)
+	_check(board.lamp_state(gl) != idle_state, "手套：点亮之后那一颗的档位变了（不再是待打）")
+	board.lamp_neutral(gl)
+	_check(board.lamp_state(gl) == idle_state and board.first_lit() == gl,
+		"手套：看完必须回到待打档 —— 别把一发吃掉")
+
+	# 演出本身跑一遍：headless 下 anim=false，每拍只等一帧，但整条链路
+	# （Director 切镜头 → lamp_on → lamp_neutral → 回位）都真的走一遍。
+	# 复用 _run 开头那个 pres（L37），别再声明一个同名的。
+	if pres != null:
+		await pres.present_gloves(Rules.PLAYER, Rules.Suit.EXPIRED)
+		_check(board.lamp_state(gl) == idle_state and board.first_lit() == gl,
+			"手套：演出跑完那颗灯回到待打档（没有把 first_lit 弄丢）")
+
 	_finish()
 
 

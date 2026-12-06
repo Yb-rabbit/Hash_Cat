@@ -167,6 +167,36 @@ signal step_finished(id: StringName)
 ## 交接这一拍用多久。
 @export var handoff_t := 0.45
 
+@export_group("用道具（口香糖：低头嚼 → 看计分板）")
+## 低头多少度（负数 = 低头看桌上那张牌）。
+@export var gum_pitch := -8.0
+## 前探多少米（凑近桌上那包口香糖）。
+@export var gum_dolly := 0.10
+## 低头 / 回座位用多久。
+@export var gum_move_t := 0.40
+## 咀嚼时的**位移**（米）。必须 > 0：CamRig.shake() 里 amp <= 0 会直接早退，
+## 而「歪头」是挂在同一条震屏层上的 —— amp 给 0 就一点歪都没有。
+## 给 0.004 这个量级：位置几乎看不出来，读到的只有「头在歪」。
+@export var gum_shake_amp := 0.004
+## 咀嚼时歪多少度（正负来回，正弦衰减 → 五六下之后自己停）。
+@export var gum_roll := 2.8
+## 咀嚼频率（次/秒）。5.5 ≈ 一秒五下，比心跳快一点，像在嚼。
+@export var gum_hz := 5.5
+## 嚼多久（秒）。
+@export var gum_shake_t := 0.85
+## 看着计分板停多久 —— 数字就在这一拍涨上去。
+@export var gum_count_hold := 0.9
+
+
+@export_group("用手套（看当前这一发是真是假）")
+## 探身到计分机之后先空镜停多久（让眼睛先认机器）。
+@export_range(0.0, 2.0, 0.01) var gloves_in := 0.25
+## 那颗灯亮起来之后先愣多久。灯是**瞬时**亮的（HouseScoreboard._set_lamp 直接赋值），
+## 所以这一段是"等你发现它"，不是渐亮。
+@export_range(0.0, 2.0, 0.01) var gloves_on_t := 0.35
+## 亮完停多久 —— 这是你知道答案的唯一窗口，**不许跳**。
+@export_range(0.5, 8.0, 0.05) var gloves_hold := 2.2
+
 
 @export_group("瞄准")
 ## 炮口指向哪台镜头：打玩家 → player 机位，打猫 → opponent 机位（id 就是 Director 里的镜头名）。
@@ -726,6 +756,79 @@ func present_handoff(side: int) -> void:
 func _seat_point(side: int) -> Vector3:
 	return _aim_point_for(side)
 
+## 口香糖：低头看牌 → 歪着头嚼几下 → 抬头看计分板 → 数字涨上去。
+##
+## 对齐 2D 那只「歪头抖」（battle_ui 里 GUM 的 -6 → 5 → -2 → 0，绕猫头中心）。
+## 3D 没有「歪」这个参数可调 —— 滚转只存在于震屏层（CamRig.shake 的第 4 个参数），
+## 所以这里把位移压到几乎看不见（gum_shake_amp），把滚转给足：
+## 读出来是「头一歪一歪地嚼」，而不是「镜头在晃」。
+##
+## on_count 在**镜头切到计分板、停稳之后**才回调 —— 数字必须是在你看着它的时候涨的，
+## 不能趁低头偷偷改（和 _player_hit_beat 同一个规矩）。
+func present_gum(side: int, on_count: Callable = Callable()) -> void:
+	step_started.emit(&"gum")
+	print("[3d] %s 嚼口香糖：低头 → 嚼 → 看计分板" % Rules.side_name(side))
+	# 1. 低头：牌在桌上，先看它
+	await _look(0.0, gum_dolly, 0.0, gum_pitch, gum_move_t)
+	# 2. 咀嚼：正弦衰减的歪头（自己会停，不用手动复位）
+	if _rig != null:
+		_rig.shake(gum_shake_amp, gum_hz, gum_shake_t, gum_roll)
+	await _tick(gum_shake_t)
+	# 3. 抬头看计分板（你手摆的 count 机位）—— 数字在这一拍才涨
+	if _dir != null:
+		await _dir.play(&"count")
+	_cue(on_count)
+	await _tick(gum_count_hold)
+	# 4. 回座位（连续移动，不切 —— 和 present_fire 收尾一个路子）
+	await _sit(gum_move_t)
+	step_finished.emit(&"gum")
+
+
+## 手套：**探身去看计分机，把「当前这一发」那颗灯点亮** —— 这就是 2D 的 pulse_dots。
+##
+## 为什么不是新镜头、也不是让坦克亮灯：
+##   · 计分机那排灯是全场唯一**有序**的弹仓可视化（第 1 发 … 第 N 发）；
+##     弹药盒里那 8 颗子弹是**打乱的配比**（故意不泄题）—— 手套要给的是"第 K 发"，
+##     只有灯排能表达顺序。
+##   · 坦克上没有可亮的灯（house_turret.gd 只有角度 / 后坐 / muzzle_position），
+##     要加就得改 glb 或给 Room 加子节点，两条都违反硬约定。
+##   · count 机位 present_load 一直在用，玩家已经认得这块板子 —— 不新增任何镜头语言。
+##
+## suit 是**规则层已经授权给你的那一条**（Battle.known_suit[side]），不是 current_suit() 现查：
+## 演出层不许自己偷看规则层的底牌。
+## on_reveal 在灯亮起来之后才回调（台词挂这儿说，别在开头喊 —— 开头镜头还在滑）。
+##
+## 收尾一定要走 lamp_neutral，**不是 lamp_off**：灯排的 first_lit() 靠"最左边还亮着的那颗"
+## 定位下一发，熄成 OFF 会让它跳过一发，后面开炮就会点亮错误的灯。
+func present_gloves(side: int, suit: int, on_reveal: Callable = Callable()) -> void:
+	step_started.emit(&"gloves")
+	var lamp := -1
+	if _board != null:
+		lamp = _board.first_lit()
+	print("[3d] %s 戴上手套：看第 %d 发 → %s" % [
+		Rules.side_name(side), lamp + 1, Rules.suit_name(suit),
+	])
+	# ① 探身到计分机（0.79 米的连续移动，不是硬切）
+	if _dir != null and _dir.has_shot(&"count"):
+		await _dir.play(&"count")
+	await _tick(gloves_in)
+	# ② 点亮「当前这一发」：蓝 / 红，和装填、揭晓同一套颜色语言
+	if _board != null and lamp >= 0:
+		_board.lamp_on(lamp, suit)
+	await _tick(gloves_on_t)
+	_cue(on_reveal)
+	# ③ 停住 —— 走 _tick 不是 _hold：这是你花一张牌换来的答案，不该被点掉
+	await _tick(gloves_hold)
+	# ④ 恢复待打（NEUTRAL，不是 OFF —— 见上面的注释）
+	if _board != null and lamp >= 0:
+		_board.lamp_neutral(lamp)
+	# ⑤ 回主视角
+	if _dir != null and _dir.has_shot(&"player"):
+		await _dir.play(&"player")
+	await _tick(0.2)
+	step_finished.emit(&"gloves")
+
+
 ## 血量变化（规则层算好再传进来；这里不扣血、不判断生死）。
 func present_hp(side: int, hp: int) -> void:
 	if _board != null:
@@ -784,7 +887,11 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 		await _tick(flash_on_t)
 	# ④ 命中：目标处炸开白环 + 震屏（2D 的 HIT_T）。
 	if _hud != null:
-		_hud.flash_hit(victim)
+		# **不是 victim**：victim 是 Rules.Side（0 = 玩家 / 1 = 猫），而 HUD 的锚点
+		# 是 Rules.Target（0 = 对面环 / 1 = 自己环）—— 两套枚举都 0/1、含义相反。
+		# 直传的后果：打中对面 → 环锚在玩家座位（相机背后被裁掉，屏幕上什么都没有）；
+		#             被猫打中 → 环炸在对面椅子上。见 Rules.ring_of。
+		_hud.flash_hit(Rules.ring_of(victim))
 	if _rig != null:
 		_rig.shake_impact()
 	await _tick(hit_t)
