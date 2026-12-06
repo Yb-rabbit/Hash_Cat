@@ -30,6 +30,7 @@ const LINES := {
 	&"pick_target":  ["想清楚你的目标……"],
 	&"your_turn":    ["现在，该你了", "轮到你了", "手别抖"],
 	&"ai_turn":      ["该我了"],
+	&"no_items":     ["开局无货，先打一轮。", "桌上什么都没有 —— 这局拼的是运气。"],
 	&"ai_aim":       ["别动", "给我看过来","我会数到三"],
 	&"hit":          ["过期薄荷的臭味", "这一下记住了", "疼吗，你还没到我手里呢"],
 	&"blank":        ["运气挺好", "怎么是滚木", "哈！"],
@@ -382,12 +383,13 @@ func _flat(bg: Color, border: Color, width: int, radius: int) -> StyleBoxFlat:
 ## 经典：全套（含开荒教学 + 被救回来）
 const SAY_KEYS_CLASSIC := [
 	&"entry", &"revived", &"reload", &"aim_hint", &"pick_target",
-	&"your_turn", &"ai_aim", &"hit", &"blank", &"win", &"lose",
+	&"your_turn", &"ai_aim", &"hit", &"blank", &"win", &"lose", &"no_items",
 ]
 
 ## 无尽：去掉「被救回来」和开荒教学 —— 无尽输一轮直接回起点，也没有新手可教。
 const SAY_KEYS_ENDLESS := [
 	&"entry", &"reload", &"your_turn", &"ai_aim", &"hit", &"blank", &"win", &"lose",
+	&"no_items",
 ]
 
 ## 关掉 = 永远取池里第一条（测试 / 复现某句话时用）。

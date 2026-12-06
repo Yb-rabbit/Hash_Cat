@@ -48,6 +48,14 @@ var _busy := false              ## 正在演 / 正在等玩家（true 时不吃�
 var _armed := false             ## 目标环亮着（点了坦克、还没点环）
 var _dealing := false           ## 正在发牌 / 摆放：这期间禁开炮（DEALING 门）
 var _gen := 0                   ## 代际号：换局时 +1，旧协程看到不一致就直接 return
+var _deal_serial := 0           ## 发牌代际号：每次 _deal / 换局都 +1
+                                ## 为什么要它（_gen 不够）：_wait_placed 是**轮询桌面状态**的，
+                                ## 下一局 _begin_round 的 clear_all() 会把中间那堆清空 ——
+                                ## 上一局卡在 _wait_placed 的协程于是被"假放行"，
+                                ## 接着把 _dealing/_busy 复位、往新一局的演出里插一次
+                                ## present_turn（日志实录：第 2 局的「幕=发牌」「轮到你」
+                                ## 打在第 3 局的「第 3 局开始」之后）。_gen 恰好还没变，
+                                ## 所以只靠它拦不住。
 var _auto := false              ## --auto3d：玩家回合也自动打（headless 冒烟用）
 var _clock := 0.0               ## 演出时钟（秒，跟着 delta 走；打印「幕用时」用）
 var _ring_logged := false       ## 目标环屏幕坐标只打印一次（冒烟日志别刷屏）
@@ -291,6 +299,8 @@ func _update_info() -> void:
 
 ## 猫那排先飞进去（公开信息），中间散你自己的牌，等玩家一张张搬空。
 func _deal() -> void:
+	_deal_serial += 1                 ## 作废上一次还在跑的 _deal（连发牌只认最后一次）
+	var serial := _deal_serial
 	var gen := _gen
 	var b := _battle()
 	if b == null or _cards == null:
@@ -304,24 +314,39 @@ func _deal() -> void:
 	print("[3d] 发牌：中间 %d 张（你的）/ 猫那排 %d 张" % [n, b.items[Rules.AI].size()])
 	if n <= 0:
 		# 规则如此：经典第 1 局是空桌（RunRules.items_for_round(1) = []）。
-		# 把「空」演出来 —— 拍一下桌子，别让它看着像坏了。
+		# **必须把「空」演出来** —— 以前这里只打一行日志就跳过（present_empty_table 写好了
+		# 却从没被调用过），玩家第一局看到桌上空的、猫那边也空，只会以为「道具没发出来」。
 		print("[3d] 这局没有道具（规则：第 1 局空桌）")
-		# 桌上本来就空：**不运镜**（为一件不存在的东西运镜很怪）
-		if gen != _gen:
+		if gen != _gen or serial != _deal_serial:
+			return
+		if _pres != null:
+			await _pres.present_empty_table()      ## 低头看一眼空桌 → 回座位
+		if gen != _gen or serial != _deal_serial:
+			return
+		await _say_once_wait(&"no_items")          ## 整场只说一次（和 reload 一个待遇）
+		if gen != _gen or serial != _deal_serial:
 			return
 		print("[3d] 幕=空桌 用时=%.2fs" % (_clock - t0))
 		_after_placement()
 		return
-	await _present_turn()
+	# 发牌这一拍**固定回你的座位**，不按 b.current 走：
+	# _load() 已经把 current 设成了下一手（可能就是猫），可你手上的牌还没摆完 ——
+	# 镜头这一转头就等于提前替你宣布"轮到猫了"，而桌上还散着你的牌。
+	if _pres != null:
+		await _pres.present_handoff(Rules.PLAYER)
+		_pres.present_turn(Rules.PLAYER)
+	_turn_side = Rules.PLAYER
+	if gen != _gen or serial != _deal_serial:
+		return
 	_cards.set("interactive", true)
 	if _auto:
 		# 冒烟：没人点牌，直接替你摆完（真跑的时候这里等你的手）。
 		await _wait(0.12)
-		if gen != _gen:
+		if gen != _gen or serial != _deal_serial:
 			return
 		_cards.call("finish_placement")
-	await _wait_placed(gen)
-	if gen != _gen:
+	await _wait_placed(gen, serial)
+	if gen != _gen or serial != _deal_serial:
 		return
 	print("[3d] 幕=发牌 用时=%.2fs" % (_clock - t0))
 	_after_placement()
@@ -330,8 +355,11 @@ func _deal() -> void:
 ## 等手牌全上桌。查状态、不信一次性信号 ——
 ## placement_done 是在 finish_placement() 里**同步**发出的，等我们挂上监听时早发过了，
 ## 那样 await 永远等不到（第 2 局就是这么卡死的：日志停在「发牌：中间 2 张」再无下文）。
-func _wait_placed(gen: int) -> void:
-	while gen == _gen and is_inside_tree():
+##
+## serial 是发牌代际号：下一局的 clear_all() 会把中间那堆清空、让这个循环"假放行"，
+## 所以除了 gen 还要认 serial —— 两个都对得上才算真搬完。
+func _wait_placed(gen: int, serial: int) -> void:
+	while gen == _gen and serial == _deal_serial and is_inside_tree():
 		if int(_cards.call("pending_count")) <= 0 and int(_cards.call("held_index")) < 0:
 			return
 		await get_tree().process_frame
@@ -354,6 +382,10 @@ func _after_placement() -> void:
 		if _auto:
 			_auto_player_turn()
 	else:
+		# 猫的回合：你的牌还留在桌上（看得见），但拖不动 ——
+		# 以前这里没关 interactive，于是猫"思考"的那几秒里你还能把自己的牌拖来拖去。
+		if _cards != null:
+			_cards.set("interactive", false)
 		await _present_turn()
 		_ai_turn()
 
@@ -463,6 +495,7 @@ func _present_turn() -> void:
 	var b := _battle()
 	if b == null or _pres == null:
 		return
+	var gen := _gen
 	_sync_hp(false)     # 兜底：换手前血板一定对齐（diff 过的，没变就什么都不做）
 	if _turn_side != b.current:
 		_turn_side = b.current
@@ -470,6 +503,10 @@ func _present_turn() -> void:
 		await _cut_line(0.5)             # 运镜一开始就收字（字和运动画面不共存）
 		var t0 := _clock                  # 计时从运镜真的开始算（不含"等字看完"）
 		await _pres.present_handoff(b.current)
+		if gen != _gen:
+			# 换局了：这一拍作废，但 _busy 必须放开 —— 不放开，新一局的牌再也点不动
+			_busy = false
+			return
 		print("[3d] 幕=交接 用时=%.2fs（%s）" % [
 			_clock - t0, "你" if b.current == Rules.PLAYER else "猫",
 		])
@@ -604,6 +641,10 @@ func _on_card_clicked(slot: int, id: String) -> void:
 		_cards.call("shake", slot)
 		return
 	var gen := _gen
+	# 私知牌要在 use_item **之前**取证：它会清空 knows_current / known_suit，
+	# 并把被翻掉的那条从 known_pos 里删掉 —— 事后再问什么都问不到了。
+	var knew := int(b.known_suit[Rules.PLAYER])
+	var seen_keys: Array = b.known_pos[Rules.PLAYER].keys()
 	var res := b.use_item(id)
 	if not bool(res.get("ok", false)):
 		print("[3d] 这张现在用不了：%s" % str(res.get("reason", "")))
@@ -612,9 +653,13 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	print("[3d] 用牌：%s" % id)
 	_hud.call("flash_item", id)   ## 底部亮 1.8 秒：告诉你它生效了
 	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], &"hold")
-	# 口香糖是唯一会改血的道具 → 它有一段自己的演出（低头嚼 → 看计分板 → 数字涨）。
-	# 手套不改血，但它手里有**私有信息**要交给你（当前这一发是真是假）→ 也有自己的演出。
-	# 其余道具两样都不沾，走 _sync_hp(false) 的兜底（diff 全跳过 = 一个字节都不写）。
+	# 演什么由「这张牌给了你什么」决定，不是由「它改不改血」决定：
+	#   口香糖 → 改血，数字必须在你看得见的时候涨（present_gum）
+	#   手套   → 私知：当前这一发（present_gloves，灯排上聚焦闪一颗）
+	#   耳机   → 私知：任意一发（present_headphones，同一套语言，灯用规则层挑的那颗）
+	#   香肠   → 翻牌：原本知道过才给新色，不知道只给中性闪（present_sausage）
+	#   其余   → 既不碰血也不给私知，走 _sync_hp(false) 的兜底
+	#            （diff 全跳过 = 一个字节都不写）
 	if id == Rules.GUM and _pres != null:
 		_busy = true                     # 演出这两三秒不许再点牌
 		await _pres.present_gum(Rules.PLAYER, func() -> void: _sync_hp(true))
@@ -632,6 +677,33 @@ func _on_card_clicked(slot: int, id: String) -> void:
 			_busy = false
 			if gen != _gen:
 				return
+	elif id == Rules.HEADPHONES and _pres != null:
+		# 耳机揭示的是 known_pos 里**这一次新增**的那一条：
+		# _unknown_indices() 已经排除了看过的，所以新 key 只会有一个，diff 不会挑错。
+		var new_idx := -1
+		for k in b.known_pos[Rules.PLAYER].keys():
+			if not seen_keys.has(k):
+				new_idx = int(k)
+		var heard := int(b.known_pos[Rules.PLAYER].get(new_idx, -1))
+		if new_idx >= 0 and heard >= 0:
+			_busy = true
+			await _pres.present_headphones(Rules.PLAYER, new_idx, heard)
+			_busy = false
+			if gen != _gen:
+				return
+		else:
+			# 没有可揭示的（全看过了）→ 规则层已经把牌吃掉，什么都不用演
+			_sync_hp(false)
+	elif id == Rules.SAUSAGE and _pres != null:
+		# knew >= 0 → 你原本就知道原色，翻完给你新色（不泄题）
+		# knew < 0  → 原本不知道，只演中性闪动：
+		#             翻转是双射，亮出任何一端都等于把另一端白送出去
+		#             （规则层已经不给，演出层也不许替它给）
+		_busy = true
+		await _pres.present_sausage(Rules.PLAYER, knew, int(b.known_suit[Rules.PLAYER]))
+		_busy = false
+		if gen != _gen:
+			return
 	else:
 		_sync_hp(false)
 	if bool(res.get("reloaded", false)):
@@ -676,6 +748,13 @@ func _ai_turn() -> void:
 					if gen != _gen:
 						return
 				else:
+					if b.is_private_item(item_id) and _pres != null:
+						# 对面用私知：**镜头一动不动**，只让那排灯整排"故障"一下
+						# （亮度乱跳，不给颜色、不给位置、不碰尺寸）。
+						# 零音频场景里，这是玩家唯一能察觉"它看了牌"的通道。
+						await _pres.present_seen_private(Rules.AI)
+						if gen != _gen:
+							return
 					_sync_hp(false)
 				if bool(used.get("reloaded", false)):
 					await _play_load(true)
@@ -747,12 +826,19 @@ func _round_over() -> void:
 
 ## 代际号 +1、清屏、放行 —— 旧协程看到 gen 不一致就自己退出了。
 func _advance_round() -> void:
+	_deal_serial += 1        ## 先作废上一局还卡在 _wait_placed 的 _deal（见 _deal_serial 注释）
 	_gen += 1
 	_busy = false
+	# _deal 里有 4 处 `gen != _gen` 提前 return，每一处都会跳过 _after_placement 的复位；
+	# 不复位这个标志，新一局的所有牌就永久点不动（第 2 局沙过一次）。
+	_dealing = false
 	_armed = false
 	_focus_side = -1
 	if _hud != null:
 		_hud.clear()
+		_hud.clear_fx()      # 上一局残留的白环 / 黑幕不许带进这一局
+	if _board != null:
+		_board.lamps_rest()  # 灯的提亮 / 抖动也是「演出状态」，一起收回去
 
 
 ## 整场结算。**一个比分都不写，也不提「几局几胜」** —— 原版没有那一套：
@@ -798,6 +884,7 @@ func _on_overlay_pressed() -> void:
 	_awaiting_overlay = false
 	if _hud != null:
 		_hud.hide_overlay()
+	_deal_serial += 1
 	_gen += 1
 	_reset_match()
 	_busy = false

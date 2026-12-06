@@ -19,6 +19,8 @@ extends Node
 
 ## 卡位坐标（用户手摆的方块导出而来，见 tools/dump_slots.gd）。
 const HouseSlots := preload("res://scripts/scene3d/house_slots.gd")
+## 道具长什么样（耳机贴镜要用 —— 有真模型就用模型，没有就退回色块）。
+const HouseItems := preload("res://scripts/scene3d/house_items.gd")
 ## 弹药盒（装填的实体版）。用 preload 而不是靠 class_name：
 ## 新加的 class_name 要先被编辑器记进全局类缓存，`--headless` 直接跑会解析不到。
 const AmmoScript := preload("res://scripts/scene3d/house_ammo.gd")
@@ -196,6 +198,38 @@ signal step_finished(id: StringName)
 @export_range(0.0, 2.0, 0.01) var gloves_on_t := 0.35
 ## 亮完停多久 —— 这是你知道答案的唯一窗口，**不许跳**。
 @export_range(0.5, 8.0, 0.05) var gloves_hold := 2.2
+
+
+@export_group("私知道具（耳机 / 火腿肠 / 对面用时）")
+## 私知高亮比常规亮档亮多少倍。**必须明显大于 1** ——
+## 装填也亮在这排灯上，私知如果和它一样亮，玩家分不出「这一颗是刚被看过的」。
+##
+## 唯一的手段是**亮度**（和颜色）：不放大、不抖动。
+## 玩家反馈过「灯被搞得一直动、看不懂」—— 尺寸变化读不出信息，
+## 只会让人觉得灯在报错。
+@export_range(1.0, 4.0, 0.05) var private_gain := 1.9
+
+
+@export_group("耳机：道具贴镜")
+## 耳机贴在镜头前多远（米，负数 = 眼前）。
+@export_range(0.12, 0.60, 0.01) var phones_near := 0.26
+## 从镜头下方贴进来到位用多久（秒）。
+@export_range(0.05, 1.50, 0.01) var phones_in := 0.30
+## 贴在脸前停多久 —— 「戴上了」这一拍。
+@export_range(0.10, 3.00, 0.01) var phones_hold := 0.55
+## 撤走用多久（秒）。
+@export_range(0.05, 1.50, 0.01) var phones_out := 0.25
+
+
+@export_group("对面用私知：灯排故障")
+## 故障乱跳的幅度（1.3 = 亮度在基准 ±71% 之间跳）。
+@export_range(1.0, 2.0, 0.05) var glitch_gain := 1.3
+## 跳几下。
+@export_range(1, 10, 1) var glitch_times := 4
+## 每下多久（秒）。
+@export_range(0.03, 0.40, 0.01) var glitch_t := 0.09
+## 故障持续多久（秒）—— 玩家察觉"它动了手脚"的唯一窗口。
+@export_range(0.2, 5.0, 0.05) var seen_hold := 1.6
 
 
 @export_group("瞄准")
@@ -800,6 +834,10 @@ func present_gum(side: int, on_count: Callable = Callable()) -> void:
 ##
 ## 收尾一定要走 lamp_neutral，**不是 lamp_off**：灯排的 first_lit() 靠"最左边还亮着的那颗"
 ## 定位下一发，熄成 OFF 会让它跳过一发，后面开炮就会点亮错误的灯。
+##
+## 亮法是 **lamp_private（私知高亮）**，不是 lamp_on：
+## 装填 / 揭晓也亮这排灯，如果私知和它们一样亮，玩家分不出"这一颗是刚被看过的"。
+## 私知语言 = 一颗**更亮的**灯（静止）；装填语言 = 从左到右逐颗亮起的顺序。
 func present_gloves(side: int, suit: int, on_reveal: Callable = Callable()) -> void:
 	step_started.emit(&"gloves")
 	var lamp := -1
@@ -812,9 +850,9 @@ func present_gloves(side: int, suit: int, on_reveal: Callable = Callable()) -> v
 	if _dir != null and _dir.has_shot(&"count"):
 		await _dir.play(&"count")
 	await _tick(gloves_in)
-	# ② 点亮「当前这一发」：蓝 / 红，和装填、揭晓同一套颜色语言
+	# ② 私知高亮「当前这一发」：比装填亮一档（**静止**，不抖）
 	if _board != null and lamp >= 0:
-		_board.lamp_on(lamp, suit)
+		_board.lamp_private(lamp, suit, private_gain)
 	await _tick(gloves_on_t)
 	_cue(on_reveal)
 	# ③ 停住 —— 走 _tick 不是 _hold：这是你花一张牌换来的答案，不该被点掉
@@ -827,6 +865,147 @@ func present_gloves(side: int, suit: int, on_reveal: Callable = Callable()) -> v
 		await _dir.play(&"player")
 	await _tick(0.2)
 	step_finished.emit(&"gloves")
+
+
+## 耳机：**先把耳机糊到眼前（戴上了）**，再凑过去看那排灯。
+##
+## 和手套的区别必须一眼看出来，否则"听来的"和"凑近看的"在画面上完全一样：
+##   手套 = 直接探身去看 → 灯亮在 first_lit()（你只能看"下一发"，因为你就站在它前面）
+##   耳机 = **耳机先贴到镜头前** → 然后才是同一台机器，但灯亮在规则层挑的那一条
+##          （可以是很远的一发 —— 所以它才是"听来的情报"）
+##
+## 演出层**不挑灯**，只演规则层挑好的那颗（house_game 从 known_pos 的 diff 里取）。
+## 这条规矩和手套那条一样：不许偷看规则层的底牌。
+func present_headphones(side: int, lamp_index: int, suit: int,
+		on_reveal: Callable = Callable()) -> void:
+	step_started.emit(&"headphones")
+	print("[3d] %s 戴上耳机：听见第 %d 发 → %s" % [
+		Rules.side_name(side), lamp_index + 1, Rules.suit_name(suit),
+	])
+	# ① 耳机贴到镜头前 —— 「戴上了」这一拍
+	await _phones_closeup()
+	# ② 然后才探身去看计分机（和手套同一个机位）
+	if _dir != null and _dir.has_shot(&"count"):
+		await _dir.play(&"count")
+	await _tick(gloves_in)
+	if _board != null and lamp_index >= 0:
+		_board.lamp_private(lamp_index, suit, private_gain)
+	await _tick(gloves_on_t)
+	_cue(on_reveal)
+	await _tick(gloves_hold)
+	if _board != null and lamp_index >= 0:
+		_board.lamp_neutral(lamp_index)
+	if _dir != null and _dir.has_shot(&"player"):
+		await _dir.play(&"player")
+	await _tick(0.2)
+	step_finished.emit(&"headphones")
+
+
+## 耳机「戴上」：模型从镜头下方贴到眼前，停一拍，再撤走。
+##
+## 挂在 `_rig` 下面（不是 `Room` 里）—— 这样它跟着镜头走，看起来是**贴在脸上**，
+## 而不是飘在房间里；拍完直接 free，和 `_ammo` 一样「运行时才加节点，不改场景」。
+##
+## anim 关掉（headless / 截图）时：直接落到位、等一帧、撤走，绝不卡住。
+func _phones_closeup() -> void:
+	if _rig == null:
+		await _tick(phones_in + phones_hold + phones_out)
+		return
+	var node: Node3D = HouseItems.make_visual(Rules.HEADPHONES, Vector3(0.12, 0.002, 0.16))
+	if node == null:
+		await _tick(phones_in + phones_hold + phones_out)
+		return
+	node.name = "PhonesCloseup"
+	_rig.add_child(node)
+	var near := Vector3(0.0, -0.05, -phones_near)     ## 终：贴在眼前
+	if not anim:
+		node.position = near
+		await get_tree().process_frame
+		if is_instance_valid(node):
+			node.queue_free()
+		return
+	node.position = Vector3(0.0, -0.34, -0.70)        ## 起：镜头下方、更远
+	var tw_in := create_tween()
+	tw_in.tween_property(node, "position", near, phones_in) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	await _tick(phones_in)
+	await _tick(phones_hold)
+	var tw_out := create_tween()
+	tw_out.tween_property(node, "position", Vector3(0.0, -0.55, -0.88), phones_out) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	await _tick(phones_out)
+	if is_instance_valid(node):
+		node.queue_free()
+
+
+## 火腿肠：把「当前这一发」翻过去。
+##
+## knew = 你在**翻之前**知不知道原色（-1 = 不知道）。
+##   知道（>= 0）→ 先亮出你记忆里的那颗，再翻成新色（"你记住的那个，现在不对了"）
+##   不知道      → **一颗颜色都不给**，只让那一颗中性闪一下
+##
+## 为什么不知道时绝不能给结果：翻转是双射（新鲜↔过期一一对应），
+## 亮出任何一端都等于把另一端同时送出去 —— 那不只是"多知道一件事"，
+## 而是白送一次手套。规则层已经不给（Battle._flip_current 只在原本知道时
+## 才写 known_suit），这里也不许替它给。
+func present_sausage(side: int, knew: int, new_suit: int,
+		on_reveal: Callable = Callable()) -> void:
+	step_started.emit(&"sausage")
+	var lamp := -1
+	if _board != null:
+		lamp = _board.first_lit()
+	var what := "翻完还是不知道"
+	if knew >= 0:
+		what = "%s → %s" % [Rules.suit_name(knew), Rules.suit_name(new_suit)]
+	print("[3d] %s 咬了口火腿肠：第 %d 发 %s" % [Rules.side_name(side), lamp + 1, what])
+	if _dir != null and _dir.has_shot(&"count"):
+		await _dir.play(&"count")
+	await _tick(gloves_in)
+	if _board != null and lamp >= 0:
+		if knew >= 0:
+			# ① 先把你原本记住的那颗亮出来（你确实知道过）
+			_board.lamp_private(lamp, knew, private_gain)
+			await _tick(gloves_on_t)
+			# ② 再翻成新的：这一颗从蓝变红（或反过来）
+			_board.lamp_private(lamp, new_suit, private_gain)
+		else:
+			# 中性白：只表示"这一发被动了"，不表示它现在是什么
+			_board.lamp_private(lamp, -1, private_gain)
+	await _tick(gloves_on_t)
+	_cue(on_reveal)
+	await _tick(gloves_hold)
+	if _board != null and lamp >= 0:
+		_board.lamp_neutral(lamp)
+	if _dir != null and _dir.has_shot(&"player"):
+		await _dir.play(&"player")
+	await _tick(0.2)
+	step_finished.emit(&"sausage")
+
+
+## 对面用了私知道具。
+##
+## **镜头一动不动** —— 不切机位、不转头、不位移。你坐在哪儿就还在哪儿。
+## 替玩家做一个"低头看板子"的动作，画面上却是一个读不出来的结果，
+## 只会变成一场挫败（"它知道了什么？我为什么看不见？"），而且容易让人晕。
+##
+## 只做一件事：**那排灯整排故障** —— 所有亮着的灯亮度随机乱跳几下。
+##   · 不给颜色（否则等于替它把私知念出来）
+##   · 不点名（不告诉你是第几发）
+##   · 不碰状态（first_lit / lit_count 一个都不变）
+##   · **不碰尺寸**（永远 —— 灯的大小只属于场景里手摆的那个值）
+##
+## 给出去的只有「它动了手脚」这一条信息，而这一条本来就公开
+## （日志写「对面用【手套】（你看不见）」）。
+func present_seen_private(side: int) -> void:
+	step_started.emit(&"seen")
+	print("[3d] %s 用了私知道具：灯排故障一下（不给颜色、不给位置、镜头不动）"
+		% Rules.side_name(side))
+	if _board != null:
+		_board.lamps_glitch(glitch_gain, glitch_times, glitch_t)
+	await _tick(seen_hold)
+	if _board != null:
+		_board.lamps_rest()
+	step_finished.emit(&"seen")
 
 
 ## 血量变化（规则层算好再传进来；这里不扣血、不判断生死）。

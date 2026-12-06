@@ -86,6 +86,13 @@ const ROUND_EMPTY := "-"
 var _lamps: Array[MeshInstance3D] = []
 var _lamp_mats: Array[StandardMaterial3D] = []
 var _lamp_state: Array[int] = []
+## 每颗灯珠各一条「亮度」tween（对面用私知时的故障闪动）。
+##
+## **只改 emission_energy_multiplier，这个文件里一个 `.scale` 也不许出现。**
+## 教训：上一版用「放大 → 回基准」做脉动，玩家反馈「灯被搞得一直动、看不懂」——
+## 尺寸变化读不出任何信息，只会让人觉得灯在报错。灯要说的话由**亮度和颜色**说，
+## 尺寸永远交给场景里手摆的那个值。
+var _lamp_btw: Array[Tween] = []
 var _bells: Array[MeshInstance3D] = []
 var _bell_mats: Array[StandardMaterial3D] = []
 var _bell_rest_scale: Array[Vector3] = []
@@ -137,6 +144,7 @@ func hide_all() -> void:
 ## 把 glb 里的零件接上。找不到的灯珠直接跳过（宁可少一颗，也不要 nil 崩）。
 func _resolve() -> void:
 	_lamps.clear()
+	_lamp_btw.clear()
 	if lamp_paths.is_empty():
 		for prefix in ["L", "R"]:
 			for i in 4:
@@ -148,6 +156,7 @@ func _resolve() -> void:
 		_lamps.append(mi)
 		_lamp_mats.append(_own_material(mi))
 		_lamp_state.append(Lamp.OFF)
+	_lamp_btw.resize(_lamps.size())
 	_bells.clear()
 	_bell_mats.clear()
 	_bell_rest_scale.clear()
@@ -218,9 +227,11 @@ func lamp_off(i: int) -> void:
 	_set_lamp(i, Lamp.OFF, Color(0.0, 0.0, 0.0), 0.0)
 
 ## 全部熄掉（新一局 / 装填前）。
+## 顺手把尺寸抖动和提亮过渡收回去：上一局的私知高亮不能漏到这一局。
 func clear_lamps() -> void:
 	for i in _lamp_state.size():
 		lamp_off(i)
+	lamps_rest()      ## 灯此刻全是 OFF，这一句实际作用只是「把所有抖动 / 提亮收回原位」
 
 ## 按"公开配比"从左往右填入：前 fresh 颗蓝，接着 expired 颗红，其余留黑。
 ## 只填槽位，不表示真实顺序（真实顺序此刻既没洗出来，也不该给）。
@@ -261,6 +272,117 @@ func extinguish_next() -> int:
 	if i >= 0:
 		lamp_off(i)
 	return i
+
+# ---------------------------------------------------------------- 私知语言（手套 / 耳机 / 火腿肠）
+
+## 私知高亮：**一颗**灯亮起来，比装填更亮。**静止** —— 不放大、不抖动、不闪。
+##
+## 这是私知和装填两种语言的分界：
+##   装填 = 从左到右逐颗亮起的**顺序**（交代"这一轮有几发、配比多少"）
+##   私知 = 一颗**更亮的**灯（你花掉一张牌换来的答案，必须一眼看见是哪一颗）
+##
+## 唯一的区别手段是**亮度和颜色**。尺寸永远交给场景里手摆的那个值：
+## 上一版用"放大 → 回基准"做脉动，玩家反馈"灯被搞得一直动、看不懂" ——
+## 尺寸变化读不出任何信息，只会让人觉得灯在报错。
+##
+## **绝不写 _lamp_state** —— first_lit / lit_count / fill_public / settle_lit /
+## extinguish_next 全部不受影响，复原之后世界回到原样。
+##
+## suit < 0 时给中性白：亮着、更亮，但一个颜色都不给（火腿肠用）。
+func lamp_private(i: int, suit: int, gain := 1.9) -> void:
+	if i < 0 or i >= _lamp_mats.size():
+		return
+	## 先顶掉这颗灯可能在跑的故障闪动，否则它会在我们写完之后接着改亮度。
+	_kill_lamp_tw(i)
+	var color := neutral_color
+	if suit == Rules.Suit.FRESH:
+		color = fresh_color
+	elif suit == Rules.Suit.EXPIRED:
+		color = expired_color
+	var mat: StandardMaterial3D = _lamp_mats[i]
+	## 亮过 energy_lit：那是「装填 / 揭晓」的亮度，私知要比它高一档，
+	## 玩家才知道这一颗不是装填留下的，是刚有人看过。
+	mat.emission = color
+	mat.emission_energy_multiplier = energy_lit * gain
+	mat.albedo_color = color.darkened(0.8)
+
+
+## 对面用过私知道具：**整排灯故障** —— 所有亮着的灯亮度随机乱跳几下。
+##
+## 零音频场景里这是玩家唯一能察觉「它动了手脚」的通道。
+## 给出去的只有「有动作」这一条信息 —— 而用牌本来就是公开的
+## （日志写「对面用【手套】（你看不见）」），所以这不算多给；
+## 但**一个颜色都不给、一颗都不点名**，否则等于替它把私知念出来。
+##
+## 为什么是「故障」而不是「提亮」：
+##   提亮读起来像"这些灯本来就这样"，玩家会以为是装填留下的痕迹；
+##   乱跳读起来像"信号被谁动过"，正好对上"它偷看了，但你看不出来"。
+##   而且故障**故意覆盖 NEUTRAL 档**（本来暗白的那几颗也一起跳）——
+##   这是故障语言，不是信息语言，所以不怕"看起来像全亮"。
+##
+## **只改 emission_energy_multiplier**：不碰 scale（永远）、不碰 _lamp_state。
+func lamps_glitch(gain := 1.3, times := 4, step_t := 0.09) -> void:
+	for i in _lamp_mats.size():
+		var st := int(_lamp_state[i])
+		if st == Lamp.OFF:
+			continue
+		## 基准亮度按**状态**算，不读当前材料值 —— 否则连用两张会一路乘上去，
+		## 跳几下之后灯球白成一片，复原时又回不到正确亮度。
+		var base := energy_lit if (st == Lamp.FRESH or st == Lamp.EXPIRED
+			or st == Lamp.YELLOW) else energy_dim
+		_glitch_lamp(i, base, gain, times, step_t)
+
+
+## 按当前 _lamp_state 把每颗灯复原到常规亮度（颜色和亮度都由状态决定）。
+## **兜底方法**：黑幕、换局、结算、演出被打断 —— 随便调；调完世界就是对的。
+func lamps_rest() -> void:
+	for i in _lamp_mats.size():
+		_kill_lamp_tw(i)
+		match int(_lamp_state[i]):
+			Lamp.FRESH:
+				lamp_on(i, Rules.Suit.FRESH)
+			Lamp.EXPIRED:
+				lamp_on(i, Rules.Suit.EXPIRED)
+			Lamp.YELLOW:
+				lamp_yellow(i)
+			Lamp.NEUTRAL:
+				lamp_neutral(i)
+			_:
+				lamp_off(i)
+
+
+## 一颗灯「故障」：亮度在基准上下随机跳 times 次，最后精确落回基准。
+## 写的是 emission_energy_multiplier —— 颜色不动（颜色留在材质里，由状态决定）。
+##
+## 为什么随机：规律的呼吸会被读成"正常动画"，随机才像故障。
+func _glitch_lamp(i: int, base: float, gain: float, times: int, step_t: float) -> void:
+	if i < 0 or i >= _lamp_mats.size():
+		return
+	if times <= 0 or step_t <= 0.0:
+		return
+	var mat: StandardMaterial3D = _lamp_mats[i]
+	_kill_lamp_tw(i)
+	var tw := create_tween()
+	var lo := maxf(base * (1.0 - 0.55 * gain), 0.0)
+	var hi := base * (1.0 + 0.55 * gain)
+	for _k in times:
+		tw.tween_property(mat, "emission_energy_multiplier",
+			randf_range(lo, hi), step_t)
+	## 收尾精确回基准：故障演完，亮度必须一分不差（否则连用两张会越跳越偏）。
+	tw.tween_property(mat, "emission_energy_multiplier", base, step_t * 1.5)
+	_lamp_btw[i] = tw
+
+
+## 顶掉这颗灯还在跑的故障闪动（连用两张牌不能叠两条 tween 抢着写亮度）。
+## **不碰尺寸**：尺寸从来没被我们改过，也没有"基准值"需要按回去。
+func _kill_lamp_tw(i: int) -> void:
+	if i < 0 or i >= _lamp_btw.size():
+		return
+	var tw: Tween = _lamp_btw[i]
+	if tw != null and tw.is_valid():
+		tw.kill()
+	_lamp_btw[i] = null
+
 
 func _set_lamp(i: int, state: int, color: Color, energy: float) -> void:
 	if i < 0 or i >= _lamp_mats.size():

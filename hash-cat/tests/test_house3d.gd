@@ -313,6 +313,128 @@ func _run() -> void:
 		_check(board.lamp_state(gl) == idle_state and board.first_lit() == gl,
 			"手套：演出跑完那颗灯回到待打档（没有把 first_lit 弄丢）")
 
+	# ---------------- ⑪ 私知灯语言：**只改亮度和颜色**，绝不改尺寸、不动状态
+	# 「私知」和「装填」是两种语言：装填 = 从左到右逐颗亮起的顺序，
+	# 私知 = 一颗**更亮的**灯（静止）。
+	# 教训：上一版用「放大 → 回基准」做脉动，玩家反馈"灯一直在动、看不懂"。
+	# 所以这里把**尺寸不许变**写成断言 —— 谁再想给灯加缩放，这条会直接拦住。
+	board.clear_lamps()
+	board.lamp_on(0, Rules.Suit.FRESH)
+	board.lamp_neutral(0)
+	board.lamp_on(1, Rules.Suit.EXPIRED)
+	board.lamp_neutral(1)
+	var st0 := board.lamp_state(0)
+	var lit0 := board.lit_count()
+	var first0 := board.first_lit()
+	var lamps: Array = board.get("_lamps")
+	var scales_before: Array[Vector3] = []
+	for mi in lamps:
+		scales_before.append((mi as MeshInstance3D).scale)
+	board.lamp_private(0, Rules.Suit.EXPIRED, 1.9)
+	_check(board.lamp_state(0) == st0 and board.lit_count() == lit0 and board.first_lit() == first0,
+		"私知灯：高亮一颗之后档位 / 亮灯数 / first_lit 一个都没变（纯视觉）")
+	var size_same := true
+	for i in lamps.size():
+		if i < scales_before.size() and (lamps[i] as MeshInstance3D).scale != scales_before[i]:
+			size_same = false
+	_check(size_same, "私知灯：高亮**不改灯珠尺寸**（灯只许用亮度和颜色说话）")
+
+	# 香肠「原本不知道」→ 只给中性白，一个颜色都不给（否则反推原色 = 白送一次手套）
+	board.lamp_private(0, -1, 1.9)
+	var mats: Array = board.get("_lamp_mats")
+	if mats.size() > 0:
+		var m0 := mats[0] as StandardMaterial3D
+		_check(m0.emission.is_equal_approx(board.neutral_color),
+			"私知灯：suit < 0 时是中性白（香肠不知道结果 → 不显示蓝/红）")
+	board.lamps_rest()
+
+	# 对面用私知：整排灯**故障**（亮度乱跳），状态 / 亮灯数 / 尺寸一个都不许变
+	var lit_before := board.lit_count()
+	var st_a := board.lamp_state(0)
+	var st_b := board.lamp_state(1)
+	var s0_before := (lamps[0] as MeshInstance3D).scale
+	board.lamps_glitch(1.3, 4, 0.09)
+	_check(board.lit_count() == lit_before and board.lamp_state(0) == st_a
+		and board.lamp_state(1) == st_b,
+		"对面私知：整排故障但不改状态、不透露哪一颗（只给「它动了手脚」）")
+	_check(lamps.size() > 0 and (lamps[0] as MeshInstance3D).scale == s0_before,
+		"对面私知：故障**不改灯珠尺寸**（只许改亮度）")
+	board.lamps_rest()
+	_check(board.first_lit() == 0, "对面私知：复原之后 first_lit 还是原来那一颗")
+	board.clear_lamps()
+
+	# 对面用私知：**镜头一动不动** —— 不转头、不换机位、不位移。
+	# 上一版用 _face 把玩家视线硬掰到计分板上（低头 30°），玩家原话：
+	# 「我要低头干嘛？要玩家晕 3D 是不是？」
+	if pres != null and rig != null:
+		var rig3 := rig as Node3D
+		var rig_pos := rig3.global_position
+		var rig_basis := rig3.global_basis
+		await pres.present_seen_private(Rules.AI)
+		_check(rig3.global_position.is_equal_approx(rig_pos)
+			and rig3.global_basis.is_equal_approx(rig_basis),
+			"对面私知：镜头一动不动（不转头、不位移、不换机位）")
+
+	# 耳机「戴上」：贴镜的模型**必须自己消失**。
+	# 这里走一次真实动画路径（anim=true 才有 tween）—— headless 的快速分支
+	# 只设位置不跑 tween，测不到"跑完 free"这一步。留在镜头前会永久挡住画面。
+	if pres != null and rig != null:
+		var anim_was = pres.get("anim")
+		pres.set("anim", true)
+		await pres.call("_phones_closeup")
+		await process_frame
+		await process_frame            ## queue_free 是帧末执行，等两帧才真的走
+		var leftover := (rig as Node3D).find_children("PhonesCloseup", "", true, false).size()
+		_check(leftover == 0, "耳机贴镜：拍完模型自己 free（不会永久挡住镜头）")
+		pres.set("anim", anim_was)
+
+	# ---------------- ⑫ 换局：_dealing 必须复位（否则新一局的牌永久点不动）
+	# _deal 里有 4 处 `gen != _gen` 提前 return，全都跳过 _after_placement 的复位。
+	game.set("_dealing", true)
+	var gen_before := int(game.get("_gen"))
+	game.call("_advance_round")
+	_check(not bool(game.get("_dealing")), "换局：_dealing 被复位（不然牌永久点不动）")
+	_check(int(game.get("_gen")) == gen_before + 1, "换局：代际号 +1（旧协程自己退出）")
+
+	# ---------------- ⑬ 猫的回合：你的牌留在桌上（看得见），但拖不动
+	if cv != null:
+		cv.call("clear_all")
+		cv.call("sync_hand", 0, ["gum", "tissue"], &"hold")
+		cv.set("interactive", true)
+		_check(bool(cv.get("interactive")), "猫回合前：你的牌本来可拖")
+		cv.set("interactive", false)     # _after_placement 的猫分支干的就是这一句
+		_check(not bool(cv.get("interactive")) and int(cv.call("hand_count", 0)) == 2,
+			"猫回合：牌还在桌上（2 张），但拖不动")
+
+	# ---------------- ⑭ 使用态：**所有牌**都停一拍，不再只有黄油
+	# 以前 _consume_node 有 `has_used_model(id)` 门槛，而 USED_MODELS 只有 butter，
+	# 于是其余六张用掉时"啪"一下就没了 —— 猫那边更是一点痕迹都不留。
+	if cv != null:
+		cv.call("clear_all")
+		var hold_was = cv.get("used_hold")
+		var cons_was = cv.get("consume_time")
+		cv.set("used_hold", 0.6)
+		cv.set("consume_time", 0.10)
+		var all_ids := ["tissue", "gum", "butter", "gloves", "red_cross", "sausage", "headphones"]
+		var stayed: Array[String] = []
+		for one in all_ids:
+			cv.call("clear_all")
+			await process_frame
+			cv.call("sync_hand", 1, [one], &"hold")
+			await process_frame
+			cv.call("sync_hand", 1, [], &"hold")     # → _consume_node → 使用态
+			await create_timer(0.25).timeout          # used_hold=0.6，这一刻必须还在
+			var left := g.get_node("Cards").find_children("Card_*", "", true, false).size()
+			if left <= 0:
+				stayed.append(one)
+			cv.call("clear_all")
+			await process_frame
+		cv.set("used_hold", hold_was)
+		cv.set("consume_time", cons_was)
+		_check(stayed.is_empty(),
+			"使用态：7 张牌用掉后都停一拍才收走（没停住的：%s）" % [", ".join(stayed)])
+		cv.call("clear_all")
+
 	_finish()
 
 

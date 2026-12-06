@@ -23,8 +23,13 @@ const USED_MODELS := {
 	"butter": preload("res://assets/items/butter_used.glb"),
 }
 
-## 模型统一缩放（Blender 里尺寸不准时用它微调，别回去改模型）。
+## 模型统一缩放（**没给 size 时**的兜底；给了 size 就走「贴合标记块」那条路）。
+## 语义：1.0 = 模型本身多大就多大。真正决定牌多大的是你摆的标记块，
+## 不是这个常量 —— 见 _prep_model 的注释。
 const MODEL_SCALE := 1.7
+
+## 贴合标记块时的微调（1.0 = 正好塞满；想让牌略小一点点就调它）。
+const MODEL_FIT := 1.0
 
 ## 临时色块（红橙黄绿青蓝紫，对应 Rules.ITEM_POOL 的七种）。
 ## 只是为了让「我几张、猫几张、各是什么」在 3D 里一眼可读，会和真模型一起作废。
@@ -89,14 +94,15 @@ static func make_used_visual(id: String) -> Node3D:
 
 
 ## 造一个「这个道具」的可视节点：有模型用模型，没有就按 size 造一块色块。
-## size 由调用方给（来自你在场景里排的标记方块尺寸），所以你把标记块拉大，
-## 色块跟着变大，这里不用改。
+## size 由调用方给（来自你在场景里排的标记方块尺寸 × card_scale）——
+## **模型和色块都按它来**：你把标记块拉大，牌跟着变大；把某个 glb 摆得再大，
+## 出牌时也会被缩回格子大小（否则一手牌大小悬殊、互相压叠）。
 static func make_visual(id: String, size: Vector3) -> Node3D:
 	var packed := MODELS.get(id, null) as PackedScene
 	if packed != null:
 		var inst := packed.instantiate()
 		if inst is Node3D:
-			return _prep_model(inst as Node3D)
+			return _prep_model(inst as Node3D, size)
 		if inst != null:
 			inst.free()
 	# 临时色块：和标记方块同尺寸同原点，落在同一个槽位上。
@@ -118,10 +124,26 @@ static func make_visual(id: String, size: Vector3) -> Node3D:
 
 # ---------------------------------------------------------------- 真模型（glb 到位后用得上）
 
-## 模型准备：统一缩放 + 打开投影。
-## 为什么开投影：色块是平的，投不投影看不出差别；模型是立体的，不投影像贴纸。
-static func _prep_model(root: Node3D) -> Node3D:
+## 模型准备：**按调用方给的尺寸归一化** + 打开投影。
+##
+## 为什么必须按 size 归一化（这是「发牌看着乱」的真正原因）：
+##   glb 是从 Blender 里手摆的，7 种模型原始尺寸彼此不等（实测 0.10~0.19 宽，
+##   差 1.5~2.9 倍）。只乘一个固定 MODEL_SCALE 的后果是：
+##   · 一手牌大小悬殊、粗细不一
+##   · 比卡位大的牌子压到隔壁、越出格子
+##   · fan_transforms 用 footprint_of() 算间距，间距也跟着错
+##   而调用方（spread / fly_to_row / _make_card）本来就按「你摆的标记块 × card_scale」
+##   量好了尺寸传进来 —— 那个数字才是唯一的尺寸来源。
+##
+## 归一化用 minf（等比缩到**塞得进**格子里）：长宽比和格子不一样时宁可窄一点，
+## 也不许越界。aabb_of 只在 root 局部空间合并、不含 root.scale，所以可以当分母。
+static func _prep_model(root: Node3D, size := Vector3.ZERO) -> Node3D:
 	root.scale = Vector3.ONE * MODEL_SCALE
+	if size.length() > 0.0:
+		var box := aabb_of(root)
+		if box.size.x > 0.0001 and box.size.z > 0.0001:
+			var k := minf(size.x / box.size.x, size.z / box.size.z)
+			root.scale = Vector3.ONE * (k * MODEL_FIT)
 	for n in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
 		if mi != null:

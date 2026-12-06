@@ -84,8 +84,14 @@ signal slot_hovered(slot: int)
 ## 用掉的牌从桌上收走用多久（秒）。
 @export_range(0.0, 0.6, 0.01) var consume_time := 0.18
 
-## 有使用态模型的牌：换脸后原地停多久（秒）。0 = 不换，直接收。
+## 使用态：原地停多久再收走（秒）。**所有牌都走这一拍** ——
+## 只有黄油另有专属的「抹开」脸，其余六张用通用的「冲大一下」。
+## 0 = 不停，直接缩没（以前是这样，于是牌"啪"一下就没了）。
 @export_range(0.0, 2.0, 0.05) var used_hold := 0.7
+## 使用态：冲大到几倍（1.0 = 不放大，只停一下再收走）。
+@export_range(1.0, 2.5, 0.05) var used_scale := 1.45
+## 使用态：冲大用多久（秒）。
+@export_range(0.02, 0.6, 0.01) var used_in := 0.12
 ## 一次发好几张时，每张之间隔多久（秒）。
 @export_range(0.0, 0.4, 0.01) var deal_step := 0.07
 
@@ -231,7 +237,7 @@ func _make_card(side: int, i: int, id: String) -> Node3D:
 	var node := HouseItems.make_visual(id, _marker_size(side, i) * card_scale)
 	if node == null:
 		return null
-	node.transform = _to_local(_slot_xf(side, i))
+	node.transform = _fit(node, _to_local(_slot_xf(side, i)))
 	node.name = "Card_%s_%02d_%s" % ["P" if side == SIDE_PLAYER else "A", i, id]
 	_cards.add_child(node)
 	_slots[side][i] = node
@@ -274,7 +280,7 @@ func spread(ids: Array) -> int:
 		if node == null:
 			continue
 		var id := str(ids[i])
-		node.transform = _to_local(xfs[i])
+		node.transform = _fit(node, _to_local(xfs[i]))
 		node.name = "Fan_%02d_%s" % [i, id]
 		_cards.add_child(node)
 		_fan.append({"id": id, "node": node, "home": xfs[i]})
@@ -335,7 +341,7 @@ func fly_to_row(side: int, ids: Array) -> void:
 		var node := HouseItems.make_visual(id, _marker_size(side, i) * card_scale)
 		if node == null:
 			continue
-		node.transform = _to_local(from[i])
+		node.transform = _fit(node, _to_local(from[i]))
 		node.name = "Card_%s_%02d_%s" % ["P" if side == SIDE_PLAYER else "A", i, id]
 		_cards.add_child(node)
 		_slots[side][i] = node
@@ -482,14 +488,14 @@ func _slot_id(side: int, slot: int) -> String:
 	return n.substr(head.length()) if n.begins_with(head) else ""
 
 
-## 这张真的用掉了：从桌上收走（向上飘一点 + 缩没）。
+## 收走某一侧第 slot 格那张（使用态 → 停留 used_hold → 缩没）。
 ## 玩家点牌、猫用牌 **都走这一条**（sync_hand → _sync_diff → _consume_node），
 ## 所以两边动画永远一致。**只收节点** —— 规则层 Battle.items 已经由上层改完，这里不碰。
 func consume(slot: int) -> String:
 	return _consume_node(SIDE_PLAYER, slot)
 
 
-## 收走某一侧第 slot 格那张（使用态模型 → 停留 used_hold → 缩没）。
+## 收走某一侧第 slot 格那张（使用态 → 停留 used_hold → 缩没）。
 func _consume_node(side: int, slot: int) -> String:
 	var id := _slot_id(side, slot)
 	if id.is_empty():
@@ -499,20 +505,39 @@ func _consume_node(side: int, slot: int) -> String:
 	_clear_glow()
 	if node == null or not is_instance_valid(node):
 		return id
-	# 有「使用态」模型（目前只有 butter）：先换脸、原地停 used_hold 秒，再收走。
-	if used_hold > 0.0 and HouseItems.has_used_model(id):
-		var used := HouseItems.make_used_visual(id)
-		if used != null:
-			used.transform = node.transform
-			used.name = str(node.name) + "_USED"
-			_cards.add_child(used)
-			node.queue_free()
-			var wait := create_tween()
-			wait.tween_interval(used_hold)
-			wait.tween_callback(_shrink_out.bind(used))
-			return id
-	_shrink_out(node)
+	if used_hold <= 0.0:
+		_shrink_out(node)
+		return id
+	_play_used_pose(node, HouseItems.make_used_visual(id))
 	return id
+
+
+## 「这张被用掉了」在桌上多留一拍。
+##   face 非空（目前只有黄油「抹开的一片」）→ 换脸，原地停 used_hold 秒
+##   face 为空 → 通用：原地冲大 used_scale 倍 + 轻轻抬一点，停 used_hold 秒
+##
+## 以前这里有个 `has_used_model(id)` 的门槛，于是除黄油外那六张牌用掉时
+## "啪"一下就没了 —— 猫那边更是一点痕迹都不留，玩家只看到牌"少了一张"，
+## 分不清是它用了、还是它扔了、还是自己看漏了。现在两边同一个动作语言。
+func _play_used_pose(node: Node3D, face: Node3D) -> void:
+	if face != null:
+		face.transform = node.transform
+		face.name = str(node.name) + "_USED"
+		_cards.add_child(face)
+		node.queue_free()
+		var wait := create_tween()
+		wait.tween_interval(used_hold)
+		wait.tween_callback(_shrink_out.bind(face))
+		return
+	var start := node.transform
+	var base: Vector3 = start.basis.get_scale()      # glb 模型自带 MODEL_SCALE，别写死 ONE
+	var tw := create_tween()
+	tw.tween_property(node, "scale", base * used_scale, used_in) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(node, "position",
+		start.origin + Vector3(0.0, 0.012, 0.0), used_in)
+	tw.tween_interval(maxf(used_hold - used_in, 0.0))
+	tw.tween_callback(_shrink_out.bind(node))
 
 
 ## 从桌上收走：向上飘一点 + 缩没。consume() 和「使用态」停留之后都用它。
@@ -582,15 +607,31 @@ func _first_free_slot() -> int:
 
 
 ## 动一张牌到某个本地变换（delay > 0 = 排队飞，发牌用）。
+##
+## **必须走 _fit**：这里收到的位姿（卡位 / 散牌 / 抬手）只有朝向和位置（单位基），
+## 直接写进去会把 node.scale 抹成 1 —— 牌的尺寸就退回 glb 的原始尺寸了。
 func _tween_to(node: Node3D, dst: Transform3D, t: float, delay := 0.0) -> void:
 	if node == null or not is_instance_valid(node):
 		return
+	var to := _fit(node, dst)
 	if t <= 0.0 and delay <= 0.0:
-		node.transform = dst
+		node.transform = to
 		return
 	var tw := create_tween()
-	tw.tween_property(node, "transform", dst, maxf(t, 0.01)) \
+	tw.tween_property(node, "transform", to, maxf(t, 0.01)) \
 		.set_delay(delay).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+
+## 把位姿套到牌上，**保住它自己的缩放**。
+##
+## 牌的尺寸是 HouseItems 按「标记块 × card_scale」算好、挂在 node.scale 上的；
+## 而这里所有位姿都是单位基。直接 `node.transform = xf` 会把 scale 抹成 1，
+## 后果是所有 glb 都按 Blender 里的原始尺寸出牌（实测 7 种差 1.5~2.9 倍）：
+## 一手牌大小悬殊、互相压叠、越出格子 —— 玩家说的「发牌看着乱」就是这个。
+func _fit(node: Node3D, xf: Transform3D) -> Transform3D:
+	if node == null:
+		return xf
+	return xf.scaled_local(node.scale)
 
 
 ## 世界坐标 → Cards 本地坐标。HouseSlots 给的是世界坐标，Cards 挪过也不会错。

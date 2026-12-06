@@ -569,13 +569,25 @@ func _test_items() -> void:
 		"手套 + 大红叉：弹出后不再自称知道新的当前条")
 	_check(b.known_suit_of(Rules.AI) == -1, "手套 + 大红叉：对手同样不知道")
 
-	# 火腿肠：翻转当前状态
+	# 火腿肠：翻转当前状态。**只改，不揭示** ——
+	# 翻转是双射，翻完告诉你结果 = 顺便告诉你原来是什么 = 白送一次手套。
 	b = _new_battle(35, 4)
 	_pin(b, [0, 1, 0])
 	b.items[Rules.PLAYER] = [Rules.SAUSAGE]
 	b.use_item(Rules.SAUSAGE)
 	_check(int(b.chamber[0]) == Rules.Suit.EXPIRED, "火腿肠：新鲜翻成过期")
-	_check(b.known_suit_of(Rules.PLAYER) == Rules.Suit.EXPIRED, "火腿肠：翻的人知道结果")
+	_check(b.known_suit_of(Rules.PLAYER) == -1, "火腿肠：原本不知道 → 翻完仍然不知道（不代替手套）")
+
+	# 原本就知道（手套看过）→ 翻完才配知道新色
+	b = _new_battle(35, 4)
+	_pin(b, [0, 1, 0])
+	b.items[Rules.PLAYER] = [Rules.GLOVES, Rules.SAUSAGE]
+	b.use_item(Rules.GLOVES)
+	_check(b.known_suit_of(Rules.PLAYER) == Rules.Suit.FRESH, "火腿肠：手套先看过 → 知道是新鲜")
+	b.use_item(Rules.SAUSAGE)
+	_check(int(b.chamber[0]) == Rules.Suit.EXPIRED, "火腿肠：翻成过期")
+	_check(b.known_suit_of(Rules.PLAYER) == Rules.Suit.EXPIRED, "火腿肠：原本知道 → 翻完知道新色")
+	_check(b.known_pos[Rules.AI].is_empty(), "火腿肠：翻完对面一条都不知道")
 
 	# 耳机：随机曝一条剩余薄荷
 	b = _new_battle(36, 4)

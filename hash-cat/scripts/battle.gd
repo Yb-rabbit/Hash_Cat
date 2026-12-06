@@ -389,22 +389,37 @@ func stage_info() -> Dictionary:
 
 # ---------------------------------------------------------------- 内部
 
-## 火腿肠：翻转当前这一条，翻的人重新拿到「当前」的私知。
+## 火腿肠：翻转当前这一条。**只改，不揭示**。
+##
+## 翻转是确定性的（新鲜↔过期一一对应），所以「翻完告诉你结果」就等于
+## 「顺便告诉你原来是什么」= 白送一次手套。只有翻之前就已经知道原值的
+## （手套 / 耳机看过），翻完才配拿到新值；其余情况翻完仍然一无所知。
+##
+## 所以那两张私知牌的分工是：
+##   手套 = 看一眼现在 → 知道
+##   火腿肠 = 赌一把改掉 → 想把过期变成新鲜，但不知道自己赌成了没有
 func _flip_current(actor: int) -> void:
 	var idx := chamber_index
 	if idx >= chamber.size():
 		_log_item(actor, Rules.SAUSAGE)     ## 牌已经用掉但没东西可翻，也留一笔，别静默消失
 		return
-	var flipped: int = Rules.Suit.FRESH if int(chamber[idx]) == Rules.Suit.EXPIRED else Rules.Suit.EXPIRED
+	var was: int = int(chamber[idx])
+	var flipped: int = Rules.Suit.FRESH if was == Rules.Suit.EXPIRED else Rules.Suit.EXPIRED
 	chamber[idx] = flipped
+	## 不但要「他知道自己知道」，还要 known_suit 真的对得上原值（防脏数据）
+	var knew: bool = bool(knows_current[actor]) and int(known_suit[actor]) == was
 	knows_current = [false, false]
 	known_suit = [-1, -1]
 	known_pos[actor].erase(idx)
 	known_pos[1 - actor].erase(idx)
-	knows_current[actor] = true
-	known_suit[actor] = flipped
-	notice.emit(_private_text(actor, "火腿肠换了个味道：这一条变成%s。" % Rules.suit_name(flipped)))
-	_log_item(actor, Rules.SAUSAGE, "→ " + Rules.suit_name(flipped))
+	if knew:
+		knows_current[actor] = true
+		known_suit[actor] = flipped
+		notice.emit(_private_text(actor, "火腿肠换了个味道：这一条变成%s。" % Rules.suit_name(flipped)))
+		_log_item(actor, Rules.SAUSAGE, "→ " + Rules.suit_name(flipped))
+	else:
+		notice.emit(_private_text(actor, "火腿肠换了个味道：翻过去了，你还是没看清。"))
+		_log_item(actor, Rules.SAUSAGE)
 
 ## 耳机：随机曝一条剩余薄荷（仅自己可见）。
 func _reveal_one(actor: int) -> void:
@@ -436,7 +451,8 @@ func _private_text(actor: int, text: String) -> String:
 	return "对面那只动了动耳朵，没让你看见。"
 
 ## 私知牌：效果只有用的人自己知道，台词和日志都不能替它说出去。
-func _is_private_item(id: String) -> bool:
+## 公开方法（不是 _ 开头）：3D 演出层也要用它判断「这张该不该演成看不见」。
+func is_private_item(id: String) -> bool:
 	return id == Rules.GLOVES or id == Rules.SAUSAGE or id == Rules.HEADPHONES
 
 ## 用牌写一行流水。detail 是「可公开的效果」——纸巾下一枪几点、口香糖回了多少、
@@ -445,7 +461,7 @@ func _is_private_item(id: String) -> bool:
 func _log_item(actor: int, id: String, detail := "") -> void:
 	var tag := Rules.side_tag(actor)
 	var item := Rules.item_name(id)
-	if actor != Rules.PLAYER and _is_private_item(id):
+	if actor != Rules.PLAYER and is_private_item(id):
 		logged.emit("%s用【%s】（你看不见）" % [tag, item])
 		return
 	logged.emit("%s用【%s】%s" % [tag, item, detail])
