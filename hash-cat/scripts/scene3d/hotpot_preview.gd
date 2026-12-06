@@ -24,7 +24,7 @@ extends Node3D
 ##   godot --path . res://scenes/HotpotPreview.tscn -- --shot=d:/x.png [--cam=player] [--t=1.0] [--still]
 ##   --cam= 可选：player / opponent / overview / ammo / entry / window
 
-const ROOM: PackedScene = preload("res://assets/hotpot/HashCat_Hotpot_v7_merged.glb")
+const ROOM: PackedScene = preload("res://assets/hotpot/HashCat_Hotpot_v7fix.glb")
 const ANIM := "CAM_PlayerAction"
 
 # ---------------------------------------------------------------- 灯光预设（独立资源）

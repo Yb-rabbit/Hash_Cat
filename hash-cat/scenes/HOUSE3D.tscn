@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://m0gjit1t7cvm"]
 
-[ext_resource type="PackedScene" uid="uid://duaew3hgjcyb7" path="res://assets/hotpot/HashCat_Hotpot_v7_merged.glb" id="1_18wi6"]
+[ext_resource type="PackedScene" uid="uid://5f7u0hwhcb2k" path="res://assets/hotpot/HashCat_Hotpot_v7fix.glb" id="1_18wi6"]
 [ext_resource type="Script" uid="uid://dftr3vq35f5td" path="res://scripts/scene3d/shot_director.gd" id="2_3wknv"]
 [ext_resource type="Script" uid="uid://46eytopqju4j" path="res://scripts/scene3d/shot_state.gd" id="3_vl5bp"]
 [ext_resource type="Script" uid="uid://bood3k11tgbdc" path="res://scripts/scene3d/house_scoreboard.gd" id="4_sb"]

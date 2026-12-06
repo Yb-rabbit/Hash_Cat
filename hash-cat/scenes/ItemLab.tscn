@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://cm24b7rwpg3n8"]
 
-[ext_resource type="PackedScene" uid="uid://duaew3hgjcyb7" path="res://assets/hotpot/HashCat_Hotpot_v7_merged.glb" id="1_room"]
+[ext_resource type="PackedScene" uid="uid://5f7u0hwhcb2k" path="res://assets/hotpot/HashCat_Hotpot_v7fix.glb" id="1_room"]
 [ext_resource type="PackedScene" uid="uid://binucdn74248" path="res://scenes/Cards3D.tscn" id="2_cards"]
 [ext_resource type="Script" uid="uid://bjk5tj5bwbgc8" path="res://scripts/scene3d/house_cards.gd" id="3_cardview"]
 [ext_resource type="Script" uid="uid://ivlgyrwcexf1" path="res://scripts/scene3d/item_lab.gd" id="4_lab"]
