@@ -23,10 +23,15 @@ const USED_MODELS := {
 	"butter": preload("res://assets/items/butter_used.glb"),
 }
 
-## 模型统一缩放（**没给 size 时**的兜底；给了 size 就走「贴合标记块」那条路）。
-## 语义：1.0 = 模型本身多大就多大。真正决定牌多大的是你摆的标记块，
-## 不是这个常量 —— 见 _prep_model 的注释。
-const MODEL_SCALE := 1.7
+## 模型统一缩放（FIT_TO_MARKER=false 时它是唯一的全局倍数）。
+## 语义：1.0 = 模型本身多大就多大。各件道具的尺寸已经烘进 glb（见 items_scale.py）。
+## 尺寸来源开关：
+##   true  = 按标记块归一化（老行为：所有道具一样大，MODEL_SCALE 无效）
+##   false = 直接用模型本身的尺寸（MODEL_SCALE 只当兜底），每件真实体量
+## 2026-12 按用户要求「各件按倍数放大、不用管格子」改为 false。
+const FIT_TO_MARKER := false
+
+const MODEL_SCALE := 1.0
 
 ## 贴合标记块时的微调（1.0 = 正好塞满；想让牌略小一点点就调它）。
 const MODEL_FIT := 1.0
@@ -139,7 +144,7 @@ static func make_visual(id: String, size: Vector3) -> Node3D:
 ## 也不许越界。aabb_of 只在 root 局部空间合并、不含 root.scale，所以可以当分母。
 static func _prep_model(root: Node3D, size := Vector3.ZERO) -> Node3D:
 	root.scale = Vector3.ONE * MODEL_SCALE
-	if size.length() > 0.0:
+	if FIT_TO_MARKER and size.length() > 0.0:
 		var box := aabb_of(root)
 		if box.size.x > 0.0001 and box.size.z > 0.0001:
 			var k := minf(size.x / box.size.x, size.z / box.size.z)
