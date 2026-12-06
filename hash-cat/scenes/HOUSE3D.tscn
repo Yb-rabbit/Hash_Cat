@@ -14,7 +14,7 @@
 [ext_resource type="Script" uid="uid://os1uehcub66r" path="res://scripts/scene3d/house_game.gd" id="12_game"]
 [ext_resource type="Script" uid="uid://bqmtxxbwpiqnd" path="res://scripts/scene3d/cam_rig.gd" id="13_rig"]
 [ext_resource type="Script" uid="uid://ciqeop7x37frg" path="res://scripts/scene3d/house_contract.gd" id="14_contract"]
-[ext_resource type="Script" path="res://scripts/scene3d/reflect_warmup.gd" id="15_reflect"]
+[ext_resource type="Script" uid="uid://unl3n88k3gkx" path="res://scripts/scene3d/reflect_warmup.gd" id="15_reflect"]
 
 [sub_resource type="Environment" id="Environment_81fc6"]
 background_mode = 1
@@ -228,6 +228,7 @@ outline_size = 18
 
 [node name="Turret" type="Node3D" parent="." unique_id=963947921]
 script = ExtResource("5_tur")
+body_scale = 1.3
 
 [node name="MuzzleFlash" type="OmniLight3D" parent="." unique_id=74508881]
 visible = false
@@ -247,6 +248,7 @@ script = ExtResource("10_cardview")
 [node name="Hud" parent="." unique_id=73864230 instance=ExtResource("11_hud")]
 chars_per_sec = 14.0
 min_show = 1.6
+enemy_point = Vector3(0.02, 1.1, -0.2)
 
 [node name="Game" type="Node" parent="." unique_id=8952436]
 script = ExtResource("12_game")
