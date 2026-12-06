@@ -155,11 +155,21 @@ class_name HotpotLighting
 ## 反射探针总开关。关掉后金属会退回「只有直射高光 + 一片纯色」的样子
 @export var reflect_enabled: bool = true
 
-## 探针包围盒尺寸（米）。盒子内的物体吃这个探针，房间 6×5 m 给 6×3×6 够用
-@export var reflect_size: Vector3 = Vector3(6.0, 3.0, 6.0)
+## 探针包围盒尺寸（米）。必须把整个房间包进去：地板 y=0 → 天花板顶 y=3.4。
+## 早先给 6×3×6 时盒子上沿只到 2.6，天花板（3.2）落在盒子外面，拿不到反射。
+@export var reflect_size: Vector3 = Vector3(6.4, 3.6, 5.6)
 
-## 探针离天花板向下的距离（米）。天花板 3.2 m → 2.1 得到 y≈1.1，落在桌面和视线之间
-@export_range(0.1, 3.0, 0.05) var reflect_drop: float = 2.1
+## 探针离天花板向下的距离（米）。天花板 3.2 m → 1.6 得到 y=1.6，
+## 盒子正好 −0.2 … 3.4，地板和天花板都在里面。
+@export_range(0.1, 3.0, 0.05) var reflect_drop: float = 1.6
+
+## 室内模式：探针**只在包围盒内**生效（true），还是当成影响全场的光源（false）。
+## 必须保持 true。实测（HOUSE3D 玩家机位，0-255 感知亮度，桌面 / 墙裙 / 上墙）：
+##   true  → 116.3 / 123.5 / 103.2（与不放探针一致，只给盒内金属补反射）
+##   false →  43.9 /  61.4 /  54.8（整屋按房间那张暗 cubemap 重算，像「灯全灭了」）
+## 原因是 Godot 的 interior=false 会把这个探针变成「全场反射源」，
+## 把环境光算出来的高亮 specular 整个换成房间自己的暗图。别翻。
+@export var reflect_interior: bool = true
 
 ## 探针兜底位置（找不到 CEILING 时用）。x/z = 房间中线，y = 视高附近
 @export var reflect_origin: Vector3 = Vector3(0.0, 1.3, 0.0)

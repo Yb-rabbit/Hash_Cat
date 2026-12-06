@@ -14,6 +14,7 @@
 [ext_resource type="Script" uid="uid://os1uehcub66r" path="res://scripts/scene3d/house_game.gd" id="12_game"]
 [ext_resource type="Script" uid="uid://bqmtxxbwpiqnd" path="res://scripts/scene3d/cam_rig.gd" id="13_rig"]
 [ext_resource type="Script" uid="uid://ciqeop7x37frg" path="res://scripts/scene3d/house_contract.gd" id="14_contract"]
+[ext_resource type="Script" path="res://scripts/scene3d/reflect_warmup.gd" id="15_reflect"]
 
 [sub_resource type="Environment" id="Environment_81fc6"]
 background_mode = 1
@@ -119,10 +120,11 @@ spot_angle_attenuation = 0.5
 environment = SubResource("Environment_81fc6")
 
 [node name="RoomReflection" type="ReflectionProbe" parent="." unique_id=203726058]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.3, 0)
-size = Vector3(6, 3, 6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+size = Vector3(6.4, 3.6, 5.6)
 interior = true
 enable_shadows = true
+script = ExtResource("15_reflect")
 
 [node name="Cameras" type="Node3D" parent="." unique_id=1047039857]
 

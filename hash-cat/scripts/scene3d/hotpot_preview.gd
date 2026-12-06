@@ -26,6 +26,8 @@ extends Node3D
 
 const ROOM: PackedScene = preload("res://assets/hotpot/HashCat_Hotpot_v7fix.glb")
 const ANIM := "CAM_PlayerAction"
+## 反射探针的「先连拍再锁定」补丁（首帧 UPDATE_ONCE 会拍到全黑 cubemap，见脚本注释）
+const PROBE_WARMUP: Script = preload("res://scripts/scene3d/reflect_warmup.gd")
 
 # ---------------------------------------------------------------- 灯光预设（独立资源）
 ## 一个时刻 = presets/ 下的一个 .tres，文件名就是预设名（night.tres → "night"）。
@@ -330,27 +332,37 @@ func _apply_environment() -> void:
 
 # ---------------------------------------------------------------- 反射探针
 ## 房间级 ReflectionProbe：在房间里拍一张 cubemap，盒子内的金属 / 玻璃拿它做间接反射。
-## 只作用于 specular —— 不会给任何表面增加漫反射亮度，所以灯光参数不用跟着改。
-## 初值 UPDATE_ONCE：首帧拍一次就定格，之后零开销（灯是静态的，枪口闪是瞬时的）。
+##
+## 两个坑（都是实测出来的，别再踩）：
+##  1. UPDATE_ONCE 会在「第一个渲染帧」就拍，而那一帧 WorldEnvironment 还没生效、
+##     灯也刚 add_child —— 拍到的是一张近乎全黑的 cubemap，之后永久锁死。
+##     表现：弹药盒反射贡献 0（13.1 → 13.1，和关掉探针一模一样）。
+##     所以先 UPDATE_ALWAYS 连拍十几帧，等画面稳定了再切成 UPDATE_ONCE。
+##  2. interior 必须保持 true（= 只在包围盒内生效）。设成 false 会让它变成「全场反射源」，
+##     把环境光算出来的高亮 specular 整个换成房间自己的暗 cubemap —— HOUSE3D 实测
+##     桌面 116 → 44、墙裙 124 → 61、上墙 103 → 55，看起来像「灯全灭了」。
+##     true 的话只给盒子里的金属补反射，墙面亮度一点不动。
 func _build_probe() -> void:
 	if not LIGHT.reflect_enabled:
 		print("[reflect] 反射探针已关闭（预设 %s）" % _preset)
 		return
 	_probe = ReflectionProbe.new()
 	_probe.name = "RoomReflection"
+	## 先挂「连拍再锁定」补丁 —— add_child 时它的 _ready 才会跑，所以必须在 add_child 之前挂
+	_probe.set_script(PROBE_WARMUP)
 	add_child(_probe)
-	_probe.interior = true                # 室内：只在自己盒子里生效，不漏到走廊外
 	_probe.box_projection = false         # 房间够大，盒子投影反而会拉歪反射
+	_probe.interior = LIGHT.reflect_interior
 	_probe.enable_shadows = LIGHT.reflect_shadows
-	if "blend_distance" in _probe:
-		_probe.set("blend_distance", LIGHT.reflect_blend_distance)
 	_apply_probe()
+
 
 ## 探针位置 / 尺寸从预设刷进来。天花板包围盒给 x/z 中线与 y 高度，找不到就用兜底值。
 func _apply_probe() -> void:
 	if not is_instance_valid(_probe):
 		return
 	_probe.size = LIGHT.reflect_size
+	_probe.interior = LIGHT.reflect_interior
 	_probe.enable_shadows = LIGHT.reflect_shadows
 	if "blend_distance" in _probe:
 		_probe.set("blend_distance", LIGHT.reflect_blend_distance)
@@ -586,6 +598,10 @@ func _apply_cmdline() -> void:
 			## --probe=0 关掉反射探针
 			if is_instance_valid(_probe):
 				_probe.visible = raw.substr(8) != "0"
+		elif raw.begins_with("--interior="):
+			## --interior=1 让探针接管环境光（排查整屋压暗是不是它干的）
+			if is_instance_valid(_probe):
+				_probe.interior = raw.substr(11) != "0"
 	match which:
 		"player": _goto_frame(_start_frame)     # 运镜末帧 = Blender 里 K 好的玩家机位
 		"opponent": _goto("CAM_Opponent")
