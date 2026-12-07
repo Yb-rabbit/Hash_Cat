@@ -8,6 +8,7 @@ extends SceneTree
 ## --when=ammo   弹药盒里第一发子弹落进槽位的那一刻（看有没有穿模）
 ## --when=load   灯排第一颗亮起（看灯珠尺寸 / 颜色）
 ## --when=box_off 装填末尾：**回到座位**、盒子在视野右下角开着盖（默认那条路，不聚焦）
+## --when=red_cross 大红叉：那一发已退出盒子、灯排正亮出真色（看「少了一发」和「灯上是哪个色」对不对得上）
 ## --fast=<n>    时间加速（默认 6）：实机抓图不用真等十几秒
 ## --auto3d      让 HouseGame 自己往下演（不点鼠标也能到装填 / 开炮）
 ##
@@ -118,6 +119,17 @@ func _moment(node: Node, board) -> bool:
 		## 私知高亮那一拍（手套 / 耳机 / 火腿肠）—— 看"那颗更亮的"能不能一眼指出来。
 		"gloves":
 			return int(board.get("private_lit")) >= 0
+		## 大红叉：那一发已经弹出盒子（`_popped >= 1`）、灯排正亮出**真色**。
+		## 这一刻能同时看到「盒子里少了一发」和「灯上是哪个颜色」——
+		## 这一拍的全部信息就是这两件事能不能一眼对上。
+		"red_cross":
+			var prc := node.get_node_or_null("Presenter")
+			if prc == null:
+				return false
+			var arc = prc.get("_ammo")
+			if arc == null or int(arc.get("_popped")) < 1:
+				return false
+			return int(board.call("lamp_state", 0)) != 0
 	return false
 
 

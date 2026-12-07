@@ -64,6 +64,24 @@ extends Node3D
 ## 合盖用多久。
 @export_range(0.0, 2.0, 0.01) var lid_close_t := 0.45
 
+@export_group("大红叉：弹出这一发（秒 / 米）")
+## 只开**一条缝**的角度（不是全开的 -100°）。
+## 全开是「装填」那一拍的姿态；这一拍只要盒口露出来、够那一发出去就行 ——
+## 开太大等于把装填再演一遍，观看重点就从「那一发走了」变成了「盒子开了」。
+@export_range(-90.0, -5.0, 1.0) var lid_peek_deg := -38.0
+## 开缝用多久（秒）。合缝沿用 lid_close_t。
+@export_range(0.0, 1.0, 0.01) var peek_t := 0.28
+## 那一发抬起来、滑出盒口用多久（秒）。
+@export_range(0.0, 2.0, 0.01) var eject_t := 0.55
+## 出盒之后往下落、消失用多久（秒）。
+@export_range(0.0, 2.0, 0.01) var eject_drop_t := 0.35
+## 抬多高（米）。
+@export var eject_lift := 0.075
+## 朝相机方向出多远（米，+z = 朝座位那一侧）。
+@export var eject_forward := 0.13
+## 落下去多远（米，正数 = 往下）。
+@export var eject_drop := 0.22
+
 @export_group("颜色")
 ## 新鲜（空包弹）—— 模型自带那两个材质都取不到时的兜底色。
 @export var fresh_color := Color(0.42, 0.72, 1.0)
@@ -81,6 +99,12 @@ var _blank_mat: Material = null     ## 空包（蓝）：模型里 AMMO_ROUND_5 
 var _box: Node3D = null
 var _lid_tw: Tween = null
 var _rng := RandomNumberGenerator.new()
+## 盒子里此刻摆着几发（`_arrange` 之后 = total；大红叉每弹一次 -1）。
+## **和弹仓同源**：弹出去了就是没了，不是演出完又偷偷放回去。
+var _loaded := 0
+## 已经被大红叉弹掉几发。`_rounds` 是按 `_arrange` 的填充次序摆的
+## （第 0 发在最靠镜头、最靠中间的槽位），所以「下一个要弹的」就是 `_rounds[_popped]`。
+var _popped := 0
 
 
 func _ready() -> void:
@@ -180,6 +204,8 @@ func _flat(c: Color) -> StandardMaterial3D:
 ## 静息：子弹全隐藏 + 姿态复位 + 材质还原，盖子合上。
 ## 没装弹的盒子看起来就该是空的、关着的。
 func reset() -> void:
+	_loaded = 0
+	_popped = 0
 	_kill_lid_tw()
 	for k in _rounds.size():
 		var r: MeshInstance3D = _rounds[k]
@@ -203,6 +229,54 @@ func present_sealed(total: int, fresh: int, expired: int) -> void:
 	await lid_open()
 	await _tick(lid_hold)
 	await lid_close()
+
+
+## 大红叉：**盒子开一条缝 → 这一发抬起来、滑出盒口、落下 → 合缝。**
+##
+## 弹出去的是**最靠镜头的那一颗**（`_rounds` 按 `_arrange` 的填充次序摆，
+## 第 0 发就落在「前排最靠中间」的槽位上）——
+## **不点名第几发**：盒子里本来摆的就是打乱的配比，它不知道哪颗对应弹仓第 K 发，
+## 也不该假装知道（假装 = 给玩家一条可以拿去算概率的假线索）。
+##
+## 这一拍只说一件事：**盒子里少了一发，而且这一发是什么色是公开的**。
+## expired 只决定这颗上什么色，来自规则层（`use_item` 直接返回
+## `{"ejected": true, "suit": ...}`）—— 公开信息，不算泄题。
+func eject_round(expired: bool) -> void:
+	if not ok():
+		return
+	if _popped >= _loaded:
+		print("[ammo] 大红叉：盒子里没有可弹的了（%d/%d），跳过" % [_popped, _loaded])
+		return
+	var r: MeshInstance3D = _rounds[_popped]
+	_popped += 1
+	r.material_override = _live_mat if expired else _blank_mat
+	print("[ammo] 大红叉：弹出第 %d 颗（%s），盒子里还剩 %d" % [
+		_popped, "过期" if expired else "新鲜", maxi(_loaded - _popped, 0),
+	])
+	# ① 开**一条缝** —— 不是全开（全开是「装填」的姿态，见 lid_peek_deg）
+	await _lid_to(deg_to_rad(lid_peek_deg), peek_t)
+	# ② 抬起来、滑出盒口（+z = 朝座位那一侧）
+	var from := r.position
+	var out := from + Vector3(0.0, eject_lift, eject_forward)
+	if anim and eject_t > 0.0:
+		var tw := create_tween()
+		tw.tween_property(r, "position", out, eject_t) \
+			.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		await tw.finished
+	else:
+		r.position = out
+		await get_tree().process_frame
+	# ③ 落下、消失 —— **不做淡出**：这一发已经出仓了，留在盒口反而像假的
+	if anim and eject_drop_t > 0.0:
+		var tw2 := create_tween()
+		tw2.tween_property(r, "position", out + Vector3(0.0, -eject_drop, 0.0), eject_drop_t) \
+			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		await tw2.finished
+	else:
+		r.position = out + Vector3(0.0, -eject_drop, 0.0)
+	r.visible = false
+	# ④ 合缝（用 lid_close_t，不用 peek_t —— 合盖永远比开盖稳，也永远是同一种手感）
+	await _lid_to(0.0, lid_close_t)
 
 
 ## 开盖。
@@ -241,6 +315,7 @@ func _arrange(total: int, fresh: int, expired: int) -> void:
 	var n := clampi(total, 0, mini(_rounds.size(), _slots.size()))
 	if n <= 0:
 		return
+	_loaded = n
 	var f := clampi(fresh, 0, n)
 	var e := clampi(expired, 0, n - f)
 	# 0 = 空包（蓝）/ 1 = 实弹（红），先排好再打乱 —— 打乱之后谁也读不出顺序。

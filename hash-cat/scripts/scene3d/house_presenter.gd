@@ -296,6 +296,20 @@ signal step_finished(id: StringName)
 ## `present_reload()` 那条路（切 CamAmmo）开盖之后停多久。-1 = 沿用 lid_hold（4.0）。
 @export_range(-1.0, 12.0, 0.1) var ammo_hold := -1.0
 
+@export_group("大红叉（盒子开缝 → 退出这一发 → 灯排熄灭）")
+## 灯排那一颗先亮出**真色**、停多久，再熄灭（秒）。
+## 亮是「这一发是什么」（公开：规则层 use_item 直接返回 suit，日志照写），
+## 灭是「它没了」—— 两件事必须分两拍，一次做完就只会看到「闪了一下」。
+@export_range(0.0, 3.0, 0.05) var rc_reveal_t := 0.55
+## 熄灭之后停多久（秒）—— 给玩家看清「盒子里和灯排上各少了一发」。
+@export_range(0.0, 3.0, 0.05) var rc_after := 0.60
+## 要不要顺带把头往盒子那边带一点。0 = 严格主视角（默认）。
+## 负 yaw = 向右转、负 pitch = 向下看（盒子在座位视角右下角：水平 34° / 垂直 −23°）。
+## `house_off` 那条路是同一个问题：主视角里盒子只占右下角一点点，
+## 实机觉得「看不出少了一发」就调到 −8 / −5（转头不是切机位，仍然在一个镜头里）。
+@export_range(-30.0, 0.0, 1.0) var rc_yaw := 0.0
+@export_range(-30.0, 0.0, 1.0) var rc_pitch := 0.0
+
 var _dir: ShotDirector = null
 var _rig: CamRig = null
 var _board: HouseScoreboard = null
@@ -1064,6 +1078,52 @@ func present_sausage(side: int, knew: int, new_suit: int,
 		await _dir.play(&"player")
 	await _tick(0.2)
 	step_finished.emit(&"sausage")
+
+
+## 大红叉：**盒子开一条缝 → 这一发退出去 → 灯排那颗先亮出真色、再熄灭。**
+##
+## 和手套 / 火腿肠是**两类事**，演法也必须不一样：
+##   手套 = 「我知道了什么」（私知）→ 探身到计分板特写，只点亮那一颗
+##   大红叉 = 「这一发被扔掉了」（公开）→ 规则层 `use_item` 直接返回
+##            `{"ejected": true, "suit": ...}`，日志照写「这一条被弹出，是新鲜/过期」
+##
+## 所以**全程不切机位**：盒子在座位视角右下角、灯排在左边，两样都在画里。
+## 一转镜头就把「东西从盒子里出去」这个动作切碎了 —— 而那正是它唯一要说的事。
+##
+## suit 是规则层授权公开的那一发（-1 = 理论上不会有，只影响配色和日志）。
+func present_red_cross(side: int, suit: int, on_reveal := Callable()) -> void:
+	step_started.emit(&"red_cross")
+	var lamp := -1
+	if _board != null:
+		lamp = _board.first_lit()
+	var known := suit >= 0
+	print("[3d] %s 举起大红叉：第 %d 发被弹出（%s），回合不结束" % [
+		Rules.side_name(side), lamp + 1, Rules.suit_name(suit) if known else "未知",
+	])
+	# ① 先带一下头（`rc_yaw/pitch` 默认 0 = 严格主视角）。
+	#    **转头不是切机位** —— 从头到尾仍然在一个镜头里，只是把视线挪了 8°。
+	var turned := not is_zero_approx(rc_yaw) or not is_zero_approx(rc_pitch)
+	if turned:
+		await _look(0.0, 0.0, rc_yaw, rc_pitch, 0.4)
+	# ② 盒子里那一发真的出去了（开缝 → 抬起 → 出盒口 → 落下 → 合缝）。
+	#    盒子那边自己知道「还剩几发」，这里不重复记数。
+	if _ammo != null and _ammo.ok():
+		await _ammo.eject_round(known and suit == Rules.Suit.EXPIRED)
+	else:
+		await _tick(rc_reveal_t)
+	# ③ 灯排：先亮出它是什么（公开），再熄灭 = 被弹掉了
+	if _board != null and lamp >= 0:
+		if known:
+			_board.lamp_on(lamp, suit)
+		await _tick(rc_reveal_t)
+	_cue(on_reveal)
+	await settle(0.0, 2.0)
+	if _board != null and lamp >= 0:
+		_board.lamp_off(lamp)
+	await _tick(rc_after)
+	if turned:
+		await _look(0.0, 0.0, 0.0, 0.0, 0.4)     # 回正，下一次交接接着走
+	step_finished.emit(&"red_cross")
 
 
 ## 对面用了私知道具。

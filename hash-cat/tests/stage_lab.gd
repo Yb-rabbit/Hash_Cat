@@ -37,6 +37,7 @@ const STAGES: Array[StringName] = [
 	&"empty",        ## 15 空桌：低头看一眼 → 回座位（整场只演一次）
 	&"revive",       ## 16 被救回来：黑屏 → 醒 → 血量 0→X
 	&"over",         ## 17 结算幕 + "再来一场"按钮
+	&"red_cross",    ## 18 大红叉：盒子开缝退出这一发（灯排亮真色 → 熄灭）
 ]
 
 var fails := 0
@@ -211,6 +212,7 @@ func _run_stage(name: String) -> void:
 		"empty": await _stage_empty()
 		"revive": await _stage_revive()
 		"over": await _stage_over()
+		"red_cross": await _stage_red_cross()
 		_: _check(false, "未知阶段：%s" % name)
 
 
@@ -920,3 +922,67 @@ func _stage_over() -> void:
 	_check(not _hud.overlay_visible(), "over：点「再来一场」→ 幕收走")
 	_check(await _wait_until(func() -> bool: return int(_game.rounds_started) > before, 1200),
 		"over：整场归零，重新开第 1 局")
+
+
+# ---------------------------------------------------------------- ⑱ 大红叉
+
+## 三件事必须同时成立，缺一条就是「演了但没说清」：
+##   ① 盒子**真的少了一发**（不是演完又偷偷放回去 —— 那等于这条信息作废）
+##   ② 灯排那颗先亮出**真色**（规则层公开的），演完**熄灭**（= 被弹掉了）
+##   ③ 盖子在演完之后**合回去**（开缝不是全开，也不能忘了合）
+##
+## **不检查「弹的是第几发」**：盒子里摆的是打乱的配比，它本来就不该知道顺序。
+## 谁要是给 eject_round 加一个「第 K 发」参数，这条注释就是来拦它的 ——
+## 那等于给玩家一条可以拿去算概率的假线索。
+func _stage_red_cross() -> void:
+	var ammo = _pres.get_node_or_null("Ammo")
+	_check(ammo != null and bool(ammo.call("ok")), "red_cross：弹药盒接上了（盒子 + 槽位都找到）")
+	if ammo == null or not bool(ammo.call("ok")):
+		return
+	# present_reload 开盖之后停 ammo_hold 秒；默认 -1 = 沿用 lid_hold（4 秒）→ 测试里压到 0.05。
+	# `rc_yaw/rc_pitch` 这里特意填**非零**：默认 0 走的是「严格主视角」那条分支，
+	# 转头（`_look`）那条就永远没人测。填 −8 / −5 同时也让 `--shot` 抓出来的图
+	# 更接近「实机觉得读不清、于是把视线往盒子带一点」的真实用法。
+	_anim_on({"rc_reveal_t": 0.10, "rc_after": 0.10, "ammo_hold": 0.05,
+		"rc_yaw": -8.0, "rc_pitch": -5.0})
+	# 先按 4 发装好（3 新鲜 / 1 过期）—— 盒子要是空的，弹掉一发也没得看。
+	# 走 `present_reload` 只是为了**把盒子摆进槽位**（它会切 CamAmmo），
+	# 所以紧接着必须**回座位**：这一拍的真实构图是「主视角 + 盒子在右下 + 灯排在左」，
+	# 停在 CamAmmo 抓出来的图看不出这层关系（第一版就这么拍歪了：只拍到坦克底盘）。
+	await _pres.present_reload(4, 3, 1)
+	if _rig != null:
+		await _rig.goto_seat(0.05)
+	var before := _rounds_shown(ammo)
+	_check(before == 4, "red_cross：盒子里先摆好了 4 发（实得 %d）" % before)
+	# 灯排摆成「第 1 发还亮着」的状态（另加 3 颗背景灯）
+	_board.clear_lamps()
+	for i in 4:
+		_board.lamp_on(i, Rules.Suit.FRESH)
+	var expired_c := _board.get("expired_color") as Color
+	var probe := {}
+	await _pres.present_red_cross(Rules.PLAYER, Rules.Suit.EXPIRED,
+		func() -> void: _probe_into(probe))
+	var after := _rounds_shown(ammo)
+	_check(after == before - 1,
+		"red_cross：盒子真的少了一发（%d → %d）" % [before, after])
+	_check((probe.get("color0", Color(0, 0, 0)) as Color).is_equal_approx(expired_c),
+		"red_cross：揭晓那一刻第 1 颗灯亮的是**真色**（过期 = 规则层公开的那一发）")
+	_check(_board.lamp_state(0) == HouseScoreboard.Lamp.OFF,
+		"red_cross：演完第 1 颗灯熄灭了（被弹掉，不是还挂着）")
+	var lid := ammo.get("_lid") as Node3D
+	if lid != null:
+		_check(absf(lid.rotation.x) < 0.01, "red_cross：盖子在演完之后合回去了")
+	else:
+		_skip("red_cross：场景里没有盖子节点")
+	_anim_restore()
+
+
+## 盒子里此刻可见的子弹数。
+func _rounds_shown(ammo) -> int:
+	var rounds: Array = ammo.get("_rounds")
+	var n := 0
+	for r in rounds:
+		var mi := r as MeshInstance3D
+		if mi != null and mi.visible:
+			n += 1
+	return n

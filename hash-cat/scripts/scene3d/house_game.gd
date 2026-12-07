@@ -721,8 +721,10 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	#   手套   → 私知：当前这一发（present_gloves，灯排上聚焦闪一颗）
 	#   耳机   → 私知：任意一发（present_headphones，同一套语言，灯用规则层挑的那颗）
 	#   香肠   → 翻牌：原本知道过才给新色，不知道只给中性闪（present_sausage）
+	#   大红叉 → 弹掉这一发：**公开动作**（盒子退出 + 灯排亮真色再灭，present_red_cross）
 	#   其余   → 既不碰血也不给私知，走 _sync_hp(false) 的兜底
-	#            （diff 全跳过 = 一个字节都不写）
+	#            （diff 全跳过 = 一个字节都不写）。现在只剩纸巾 / 黄油：
+	#            **这两件规则已生效、画面上还没说**（见 AGENTS.md 待办）。
 	if id == Rules.GUM and _pres != null:
 		_busy = true                     # 演出这两三秒不许再点牌
 		await _pres.present_gum(Rules.PLAYER, func() -> void: _sync_hp(true))
@@ -767,10 +769,20 @@ func _on_card_clicked(slot: int, id: String) -> void:
 		_busy = false
 		if gen != _gen:
 			return
+	elif id == Rules.RED_CROSS and _pres != null:
+		# 大红叉是**公开动作**：规则层 use_item 直接返回 {"ejected": true, "suit": ...}。
+		# 以前不读这个字段 → 牌被吃掉、弹出一发，画面上什么都没发生
+		# （这就是它一直「没演过」的原因）。
+		if bool(res.get("ejected", false)):
+			_busy = true
+			await _pres.present_red_cross(Rules.PLAYER, int(res.get("suit", -1)))
+			_busy = false
+			if gen != _gen:
+				return
+		else:
+			_sync_hp(false)
 	else:
 		_sync_hp(false)
-	if bool(res.get("reloaded", false)):
-		await _play_load(true)
 		if gen != _gen:
 			return
 	if b.state == Rules.State.ROUND_OVER:
@@ -874,6 +886,13 @@ func _ai_turn() -> void:
 				# 回血和玩家同一个演法：低头嚼 → 看计分板 → 数字涨。
 				if item_id == Rules.GUM and _pres != null:
 					await _pres.present_gum(Rules.AI, func() -> void: _sync_hp(true))
+					if gen != _gen:
+						return
+				elif item_id == Rules.RED_CROSS and _pres != null \
+						and bool(used.get("ejected", false)):
+					# 它弹掉一发 —— 和你**同一套演法**（盒子退出 + 灯排亮真色再灭）。
+					# 不额外给你任何东西：弹出去的是什么色，规则层本来就公开。
+					await _pres.present_red_cross(Rules.AI, int(used.get("suit", -1)))
 					if gen != _gen:
 						return
 				else:
