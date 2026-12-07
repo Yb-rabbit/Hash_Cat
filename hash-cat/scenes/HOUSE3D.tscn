@@ -267,6 +267,7 @@ enemy_point = Vector3(0.02, 1.1, -0.2)
 script = ExtResource("16_cat")
 flinch_sink = 0.0
 flinch_turn = -5.0
+flinch_time = 2.0
 
 [node name="Game" type="Node" parent="." unique_id=8952436]
 script = ExtResource("12_game")
