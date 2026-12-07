@@ -15,6 +15,8 @@ extends Node3D
 signal awaiting_click
 ## 进场演完，已经定格在玩家主视角。
 signal entered
+## 进场这一刻（玩家点了 / auto_entry 直接开播）。猫的入场靠它起跑 —— 只发一次。
+signal intro_started
 
 @export_group("接线")
 ## 演出总控（HousePresenter）。
@@ -112,6 +114,7 @@ func _run_intro() -> void:
 	if _spot != null:
 		_spot.light_energy = _spot_energy
 	var p := get_node_or_null(presenter)
+	intro_started.emit()           # 猫的入场从这一刻开始倒数（只发一次）
 	if p != null and p.has_method("present_intro"):
 		await p.present_intro()
 	print("[entry] 进场演完：已定格在玩家主视角")

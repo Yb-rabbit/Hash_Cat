@@ -165,12 +165,14 @@ func _hide_model_garbage() -> void:
 ## 等进门演完（门口桌上必须是空的，发牌一律在这之后）。
 func _await_entry() -> void:
 	var gen := _gen
-	if _entry != null and _entry.has_signal("entered"):
-		var on = _entry.get("enabled")
-		if on == null or bool(on):
-			if _auto and _entry.has_method("play_intro"):
-				_entry.call("play_intro")      # 冒烟不等点击
-			await _entry.entered
+	if _entry_will_play():
+		# **先挂钩再开播**：--auto3d 的 play_intro() 是同步开跑的，接晚了就错过 intro_started。
+		if _entry.has_signal("intro_started") \
+				and not _entry.is_connected("intro_started", _on_entry_intro_started):
+			_entry.connect("intro_started", _on_entry_intro_started)
+		if _auto and _entry.has_method("play_intro"):
+			_entry.call("play_intro")      # 冒烟不等点击
+		await _entry.entered
 	if gen != _gen:
 		return
 	# 落座后先静一秒：看清这间屋子再开口（一进门就开打，看着像秒切）。
@@ -226,6 +228,11 @@ func _begin_round(replay := false) -> void:
 	if b == null:
 		return
 	_bind()                     # 新的一局 = 新的 Battle，信号必须重挂
+	# 新的一局：猫必须先站起来。上一局它可能是躺着结束的
+	#（最终场被玩家打死那一局尤其），躺姿绝不能带进新局；
+	# 「再来一场」走的是 _on_overlay_pressed，也在这里汇合。
+	if _cat != null and _cat.has_method("stand_up"):
+		_cat.call("stand_up")
 	if _cards != null:
 		_cards.call("clear_all")
 	if _board != null:
@@ -724,12 +731,42 @@ func _on_cat_annoyed(_slot: int) -> void:
 
 
 func _spawn_cat() -> void:
-	_cat = CatActor.new()
-	_cat.name = "Cat"
-	# 挂在自己身上：这里不能往父节点 add_child（父节点还在 setup children），
-	# 猫自己会从 current_scene 里找房间的坐垫，挂在哪一层都行。
-	add_child(_cat)
-	print("[3d] 猫已落座（Idle 循环，点它的牌会哈气）")
+	# 正式场景里猫是个**真节点**（HOUSE3D/Cat，参数在 Inspector 里就能调）。
+	# 没有的话（老场景 / 被删掉了）就现造一只，行为完全一样。
+	_cat = get_node_or_null("../Cat") as Node3D
+	var from_scene := _cat != null
+	if _cat == null:
+		_cat = CatActor.new()
+		_cat.name = "Cat"
+		# 挂在自己身上：这里不能往父节点 add_child（父节点还在 setup children），
+		# 猫自己会从 current_scene 里找房间的坐垫，挂在哪一层都行。
+		add_child(_cat)
+	print("[3d] 猫已就位%s（Idle 循环，点它的牌会哈气）" % [
+		"（场景节点）" if from_scene else "（运行时创建）"])
+	# 和玩家入场同时：先把猫藏到桌子下面，等 Entry 报「开播」了再钻出来。
+	if _entry_will_play() and _cat.has_method("prepare_entrance"):
+		_cat.call("prepare_entrance")
+
+
+## 进场这一段会不会播？关掉了（截图 / 自检 / enabled=false）就别让猫蹲在桌子底下等。
+func _entry_will_play() -> bool:
+	if _entry == null or not _entry.has_signal("entered"):
+		return false
+	var on = _entry.get("enabled")
+	return on == null or bool(on)
+
+
+## 玩家入场开播的那一刻（Entry.intro_started）：算好延时，让猫在**镜头落定那一帧**正好坐稳。
+## 整段入场 = cam_blend（门外机位追上运镜）+ 运镜长度；减掉猫自己的「升 + 落定」就是它该等的。
+func _on_entry_intro_started() -> void:
+	if _cat == null or not _cat.has_method("play_entrance"):
+		return
+	var total := 0.0
+	if _pres != null and _pres.has_method("intro_total_time"):
+		total = float(_pres.call("intro_total_time"))
+	var span := float(_cat.get("entrance_rise")) + float(_cat.get("entrance_settle"))
+	var early := float(_cat.get("entrance_early"))
+	_cat.call("play_entrance", maxf(0.0, total - span - early))
 
 
 # ---------------------------------------------------------------- 猫的回合
@@ -840,6 +877,9 @@ func _round_over() -> void:
 		match_flow.round_index, match_flow.round_word(), "你赢" if player_won else "它赢",
 	])
 	await _say_wait(&"win" if player_won else &"lose")
+	# 这一局收摊时猫的反应：它活着 → 在桌上扒拉着「挑下一张」（牌还要继续打）；
+	# 它被打死 → 躺在那儿什么都不做（哈气在别处：你挨实弹坐回来那一刻）。
+	_cat_search_items()
 	if stop_after_round:
 		return
 	await _wait(round_pause)
@@ -861,6 +901,43 @@ func _round_over() -> void:
 		return
 	_advance_round()
 	_begin_round()
+
+
+## 回合收摊、猫还活着：不哈气，改成在桌上「找道具」——
+## 用和它真正挑道具时完全一样的那套（扫两眼 → 定 → 探身），
+## 只是不 await：让它在「你赢了 / 它赢了」那句台词底下自己扒拉。
+## 它躺着（刚被实弹打死）就什么都不做 —— 尸体不挑牌。
+func _cat_search_items() -> void:
+	if _cat == null or not _cat.has_method("use_beat"):
+		return
+	if _cat.has_method("is_down") and bool(_cat.call("is_down")):
+		print("[cat] 躺在地上：这一局收摊不动作")
+		return
+	if _cat.has_method("reset_look"):
+		_cat.call("reset_look")
+	# 扫描点 = 它那排**还在桌上**的牌的两端（一张都没有就扫自己那三个卡位）
+	var row: Array = []
+	if _cards != null:
+		for i in 8:
+			var n: Node3D = _cards.call("card_at", 1, i)
+			if n != null:
+				row.append(n.global_position)
+	var scan: Array = []
+	if row.size() > 1:
+		scan = [row[0], row[row.size() - 1]]
+	elif _cat.has_method("debug_points"):
+		var pts: Array = _cat.call("debug_points")
+		scan = [pts[0], pts[2]]
+	# 目标：桌子中间偏它那一侧（没牌也要有个「它盯着的那一点」，探身才成立）
+	var target := Vector3(0.0, 0.751, -0.35)
+	if not row.is_empty():
+		target = row[row.size() / 2]
+	print("[cat] 找道具（回合收摊：扫 %d 个点 → 盯 %s）" % [scan.size(), target])
+	var beat: Tween = _cat.call("use_beat", scan, target)
+	if beat != null:
+		await beat.finished
+	if _cat.has_method("recoil"):
+		_cat.call("recoil")             ## 盯完缩回去（被下一局的 stand_up 打断也没关系）
 
 
 ## 代际号 +1、清屏、放行 —— 旧协程看到 gen 不一致就自己退出了。

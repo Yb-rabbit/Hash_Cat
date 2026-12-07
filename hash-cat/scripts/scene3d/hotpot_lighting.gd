@@ -71,7 +71,7 @@ class_name HotpotLighting
 @export_range(0.5, 40.0, 0.1, "or_greater") var fill_range: float = 9.0
 
 ## 锥角（度）
-@export_range(1.0, 89.0, 0.5) var fill_angle: float = 75.0
+@export_range(1.0, 70.0, 0.5) var fill_angle: float = 75.0
 
 ## 锥体边缘衰减
 @export_range(0.05, 8.0, 0.05, "or_greater") var fill_angle_atten: float = 0.5

@@ -6,9 +6,9 @@
 script = ExtResource("1_lighting")
 background_color = Color(0.180392, 0.180392, 0.2, 1)
 ambient_color = Color(0.54902, 0.529412, 0.47451, 1)
-room_light_color = Color(1, 0.913725, 0.784314, 1)
+room_light_color = Color(1, 0.913725, 0.984314, 1)
 room_light_range = 16.2
-room_light_angle = 84.0
+room_light_angle = 78.0
 room_light_angle_atten = 0.5
 room_light_shadow_opacity = 0.85
 wash_enabled = false

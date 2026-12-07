@@ -45,6 +45,9 @@ signal step_finished(id: StringName)
 @export var world_environment: NodePath = ^"../WorldEnvironment"
 ## 炮口火光（平时关着，开炮那一瞬间亮起）。
 @export var muzzle_light: NodePath = ^"../MuzzleFlash"
+## 对面椅子上那只猫（HOUSE3D/Cat）：挨实弹时倒地、你挨打坐回来时它哈气嘲讽。
+## 找不到（老场景 / 被删了）= 这两段跳过，别的照演。
+@export var cat: NodePath = ^"../Cat"
 ## 洗牌音效。stream 留空就不播（音效文件还没做，先把挂点留好）。
 @export var shuffle_player: NodePath = ^""
 
@@ -158,8 +161,13 @@ signal step_finished(id: StringName)
 
 ## 对面挨打：**短暂慢动作**（世界慢半拍）。关掉 = 只靠镜头余震。
 @export var foe_slowmo := true
-@export_range(0.1, 1.0, 0.05) var foe_slowmo_scale := 0.35
-@export_range(0.05, 0.6, 0.01) var foe_slowmo_t := 0.18
+@export_range(0.1, 1.0, 0.05) var foe_slowmo_scale := 0.45
+@export_range(0.05, 0.6, 0.01) var foe_slowmo_t := 0.22
+## 命中之后**先让它全速飞**多久再压时间（秒）。
+## 0.30 ≈ 头后仰（0.056s）+ 起飞前段（0.16s）已经演完 —— 冲击力全在这段里。
+## 以前是一进来就压时间，把最该快的那一下拉慢 2.9 倍，读起来是「黏住了」而不是「被打飞」。
+## 现在慢镜落点在「砸到地砖」那 0.24 秒上：起飞快、砸地慢，一快一慢才立得住。
+@export_range(0.0, 1.0, 0.01) var foe_slowmo_at := 0.30
 
 @export_group("交接（换手）")
 ## 抬头看对面多少度（正数 = 抬头）。
@@ -278,6 +286,8 @@ var _fill: SpotLight3D = null
 var _ambient_env: Environment = null
 var _flash_light: OmniLight3D = null
 var _shuffle: AudioStreamPlayer = null
+## 对面那只猫（House Game 也用同一个节点；这里只做「倒地 / 哈气」两个动作）。
+var _cat: Node3D = null
 var _skip := false
 var _holding := false
 var _light_blend := 0.0
@@ -300,6 +310,7 @@ func _ready() -> void:
 	if we != null:
 		_ambient_env = we.environment
 	_flash_light = get_node_or_null(muzzle_light) as OmniLight3D
+	_cat = get_node_or_null(cat) as Node3D
 	if shuffle_player != ^"":
 		_shuffle = get_node_or_null(shuffle_player) as AudioStreamPlayer
 	# 起点 = 场景里的原亮度（Preview 那个），一点都不能比它亮。
@@ -460,6 +471,12 @@ func _entry_length() -> float:
 	if ap == null or not ap.has_animation(entry_anim):
 		return 0.0
 	return ap.get_animation(entry_anim).length
+
+
+## 整段入场一共演多久（秒）= 门外机位追上运镜（cam_blend）+ 这条运镜本身的长度。
+## house_game 用它把猫的入场收尾正好压在「玩家镜头落定」那一帧。
+func intro_total_time() -> float:
+	return cam_blend + _entry_length()
 
 ## 第 1 段的结束时刻（夹在 [0, 总长] 内）。
 func enter_phase_end() -> float:
@@ -793,9 +810,11 @@ func _seat_point(side: int) -> Vector3:
 ## 口香糖：低头看牌 → 歪着头嚼几下 → 抬头看计分板 → 数字涨上去。
 ##
 ## 对齐 2D 那只「歪头抖」（battle_ui 里 GUM 的 -6 → 5 → -2 → 0，绕猫头中心）。
-## 3D 没有「歪」这个参数可调 —— 滚转只存在于震屏层（CamRig.shake 的第 4 个参数），
-## 所以这里把位移压到几乎看不见（gum_shake_amp），把滚转给足：
-## 读出来是「头一歪一歪地嚼」，而不是「镜头在晃」。
+## 3D 这边**两件事同时做**：
+##   · 镜头滚转（震屏层 CamRig.shake 的第 4 个参数，gum_roll）—— 读作「头一歪一歪地」
+##   · 猫自己的头小幅上下摆（cat_actor.chew()）—— 这一下才有主体：猫在嚼，不是镜头在晃
+## 猫那边走的是**叠加层**（_chew_deg 只往瞄准角度上做加法），所以 AI 用它时
+## 「use_beat 探完 → recoil 缩回」和「点头」能同时跑，谁也不把谁拉回零点。
 ##
 ## on_count 在**镜头切到计分板、停稳之后**才回调 —— 数字必须是在你看着它的时候涨的，
 ## 不能趁低头偷偷改（和 _player_hit_beat 同一个规矩）。
@@ -804,9 +823,11 @@ func present_gum(side: int, on_count: Callable = Callable()) -> void:
 	print("[3d] %s 嚼口香糖：低头 → 嚼 → 看计分板" % Rules.side_name(side))
 	# 1. 低头：牌在桌上，先看它
 	await _look(0.0, gum_dolly, 0.0, gum_pitch, gum_move_t)
-	# 2. 咀嚼：正弦衰减的歪头（自己会停，不用手动复位）
+	# 2. 咀嚼：正弦衰减的歪头（自己会停，不用手动复位）+ 猫跟着点头
 	if _rig != null:
 		_rig.shake(gum_shake_amp, gum_hz, gum_shake_t, gum_roll)
+	if _cat != null and _cat.has_method("chew"):
+		_cat.call("chew", gum_shake_t + 0.15)        # 比震屏长一点点，收尾更顺
 	await _tick(gum_shake_t)
 	# 3. 抬头看计分板（你手摆的 count 机位）—— 数字在这一拍才涨
 	if _dir != null:
@@ -1085,11 +1106,20 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 		await _foe_hit_beat(hp_after)
 	else:
 		_ledger(victim, hp_after)
+		# 空包打它：不掉血，但它不知道 —— 缩一下再松开。真的挨了一发才倒地（上面那两支路）。
+		if victim == Rules.AI and _cat != null and _cat.has_method("flinch"):
+			_cat.call("flinch")
 		await _tick(dmg_t)
 		await _hold(result_hold)
 	if _turret != null:
 		_turret.rest()          # 按角度慢慢松回零位（不是"啪"地弹回去）
 	await _sit(fire_move_t)
+	# 你挨了实弹、镜头刚坐回座位 —— 它哈一声，当嘲讽。
+	# 只在「你真挨了这一发」时哈：空包不哈（没受伤，嘲讽不成立）；
+	# 它自己挨打时也不哈（那一刻它正躺在地上）。你打自己 ⇒ 它照样在看笑话。
+	if live and victim == Rules.PLAYER and _cat != null and _cat.has_method("hiss"):
+		print("[3d] 坐回来了 → 它哈你一声（嘲讽）")
+		_cat.call("hiss")
 	step_finished.emit(&"fire")
 
 
@@ -1112,9 +1142,20 @@ func _player_hit_beat(hp_after: int) -> void:
 ## 时长 = 玩家那一段黑屏的总长 + foe_extra，也就是「它挨的那一下比你多一秒」。
 func _foe_hit_beat(hp_after: int) -> void:
 	_ledger(Rules.AI, hp_after)
-	# 一快一慢的对比：对面是「慢半拍 + 低频余震 + 短暂慢动作」。
+	# 它挨了这一发 → 顺着炮口来向被砸飞。**不 await**：和余震、压灯同时发生，才像被同一下打中。
+	# 把炮口位置递过去：往哪边飞由「炮弹从哪来」决定，不是写死一侧（坦克在它左前 ⇒ 往右后砸）。
+	if _cat != null and _cat.has_method("fall_down"):
+		var from := _turret.muzzle_position() if _turret != null else Vector3.INF
+		_cat.call("fall_down", -1.0, from)
+	# 一快一慢的对比：对面是「先一下脆的 + 慢半拍的低频余震 + 落地那一下慢镜」。
 	if _rig != null:
-		_rig.shake_foe()               ## 不 await：和压灯同时
+		# 命中那一瞬就抖（和玩家挨打同一套 16Hz 短促）—— 少了这一下，命中读作"这屋子在晃"
+		# 而不是"我打中了"。shake_foe() 自己等 foe_shake_delay 才抖，两段不会互相顶掉。
+		_rig.shake_impact()
+		_rig.shake_foe()               ## 不 await：0.16s 后自己起低频余震
+	# 慢镜**挪到砸地那一下**：先让起飞全速演完，再压时间。以前一进来就压，
+	# 把最该快的「头仰 + 起飞」拉慢 2.9 倍，猫在 0.24 秒真实时间里只走了 12cm。
+	await _tick(foe_slowmo_at)
 	if foe_slowmo and anim:
 		Engine.time_scale = foe_slowmo_scale
 		await get_tree().create_timer(foe_slowmo_t, true, false, true).timeout
@@ -1125,7 +1166,16 @@ func _foe_hit_beat(hp_after: int) -> void:
 	var f0: float = _fill.light_energy if _fill != null else 0.0
 	var a0: float = _ambient_env.ambient_light_energy if _ambient_env != null else 0.0
 	await _lerp_lights(s0 * foe_dim, f0 * foe_dim, a0 * foe_dim, foe_dim_t)
-	await _tick(hold)
+	# 致命的那一发（hp_after <= 0）：它就躺在椅子上不动了 —— 整场结束也不起来，
+	# 直到下一局开场（HouseGame._begin_round → cat.stand_up）才被扶起来。
+	# 没死：灯亮回来之前自己爬起来（起身要看得见，所以留出 getup_time 提前起）。
+	var up_t := 0.0
+	if hp_after > 0 and _cat != null and _cat.has_method("get_up"):
+		up_t = clampf(float(_cat.get("getup_time")), 0.1, hold * 0.6)
+	await _tick(maxf(hold - up_t, 0.0))
+	if up_t > 0.0:
+		_cat.call("get_up")
+		await _tick(up_t)
 	await _lerp_lights(s0, f0, a0, foe_dim_t)
 
 

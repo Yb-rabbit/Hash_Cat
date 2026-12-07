@@ -15,6 +15,7 @@
 [ext_resource type="Script" uid="uid://bqmtxxbwpiqnd" path="res://scripts/scene3d/cam_rig.gd" id="13_rig"]
 [ext_resource type="Script" uid="uid://ciqeop7x37frg" path="res://scripts/scene3d/house_contract.gd" id="14_contract"]
 [ext_resource type="Script" uid="uid://unl3n88k3gkx" path="res://scripts/scene3d/reflect_warmup.gd" id="15_reflect"]
+[ext_resource type="Script" uid="uid://b73bbmffojfmu" path="res://scripts/scene3d/cat_actor.gd" id="16_cat"]
 
 [sub_resource type="Environment" id="Environment_81fc6"]
 background_mode = 1
@@ -99,19 +100,19 @@ sign_text = "[ 我已知晓 ]"
 [node name="MainSpot" type="SpotLight3D" parent="Lights" unique_id=1205973437]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 2.355, 0)
 light_color = Color(0.88489354, 0.8697675, 0.85333276, 1)
-light_energy = 6.455
+light_energy = 8.0
 light_indirect_energy = 5.122
 shadow_enabled = true
 shadow_bias = 0.05
 shadow_opacity = 0.85
 shadow_blur = 3.0
-spot_range = 6.0
+spot_range = 15.0
 spot_angle = 74.02
 
 [node name="FillSpot" type="SpotLight3D" parent="Lights" unique_id=1774070998]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 2.5, 1.4)
 light_color = Color(0.36471134, 0.36471146, 0.3647113, 1)
-light_energy = 4.0
+light_energy = 2.5
 spot_range = 4.0
 spot_angle = 51.07
 spot_angle_attenuation = 0.5
@@ -238,6 +239,18 @@ omni_range = 0.45
 
 [node name="Presenter" type="Node" parent="." unique_id=157495070]
 script = ExtResource("6_ph")
+room_energy_default = 4.5
+room_energy_night = 2.3
+pile_hold = 3.4
+yellow_hold = 1.6
+empty_table_hold = 0.9
+fire_dolly_hit = 0.24
+handoff_lean_back = -0.2
+gum_dolly = 0.2
+gum_move_t = 0.7
+gum_roll = 1.3
+flash_energy = 2.0
+flash_fade = 0.06999999999999999
 
 [node name="Entry" type="Node3D" parent="." unique_id=1125039704]
 script = ExtResource("9_entry")
@@ -249,6 +262,11 @@ script = ExtResource("10_cardview")
 chars_per_sec = 14.0
 min_show = 1.6
 enemy_point = Vector3(0.02, 1.1, -0.2)
+
+[node name="Cat" type="Node3D" parent="." unique_id=1930566832]
+script = ExtResource("16_cat")
+flinch_sink = 0.0
+flinch_turn = -14.0
 
 [node name="Game" type="Node" parent="." unique_id=8952436]
 script = ExtResource("12_game")

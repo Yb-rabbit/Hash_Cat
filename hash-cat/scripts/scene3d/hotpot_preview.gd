@@ -72,6 +72,8 @@ var _room_light: SpotLight3D
 var _fill_light: SpotLight3D
 var _washers: Array[SpotLight3D] = []
 var _probe: ReflectionProbe
+## 截图时用的是哪个 --cam= —— "cat" 要在按下快门那一刻重新对准猫（它会动）。
+var _cam_which := ""
 
 ## 步行模式：一个贴着地面的 CharacterBody3D 当脚，相机跟着它走
 var _walking := false
@@ -543,7 +545,7 @@ func _on_anim_finished(_name: String) -> void:
 
 func _hud_text() -> String:
 	var who := "切到步行" if not _walking else "切到飞行"
-	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 玩家  2 对面  3 俯瞰  4 弹药盒  5 运镜起点  6 门口  7 西窗\nF=播放运镜  H=隐藏  P=切换灯光预设（当前 %s）  G=猫哈气  T=猫 idle/hiss 循环  L=猫扫视  K=猫用道具" % [who, _preset]
+	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 玩家  2 对面  3 俯瞰  4 弹药盒  5 运镜起点  6 门口  7 西窗\nF=播放运镜  H=隐藏  P=切换灯光预设（当前 %s）  G=猫哈气  T=猫 idle/hiss 循环  L=猫扫视  K=猫用道具  U=猫倒地  I=猫起身  C=猫嚼口香糖" % [who, _preset]
 
 ## 对面椅子上的猫：.tscn 不动，运行时挂上去。落座 / 缩放 / 播 Idle 全在 cat_actor.gd 里自己干。
 func _spawn_cat() -> void:
@@ -581,6 +583,7 @@ func _apply_cmdline() -> void:
 	var which := ""
 	var shot := ""
 	var delay := 0.35
+	_cam_which = ""
 	## 预设优先：先换预设（会重建灯光），后面的 --energy= 之类临时覆盖才叠得上
 	for pre in args:
 		if pre.begins_with("--preset="):
@@ -624,6 +627,27 @@ func _apply_cmdline() -> void:
 	## --cat=scan：只扫视（截图用，正常玩是按 L）
 	if args.has("--cat=scan") and cat != null:
 		cat.call("debug_scan")
+	## --cat=enter：入场（先站到东墙柜子边 → 站 1.1s 等玩家进门 → 跑 2.1s 进桌底 → 钻出来 → 坐稳）。
+	## 正式场景里这一下由 Entry.intro_started 触发，这里手动等 4 秒再演。
+	if args.has("--cat=enter") and cat != null:
+		cat.call("prepare_entrance")
+		cat.call("play_entrance", 4.0)     # 1.1s 站着 + 2.1s 跑（=3.2s）→ 剩下 0.8s 蜷在桌底
+	## --cat=chew：嚼口香糖（头小幅上下摆，正常玩是按 C）—— 截图取任一相位看低头
+	if args.has("--cat=chew") and cat != null:
+		cat.call("chew")
+	## --cat=hit：受击被砸飞（截图用，正常玩是按 U）。方向按坦克炮口算，跟正式局一致。
+	if args.has("--cat=hit") and cat != null:
+		cat.call("fall_down", -1.0, _tank_muzzle())
+	## --cat=up：先被打飞，0.9 秒后自己爬起来（看「撑起来 → 坐直 → 坐实」那段）
+	if args.has("--cat=up") and cat != null:
+		cat.call("fall_down", -1.0, _tank_muzzle())
+		get_tree().create_timer(0.9).timeout.connect(func() -> void: cat.call("get_up"))
+	## --cat=fear：空包打空的「害怕」——缩一下、抖两下、再慢慢松开
+	if args.has("--cat=fear") and cat != null:
+		get_tree().create_timer(0.5).timeout.connect(func() -> void: cat.call("flinch"))
+	## --dump：把关键家具的世界包围盒打出来（定入场起点 / 跑动路径用），打完就退。
+	if args.has("--dump"):
+		_dump_bounds()
 	match which:
 		"player": _goto_frame(_start_frame)     # 运镜末帧 = Blender 里 K 好的玩家机位
 		"opponent": _goto("CAM_Opponent")
@@ -631,14 +655,89 @@ func _apply_cmdline() -> void:
 		"ammo": _goto("CAM_Ammo")
 		"entry": _goto("CAM_Entry")
 		"window": _goto("CAM_Window")
+		"cat": _look_cat()
+	_cam_which = which
 	if shot != "":
 		_take_shot(shot, delay)
+
+
+## --cam=cat：贴到猫跟前（看开场站位 / 跑动 / 倒地用）。
+## 机位放在猫的东南前方 1.5 m、高 1.05 m，朝它的肚子看 —— 截出来能看清姿势。
+func _look_cat() -> void:
+	if cat == null or cam == null:
+		return
+	_stop_action()
+	_leave_walk()
+	var p := cat.global_position
+	var body := cat.get_node_or_null("VoxelCat") as Node3D   ## 节点在原点、模型才是「脚底那一点」
+	if body != null:
+		p = body.global_position
+	var aim := Vector3(p.x, 0.42, p.z)
+	cam.global_position = aim + Vector3(-1.05, 0.62, 1.05)
+	cam.look_at(aim, Vector3.UP)
+	_sync_look()
+	print("[shot] 猫机位：眼 %s → 看 %s" % [cam.global_position, aim])
+
+## 坦克在世界里的位置（当「炮弹来处」用）。
+## --cat=hit / --cat=up 要按真实来向砸飞，和正式局（presenter 递 HouseTurret.muzzle_position()）一致。
+## 找不到就返回 Vector3.INF —— fall_down 会退回「往它右手边栽」的兜底方向。
+func _tank_muzzle() -> Vector3:
+	var tank := find_child("TANK_Root", true, false) as Node3D
+	return tank.global_position if tank != null else Vector3.INF
+
+## --dump：打一圈关键家具的世界包围盒 —— 定猫的开场起点 / 跑动路径时量坐标用。
+## 只认名字里带这些关键字的网格（BGJ_ = 博古架、TABLE = 桌子、CHAIR = 椅子、SEAT = 坐垫）。
+func _dump_bounds() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var keys := ["BGJ_", "TABLE", "CHAIR", "SEAT", "STOOL", "COUNTER"]
+	var hits := 0
+	for node in room.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var nm := String(mi.name).to_upper()
+		var keep := false
+		for k in keys:
+			if nm.begins_with(k) or nm.contains(k):
+				keep = true
+				break
+		if not keep:
+			continue
+		var box: AABB = mi.global_transform * mi.get_aabb()
+		print("[dump] %-28s pos=%s size=%s  x[%.2f,%.2f] y[%.2f,%.2f] z[%.2f,%.2f]" % [
+			mi.name, box.position, box.size,
+			box.position.x, box.position.x + box.size.x,
+			box.position.y, box.position.y + box.size.y,
+			box.position.z, box.position.z + box.size.z])
+		hits += 1
+	print("[dump] 命中 %d 个网格" % hits)
+	if cat != null:
+		var body := cat.get_node_or_null("VoxelCat") as Node3D
+		print("[dump] cat 节点世界=%s  模型世界=%s" % [
+			cat.global_position, body.global_position if body != null else Vector3.ZERO])
+		if body != null:
+			var cb := AABB()
+			var first := true
+			for n2 in body.find_children("*", "MeshInstance3D", true, false):
+				var m2 := n2 as MeshInstance3D
+				if m2 == null or m2.mesh == null:
+					continue
+				var bb: AABB = m2.global_transform * m2.get_aabb()
+				cb = bb if first else cb.merge(bb)
+				first = false
+			print("[dump] cat 包围盒 pos=%s size=%s" % [cb.position, cb.size])
+	get_tree().quit(0)
+
 
 func _take_shot(path: String, delay: float) -> void:
 	if DisplayServer.get_name() == "headless":
 		push_warning("headless 模式无法截图，跳过：%s" % path)
 		return
 	await get_tree().create_timer(delay).timeout
+	## --cam=cat 是「跟着猫」的：快门按下去之前再对一次，跑动 / 倒地中的姿势才截得到。
+	if _cam_which == "cat":
+		_look_cat()
 	var abs_path := path
 	if not abs_path.is_absolute_path():
 		abs_path = ProjectSettings.globalize_path("res://").path_join(abs_path)
