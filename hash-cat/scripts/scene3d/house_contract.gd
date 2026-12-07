@@ -83,7 +83,7 @@ var _vp: SubViewport = null
 var _sheet_mat: StandardMaterial3D = null
 var _ink_mat: StandardMaterial3D = null
 var _title: Label = null
-var _text: Label = null
+var _text: RichTextLabel = null
 var _hint: Label = null
 var _opt_a: Label = null
 var _opt_b: Label = null
@@ -172,17 +172,16 @@ func _build_ui() -> void:
 	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_vp.add_child(ui)
 
-	_title = _mk_label("Title", int(round(float(title_size) * k)), ink_color)
+	_title = _mk_label("Title", int(round(float(title_size) * k)), Color(RED_WORD_COLOR))
 	_title.position = Vector2(0.0, 44.0 * k)
 	_title.size = Vector2(float(view_size.x), (float(title_size) + 14.0) * k)
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER   ## 公文标题居中
 	ui.add_child(_title)
 
-	_text = _mk_label("Body", int(round(float(body_size) * k)), ink_color)
+	_text = _mk_body("Body", int(round(float(body_size) * k)), ink_color)
 	_text.position = Vector2(28.0 * k, 112.0 * k)
 	_text.size = Vector2(float(view_size.x) - 48.0 * k, float(view_size.y) - 210.0 * k)
-	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_text.add_theme_constant_override("line_spacing", int(round(10.0 * k)))   ## 默认行距太挤
+	_text.add_theme_constant_override("line_separation", int(round(10.0 * k)))   ## 默认行距太挤
 	ui.add_child(_text)
 
 	_opt_a = _mk_label("OptA", int(round(float(body_size) * k)), ink_color)
@@ -207,11 +206,34 @@ func _mk_label(n: String, fs: int, c: Color) -> Label:
 	return l
 
 
+## 正文用 RichTextLabel（Label 不支持局部染色）：开 BBCode，字体 / 字号 / 墨色与原来一致。
+func _mk_body(n: String, fs: int, c: Color) -> RichTextLabel:
+	var l := RichTextLabel.new()
+	l.name = n
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.bbcode_enabled = true
+	l.scroll_active = false          ## 默认是 true：会占掉宽度多折一行 + 冒出滚动条
+	l.fit_content = true             ## 高度跟着字走：盒子比字矮时会把最后一行切掉，这里让它永远装得下
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("normal_font_size", fs)
+	l.add_theme_color_override("default_color", c)
+	return l
+
+
+## 「红色」一词和标题「RED HASH NOTICE」共用的红（比原来的 #ff3b30 更深、更纯、少了橙色感）。
+const RED_WORD_COLOR := "#e60012"
+
+
+## 把正文里的「红色」单独染红，其余保持墨色（改文案不影响这层替换）。
+func _redden(s: String) -> String:
+	return s.replace("红色", "[color=%s]红色[/color]" % RED_WORD_COLOR)
+
+
 func _fill_text() -> void:
 	if _title != null:
 		_title.text = title_text
 	if _text != null:
-		_text.text = body_text
+		_text.text = _redden(body_text)
 	if _hint != null:
 		_hint.text = sign_text
 	if _opt_a != null:
