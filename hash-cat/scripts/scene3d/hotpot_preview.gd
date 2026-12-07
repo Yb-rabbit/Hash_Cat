@@ -543,7 +543,7 @@ func _on_anim_finished(_name: String) -> void:
 
 func _hud_text() -> String:
 	var who := "切到步行" if not _walking else "切到飞行"
-	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 玩家  2 对面  3 俯瞰  4 弹药盒  5 运镜起点  6 门口  7 西窗\nF=播放运镜  H=隐藏  P=切换灯光预设（当前 %s）  G=猫哈气  T=猫 idle/hiss 循环" % [who, _preset]
+	return "右键拖动=转头  WASD=平移  Q/E=升降  Shift=加速  滚轮=变焦  C=%s\n1 玩家  2 对面  3 俯瞰  4 弹药盒  5 运镜起点  6 门口  7 西窗\nF=播放运镜  H=隐藏  P=切换灯光预设（当前 %s）  G=猫哈气  T=猫 idle/hiss 循环  L=猫扫视  K=猫用道具" % [who, _preset]
 
 ## 对面椅子上的猫：.tscn 不动，运行时挂上去。落座 / 缩放 / 播 Idle 全在 cat_actor.gd 里自己干。
 func _spawn_cat() -> void:
@@ -618,6 +618,12 @@ func _apply_cmdline() -> void:
 	## --cat=hiss：让猫直接进循环哈气（截图 / 对位用，正常玩是按 T）
 	if args.has("--cat=hiss") and cat != null:
 		cat.call("toggle_loop_hiss")
+	## --cat=use：走一遍「找 → 定 → 探 → 缩回」（截图用，正常玩是按 K）
+	if args.has("--cat=use") and cat != null:
+		cat.call("debug_use")
+	## --cat=scan：只扫视（截图用，正常玩是按 L）
+	if args.has("--cat=scan") and cat != null:
+		cat.call("debug_scan")
 	match which:
 		"player": _goto_frame(_start_frame)     # 运镜末帧 = Blender 里 K 好的玩家机位
 		"opponent": _goto("CAM_Opponent")

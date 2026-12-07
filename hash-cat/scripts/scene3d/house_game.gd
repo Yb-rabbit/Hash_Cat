@@ -749,12 +749,38 @@ func _ai_turn() -> void:
 		var d: Dictionary = Ai.next_decision(b, match_flow.rng)
 		if str(d.get("action", "")) == "item":
 			var item_id := str(d.get("item", ""))
+			# 猫的身体演出：先"找 → 定 → 探"到它自己要用的那张。
+			# **必须在 use_item 之前取证**：用掉之后这张就从 b.items 和桌上一起没了。
+			# 演出比规则慢，所以先取证再 await，规则调用原地不动。
+			var target := Vector3.ZERO
+			var has_target := false
+			var scan: Array = []
+			if _cat != null and _cards != null:
+				var slot := int(_cards.call("slot_of", 1, item_id))
+				var node: Node3D = _cards.call("card_at", 1, slot)
+				if node != null:
+					target = node.global_position
+					has_target = true
+					# 只扫两眼：它自己那排的最左 / 最右（8 张全扫要 2.7 秒，太长）
+					var row: Array = []
+					for i in 8:
+						var n: Node3D = _cards.call("card_at", 1, i)
+						if n != null:
+							row.append(n.global_position)
+					if row.size() > 1:
+						scan = [row[0], row[row.size() - 1]]
+			if has_target:
+				var beat: Tween = _cat.call("use_beat", scan, target)
+				if beat != null:
+					await beat.finished
 			var used := b.use_item(item_id)
 			if bool(used.get("ok", true)):
 				# 猫用掉一张：走和玩家**同一条路**（收走那一张 + 使用态动画），
 				# 不再 set_hand 全量重建（那样会闪、会双份、还没有 used 过渡）。
 				if _cards != null:
 					_cards.call("sync_hand", 1, b.items[Rules.AI], &"hold")
+				if _cat != null:
+					_cat.call("recoil")          # 咬完缩回（不等它播完）
 				# 回血和玩家同一个演法：低头嚼 → 看计分板 → 数字涨。
 				if item_id == Rules.GUM and _pres != null:
 					await _pres.present_gum(Rules.AI, func() -> void: _sync_hp(true))

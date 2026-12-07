@@ -891,6 +891,19 @@ func card_at(side: int, i: int) -> Node3D:
 	return _slots[side][i] as Node3D
 
 
+## 某一侧「这个 id 在哪一格」（同 id 多张 → 返回**最后**那一格；找不到 → -1）。
+##
+## 为什么是最后一张：_sync_diff 按槽位顺序把 want 的计数一个个抵掉，
+## 真正被 _consume_node 收走的是**计数抵完之后的第一个**，也就是同 id 里的最后一张。
+## 猫要"看向自己将被用掉的那张"，必须按同一规则取 —— 否则它会盯着旁边那张。
+func slot_of(side: int, id: String) -> int:
+	var hit := -1
+	for i in PER_SIDE:
+		if _slot_id(side, i) == id:
+			hit = i
+	return hit
+
+
 ## 中间还散着几张（= 你还没搬完几张）。
 func pending_count() -> int:
 	return _fan.size()
