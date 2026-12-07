@@ -435,6 +435,20 @@ func _run() -> void:
 			"使用态：7 张牌用掉后都停一拍才收走（没停住的：%s）" % [", ".join(stayed)])
 		cv.call("clear_all")
 
+	# ---------------- ⑮ 「桌上那张」该怎么收：耳机 / 黄油 安静退场
+	# 这两件在演出里会**再出现一次同一个物体**（耳机贴镜 / 黄油糊分数）。
+	# 桌上那张再冲大 1.45× 就成了同一个东西「一小一大」（玩家原话），所以走 &"quiet"；
+	# 其余五张照旧 &"hold"（上面 ⑭ 刚验过它们都停一拍）。
+	var quiet_ids := [Rules.HEADPHONES, Rules.BUTTER]
+	var layout_bad: Array[String] = []
+	for one in ["tissue", "gum", "butter", "gloves", "red_cross", "sausage", "headphones"]:
+		var want := &"quiet" if quiet_ids.has(one) else &"hold"
+		if str(game.call("_consume_layout", one)) != str(want):
+			layout_bad.append("%s→%s(应 %s)" % [one, game.call("_consume_layout", one), want])
+	_check(layout_bad.is_empty(),
+		"用牌收场：耳机 / 黄油走 quiet（不冲大），其余五张照旧 hold（不对的：%s）"
+			% [", ".join(layout_bad)])
+
 	_finish()
 
 

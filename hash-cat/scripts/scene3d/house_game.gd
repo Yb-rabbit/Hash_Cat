@@ -48,6 +48,12 @@ class_name HouseGame
 
 var match_flow: MatchFlow = null
 
+## 演出层会**再演一遍"这件东西本身"**的道具 —— 牌桌上那张就别再冲大一次。
+## 耳机：镜头前会贴一只（present_headphones → _phones_closeup）
+## 黄油：计分板上会糊一片（present_butter → place_butter）
+## 不这么分开的话，同一个物体会在同一时刻出现两个尺度 —— 玩家原话："耳机一小一大"。
+const QUIET_CONSUME := [Rules.HEADPHONES, Rules.BUTTER]
+
 var _entry: Node = null
 var _pres: HousePresenter = null
 var _cards: Node = null
@@ -301,11 +307,22 @@ func _begin_round(replay := false) -> void:
 		rounds_started += 1
 		_deal()
 		return
+	# 最后一局（cable_cut_at() > 0 = 经典第 3 局）先交代两句再发牌：
+	#   ① 「最后两分，你最好别那么倒霉」—— 局号 / 血量演完、镜头正对着板子时说；
+	#   ② 「这么多道具，不使用的话，栈堆可是会溢出的」—— 装填演完、灯排落位后再说。
+	# 必须**一前一后**：字幕条只有一条，两句同时进就互相顶掉。
+	# 用 cable_cut_at() 而不是 round_index == 3：换模式 / 被救回来重打都不会误触，
+	# 而 say_once 保证整场只说一次。
+	var final_round := b.cable_cut_at() > 0
 	if _pres != null:
 		await _pres.present_round_start(match_flow.round_index, match_flow.hp_max())
 	# 局号**不念**：计分机中间那个数字就是局号，再念一遍纯噪音。
 	# （present_round_start 已经把「-」→ 局号 → 血量 → 收回 演完了，画面自己说清楚。）
+	if final_round:
+		await _say_once_wait(&"last_two")
 	await _play_load(false, true)
+	if final_round:
+		await _say_once_wait(&"stack")
 	rounds_started += 1
 	_deal()
 
@@ -324,6 +341,9 @@ func _play_load(short := false, from_board := false) -> void:
 		await get_tree().process_frame
 		return
 	var info := b.stage_info()
+	# 重装即解围：Battle._load() 里 skip_next 已经清零了，画面上的黄油要跟着化掉 ——
+	# 否则"其实已经没被围"和"分数上还糊着一片"两件事同时成立。
+	_pres.sync_butter(b)
 	var t0 := _clock
 	var total := int(info.get("total", 0))
 	var fresh := int(info.get("fresh", 0))
@@ -636,6 +656,20 @@ func _after_shot(res: Dictionary) -> void:
 	var b := _battle()
 	if b == null:
 		return
+	var gen := _gen
+	# 黄油把谁的回合整个抹掉：规则层在 _begin_turn 里就把 skip_next 消费掉了，可那时还在
+	# request_shoot() 内部 —— 紧跟其后的是开枪结果和 AI 的 tell，玩家一帧都看不到
+	# （2D 那边黄油原先就是这么被静音的）。所以「抖两下化掉 + 补一句话」的播报权收到这里，
+	# 而且必须抢在下面任何一次 _sync_hp / _present_turn 之前：那两条会调 sync_butter
+	# 静默收走，抢在前面才演得到"化掉"那一下。
+	for raw in res.get("skipped", []):
+		var side := int(raw)
+		if _pres != null:
+			await _pres.present_butter_melt(side)
+		if gen != _gen:
+			return
+		if _hud != null:
+			_hud.say_text("%s被黄油围住，这一回合没了。" % Rules.side_name(side))
 	if b.state == Rules.State.ROUND_OVER:
 		_round_over()
 		return
@@ -679,6 +713,16 @@ func _sync_hp(pop := false) -> void:
 			_board.pop_hp(side)
 		else:
 			_board.roll_hp(side, want, 0.25)
+	# 黄油的存亡也顺手对齐一次（规则说了算：skip_next 为假 = 围困已消费 / 重装解围）。
+	# 这里只做静默收走；"看见它化掉"那一下走 present_butter_melt（_after_shot 里）。
+	if _pres != null:
+		_pres.sync_butter(b)
+
+
+## 这张牌用掉时，桌上那张该怎么收：&"quiet" = 不演使用态（见 QUIET_CONSUME），
+## 其余一律 &"hold"（原地冲大一次再缩没 —— 所有牌的默认动作语言）。
+func _consume_layout(id: String) -> StringName:
+	return &"quiet" if QUIET_CONSUME.has(id) else &"hold"
 
 
 ## 你把一张牌摆上了桌 —— **不是**用掉它（摆牌只是把它从中间搬到自己的格子里）。
@@ -715,19 +759,20 @@ func _on_card_clicked(slot: int, id: String) -> void:
 		return
 	print("[3d] 用牌：%s" % id)
 	_hud.call("flash_item", id)   ## 底部亮 1.8 秒：告诉你它生效了
-	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], &"hold")
+	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], _consume_layout(id))
 	# 演什么由「这张牌给了你什么」决定，不是由「它改不改血」决定：
-	#   口香糖 → 改血，数字必须在你看得见的时候涨（present_gum）
+	#   口香糖 → 改血，数字必须在你看得见的时候涨（present_gum）；
+	#            第 3 局断缆后回不上血，数字改成跳一个「?」再落回原数
 	#   手套   → 私知：当前这一发（present_gloves，灯排上聚焦闪一颗）
 	#   耳机   → 私知：任意一发（present_headphones，同一套语言，灯用规则层挑的那颗）
 	#   香肠   → 翻牌：原本知道过才给新色，不知道只给中性闪（present_sausage）
 	#   大红叉 → 弹掉这一发：**公开动作**（盒子退出 + 灯排亮真色再灭，present_red_cross）
-	#   其余   → 既不碰血也不给私知，走 _sync_hp(false) 的兜底
-	#            （diff 全跳过 = 一个字节都不写）。现在只剩纸巾 / 黄油：
-	#            **这两件规则已生效、画面上还没说**（见 AGENTS.md 待办）。
+	#   黄油   → 糊在**对方**的分数上，一直留到它那一回合真被跳过（present_butter）
+	#   纸巾   → 只加下一枪的伤害，没有"此刻"可演 —— 唯一走纯兜底的那张
 	if id == Rules.GUM and _pres != null:
 		_busy = true                     # 演出这两三秒不许再点牌
-		await _pres.present_gum(Rules.PLAYER, func() -> void: _sync_hp(true))
+		await _pres.present_gum(Rules.PLAYER, func() -> void: _sync_hp(true),
+			bool(res.get("healed", true)))
 		_busy = false                    # 演完立刻放开（gen 变了也要放，不然牌再也点不动）
 		if gen != _gen:
 			return
@@ -781,6 +826,16 @@ func _on_card_clicked(slot: int, id: String) -> void:
 				return
 		else:
 			_sync_hp(false)
+	elif id == Rules.BUTTER and _pres != null:
+		# 规则层已经把 skip_next[对面] 挂上了；演出只负责让你**看见它糊在哪儿**。
+		# 什么时候收掉不在这里判断：_sync_hp → sync_butter 按规则同步
+		#（重装解围 / 真的跳过它那一回合 / 换局，都会自己化掉）。
+		_busy = true
+		await _pres.present_butter(Rules.AI)
+		_busy = false
+		if gen != _gen:
+			return
+		_sync_hp(false)
 	else:
 		_sync_hp(false)
 		if gen != _gen:
@@ -880,12 +935,13 @@ func _ai_turn() -> void:
 				# 猫用掉一张：走和玩家**同一条路**（收走那一张 + 使用态动画），
 				# 不再 set_hand 全量重建（那样会闪、会双份、还没有 used 过渡）。
 				if _cards != null:
-					_cards.call("sync_hand", 1, b.items[Rules.AI], &"hold")
+					_cards.call("sync_hand", 1, b.items[Rules.AI], _consume_layout(item_id))
 				if _cat != null:
 					_cat.call("recoil")          # 咬完缩回（不等它播完）
 				# 回血和玩家同一个演法：低头嚼 → 看计分板 → 数字涨。
 				if item_id == Rules.GUM and _pres != null:
-					await _pres.present_gum(Rules.AI, func() -> void: _sync_hp(true))
+					await _pres.present_gum(Rules.AI, func() -> void: _sync_hp(true),
+						bool(used.get("healed", true)))
 					if gen != _gen:
 						return
 				elif item_id == Rules.RED_CROSS and _pres != null \
@@ -895,6 +951,13 @@ func _ai_turn() -> void:
 					await _pres.present_red_cross(Rules.AI, int(used.get("suit", -1)))
 					if gen != _gen:
 						return
+				elif item_id == Rules.BUTTER and _pres != null:
+					# 它把黄油抹在**你的**分数上：同一个机位、同一片模型，只是换了贴谁。
+					# 别人糊你一脸 —— 你得看见它糊在哪儿，不然只知道自己"少了一个回合"。
+					await _pres.present_butter(Rules.PLAYER)
+					if gen != _gen:
+						return
+					_sync_hp(false)
 				else:
 					if b.is_private_item(item_id) and _pres != null:
 						# 对面用私知：**镜头一动不动**，只让那排灯整排"故障"一下
@@ -942,6 +1005,9 @@ func _round_over() -> void:
 		return
 	_busy = true
 	_set_idle(false)
+	# 这一局收摊：黄油痕迹不许带进下一幕（结算 / 换局 / 被救回来都一样）
+	if _pres != null:
+		_pres.sync_butter(b, true)
 	if _hud != null:
 		_hud.set_tank_hint(false)
 	var player_won: bool = int(b.hp[Rules.AI]) <= 0

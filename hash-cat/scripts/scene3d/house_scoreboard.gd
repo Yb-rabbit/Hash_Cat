@@ -102,6 +102,12 @@ const ROUND_EMPTY := "-"
 ## 敲一下用多久（秒）。
 @export_range(0.1, 1.5, 0.01) var pulse_t := 0.34
 
+@export_group("「?」那一跳（断缆后嚼了口香糖）")
+## 换上的字。**用半角**：全角「？」在某些字体里会掉字形变成一个方块。
+@export var unknown_char := "?"
+## 那一跳的颜色（红）：玩家一眼就知道"出了事，但没回血"。
+@export var unknown_color := Color(1.0, 0.34, 0.28, 1.0)
+
 var _lamps: Array[MeshInstance3D] = []
 var _lamp_mats: Array[StandardMaterial3D] = []
 var _lamp_state: Array[int] = []
@@ -463,6 +469,48 @@ func set_hp(side: int, hp: int) -> void:
 	lb.scale = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
 	lb.text = str(_hp[idx])
 	lb.visible = true
+
+
+## 某一侧血量数字那个 Label3D（黄油要糊到它脸上；挂在它下面 = 天然跟着门板朝向走）。
+func hp_label(side: int) -> Label3D:
+	var idx := 0 if side == Rules.PLAYER else 1
+	if idx >= _labels.size():
+		return null
+	return _labels[idx]
+
+
+## 数字先跳「?」再落回真实血量 —— 「这张牌确实动了，但没结果」。
+##
+## 用在：第 3 局断缆之后嚼口香糖。规则上牌被吃掉、动作也做完了，血却一点没涨；
+## 如果数字干脆不动，玩家只会以为牌没用（2D 时代就是这样，一堆人以为卡住了）。
+## 所以先把数字换成问号（半角，不会形变），再落回原数 —— 落差本身就是那句话。
+##
+## 值**立刻**落到 hp_after（真相）：中途被打断（换局 / 代际号变了）也不会留一个错数。
+func hp_unknown(side: int, hp_after: int, hold := 0.55) -> void:
+	var idx := 0 if side == Rules.PLAYER else 1
+	_hp[idx] = maxi(0, hp_after)
+	_hp_ready[idx] = true
+	if idx >= _labels.size():
+		return
+	_kill_label_tw(idx)
+	var lb: Label3D = _labels[idx]
+	var rest: Vector3 = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
+	var lit := bool(_label_turn_on[idx]) if idx < _label_turn_on.size() else true
+	lb.visible = true
+	lb.scale = rest
+	lb.text = unknown_char
+	lb.modulate = unknown_color
+	if not is_inside_tree():
+		lb.text = str(_hp[idx])
+		lb.modulate = _turn_label_color(lit)
+		return
+	var tw := create_tween()
+	tw.tween_property(lb, "scale", rest * 1.6, 0.06) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(hold)
+	tw.tween_callback(func() -> void: lb.text = str(_hp[idx]))
+	tw.parallel().tween_property(lb, "modulate", _turn_label_color(lit), 0.18)
+	_label_tw[idx] = tw
 
 
 ## 血量**滚**到 to（整数递增）：开局 0 → X 用这个，别让数字"啪"地跳一下。

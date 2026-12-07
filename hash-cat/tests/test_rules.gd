@@ -296,7 +296,7 @@ func _test_run_rules() -> void:
 # ---------------------------------------------------------------- 断缆（sudden death）
 
 func _test_sudden_death() -> void:
-	print("[断缆：第 3 局褪色电量 → 回血失效 + 一发致命]")
+	print("[断缆：第 3 局褪色电量 → 回血失效，伤害照常 1 点（不再一击必杀）]")
 	var classic := RunRules.classic()
 	classic.begin_run(rng)
 	_check(classic.cable_cut_at(1) == 0 and classic.cable_cut_at(2) == 0, "经典前两局没有缆线")
@@ -321,28 +321,29 @@ func _test_sudden_death() -> void:
 	b.hp = [2, 6]
 	_check(b.in_sudden_death(Rules.PLAYER), "掉到 2/6 = 只剩褪色电量，已断缆")
 	var gum := b.item_usable(Rules.PLAYER, Rules.GUM)
-	_check(not gum.ok and str(gum.reason).find("缆线已断") >= 0, "断缆后口香糖被闸掉，理由写明缆线已断")
+	_check(gum.ok, "断缆后口香糖**仍可点**：能吃，只是回不上血")
 	var used := b.use_item(Rules.GUM)
-	_check(not used.ok and b.items[Rules.PLAYER].has(Rules.GUM) and int(b.hp[Rules.PLAYER]) == 2,
-		"硬用也不生效：牌还在手里，生命不动")
+	_check(used.ok and not bool(used.get("healed", true)),
+		"断缆后嚼下去：成功，但 healed = false（演出层据此跳「?」）")
+	_check(not b.items[Rules.PLAYER].has(Rules.GUM), "牌照样被吃掉（不是卡在手里）")
+	_check(int(b.hp[Rules.PLAYER]) == 2, "血一点没涨")
 
-	# 断缆后一发过期直接致命（自射 / 射对面都一样）
+	# 断缆后**不再一击必杀**：伤害照常 1 点（第 3 局双方都是 6 点血，一发一发打）
 	b = _classic_battle(3)
 	_pin(b, [1, 0, 0, 0])
 	b.hp = [2, 6]
 	var res := b.request_shoot(Rules.Target.SELF)
-	_check(int(b.hp[Rules.PLAYER]) == 0, "断缆后自射过期：2 点血一把打空")
-	_check(int(res.get("damage", 0)) == 2 and bool(res.get("lethal", false)),
-		"致命那一发上报 damage = 剩余血量、lethal = true")
-	_check(bool(res.get("round_over", false)) and int(res.result.winner) == Rules.AI,
-		"断缆后被打死：本局立刻结束，判负")
+	_check(int(b.hp[Rules.PLAYER]) == 1, "断缆后自射过期：只掉 1 点（2 → 1）")
+	_check(int(res.get("damage", 0)) == Rules.DAMAGE, "伤害上报 Rules.DAMAGE，不是「剩下的全部」")
+	_check(not res.has("lethal") and not bool(res.get("round_over", false)),
+		"不再有 lethal，本局也不结束")
 
 	b = _classic_battle(3)
 	_pin(b, [1, 0, 0, 0])
 	b.hp = [6, 2]
 	res = b.request_shoot(Rules.Target.ENEMY)
-	_check(int(b.hp[Rules.AI]) == 0 and bool(res.get("round_over", false)), "断缆后射对面：同样一发致命")
-	_check(int(res.result.winner) == Rules.PLAYER, "对面断缆被打死：本局判胜")
+	_check(int(b.hp[Rules.AI]) == 1 and not bool(res.get("round_over", false)),
+		"断缆后射对面：同样只掉 1 点（6 → 1 之前先掉到 1）")
 
 	b = _classic_battle(3)
 	_pin(b, [0, 1, 0, 0])
@@ -351,7 +352,7 @@ func _test_sudden_death() -> void:
 	_check(int(b.hp[Rules.PLAYER]) == 2 and not bool(res.get("round_over", false)),
 		"断缆后打自己一发新鲜：不掉血，也不结束")
 
-	# 剪线那一刻：只播一次，且进流水
+	# 剪线那一刻：只播一次，且进流水（说的是「回血失效」，不是「致命」）
 	var log_lines: Array = []
 	b = _classic_battle(3)
 	b.logged.connect(func(t: String) -> void: log_lines.append(t))
@@ -362,9 +363,9 @@ func _test_sudden_death() -> void:
 	_check(_count_with(log_lines, "褪色电量") == 1, "断缆那一刻流水只记一条")
 	b.current = Rules.PLAYER
 	b.state = Rules.State.ACTION_SELECT
-	b.request_shoot(Rules.Target.SELF)          ## 断缆后再挨一发：致命，但不该再宣布一次「剪线」
-	_check(_count_with(log_lines, "褪色电量") == 1 and _count_with(log_lines, "· 断缆致命") == 1,
-		"致命那一发只写「断缆致命」，不重复宣布剪线")
+	b.request_shoot(Rules.Target.SELF)
+	_check(_count_with(log_lines, "褪色电量") == 1, "之后每一发都不再重复宣布剪线")
+	_check(_count_with(log_lines, "致命") == 0, "流水里不再出现「致命」（一击必杀已废弃）")
 
 	# 规则不许泄漏到第 2 局和无尽
 	var r2 := _classic_battle(2)

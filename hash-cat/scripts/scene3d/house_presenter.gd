@@ -184,15 +184,14 @@ signal step_finished(id: StringName)
 @export var gum_dolly := 0.10
 ## 低头 / 回座位用多久。
 @export var gum_move_t := 0.40
-## 咀嚼时的**位移**（米）。必须 > 0：CamRig.shake() 里 amp <= 0 会直接早退，
-## 而「歪头」是挂在同一条震屏层上的 —— amp 给 0 就一点歪都没有。
-## 给 0.004 这个量级：位置几乎看不出来，读到的只有「头在歪」。
-@export var gum_shake_amp := 0.004
-## 咀嚼时歪多少度（正负来回，正弦衰减 → 五六下之后自己停）。
-@export var gum_roll := 2.8
-## 咀嚼频率（次/秒）。5.5 ≈ 一秒五下，比心跳快一点，像在嚼。
-@export var gum_hz := 5.5
-## 嚼多久（秒）。
+## 嚼的时候**上下点多少度**（正数 = 先低头再抬头的点头，只有俯仰一根轴）。
+##
+## 以前这一下是「震屏 + 滚转 2.8°」：绕视轴一转，玩家读到的是"镜子歪了 / 看得头晕"，
+## 而不是"在嚼东西"。3D 里嚼只能由俯仰说（猫的 chew() 也是俯仰），所以统一成点头。
+@export_range(0.0, 10.0, 0.1) var gum_bob_deg := 2.5
+## 嚼几下（整周期数）。半整数也回到 0（sin(TAU × 2.5) = 0），收尾不会停在歪着。
+@export_range(1.0, 8.0, 0.1) var gum_bob_cycles := 2.5
+## 嚼多久（秒）。点头频率由「几下 / 这么久」算出来，改一个不用改另一个。
 @export var gum_shake_t := 0.85
 ## 看着计分板停多久 —— 数字就在这一拍涨上去。
 @export var gum_count_hold := 0.9
@@ -221,12 +220,33 @@ signal step_finished(id: StringName)
 @export_group("耳机：道具贴镜")
 ## 耳机贴在镜头前多远（米，负数 = 眼前）。
 @export_range(0.12, 0.60, 0.01) var phones_near := 0.26
+## 贴镜时这只模型再乘多少（1 = 原尺寸）。0.26 米已经贴脸了，嫌占满屏就压下来。
+@export_range(0.3, 2.0, 0.01) var phones_scale := 1.0
 ## 从镜头下方贴进来到位用多久（秒）。
 @export_range(0.05, 1.50, 0.01) var phones_in := 0.30
 ## 贴在脸前停多久 —— 「戴上了」这一拍。
 @export_range(0.10, 3.00, 0.01) var phones_hold := 0.55
 ## 撤走用多久（秒）。
 @export_range(0.05, 1.50, 0.01) var phones_out := 0.25
+
+
+@export_group("黄油（抹在分数上，一直留到那一次围困被消费）")
+## 糊痕最长边多大（米）。血量数字本身只有 ~0.07 米高 —— 0.12 是"糊住下半截、上半截还认得出来"：
+## 盖死整个数字会让玩家读不到对面血量（那是公开信息，不该被一次演出吃掉）。
+@export_range(0.05, 0.60, 0.01) var butter_size := 0.12
+## 沿门板法线往前推多少米（≥0.01，免得和门板打架闪烁）。
+@export_range(0.0, 0.10, 0.001) var butter_forward := 0.02
+## 在数字上再偏一点（米）—— 偏一下才像"抹上去的"，而且给数字留半截。
+@export var butter_offset := Vector3(0.014, -0.026, 0.0)
+## 走到板子前先停多久（和手套的 gloves_in 同一个作用：让眼睛先认机器）。
+@export_range(0.0, 2.0, 0.01) var butter_in := 0.25
+## 糊上之后停多久让你看清（走 _tick，不是可跳过的 _hold）。
+@export_range(0.2, 4.0, 0.05) var butter_hold := 0.80
+## butter_used.glb 的朝向修正（实机抓图确认一次就定下来，以后不用再动）。
+@export var butter_pitch_deg := -90.0
+@export var butter_yaw_deg := 0.0
+## 抹开的那一下歪多少度（绕门板法线）—— 一点点就够，太多会转出板面。
+@export var butter_roll_deg := -9.0
 
 
 @export_group("对面用私知：灯排故障")
@@ -323,6 +343,8 @@ var _flash_light: OmniLight3D = null
 var _shuffle: AudioStreamPlayer = null
 ## 对面那只猫（House Game 也用同一个节点；这里只做「倒地 / 哈气」两个动作）。
 var _cat: Node3D = null
+var _butter: Array = [null, null]        ## 黄油糊痕：每侧一片（挂在血量数字下面，见 place_butter）
+var _butter_melts := 0                   ## "化掉"被叫过几次（测试用，不做任何判断）
 var _skip := false
 var _holding := false
 var _light_blend := 0.0
@@ -884,36 +906,175 @@ func present_handoff(side: int) -> void:
 func _seat_point(side: int) -> Vector3:
 	return _aim_point_for(side)
 
-## 口香糖：低头看牌 → 歪着头嚼几下 → 抬头看计分板 → 数字涨上去。
+## 口香糖：低头看牌 → 上下嚼几下 → 抬头看计分板 → 数字涨上去（或者跳个「?」）。
 ##
-## 对齐 2D 那只「歪头抖」（battle_ui 里 GUM 的 -6 → 5 → -2 → 0，绕猫头中心）。
-## 3D 这边**两件事同时做**：
-##   · 镜头滚转（震屏层 CamRig.shake 的第 4 个参数，gum_roll）—— 读作「头一歪一歪地」
+## 对齐 2D 那一套「确实动了」的语言，但**只保留一根轴**：
+##   · 镜头俯仰点头（CamRig.nod，gum_bob_deg × gum_bob_cycles）
 ##   · 猫自己的头小幅上下摆（cat_actor.chew()）—— 这一下才有主体：猫在嚼，不是镜头在晃
 ## 猫那边走的是**叠加层**（_chew_deg 只往瞄准角度上做加法），所以 AI 用它时
 ## 「use_beat 探完 → recoil 缩回」和「点头」能同时跑，谁也不把谁拉回零点。
 ##
 ## on_count 在**镜头切到计分板、停稳之后**才回调 —— 数字必须是在你看着它的时候涨的，
 ## 不能趁低头偷偷改（和 _player_hit_beat 同一个规矩）。
-func present_gum(side: int, on_count: Callable = Callable()) -> void:
+##
+## healed = false（只在第 3 局断缆之后出现）：牌确实吃掉了、动作也做完了，但一点血都不涨。
+## 这时数字先跳一个红色的「?」再落回原数 —— 什么都不发生的话，玩家只会以为牌卡住了。
+func present_gum(side: int, on_count: Callable = Callable(), healed := true) -> void:
 	step_started.emit(&"gum")
-	print("[3d] %s 嚼口香糖：低头 → 嚼 → 看计分板" % Rules.side_name(side))
+	print("[3d] %s 嚼口香糖：低头 → 嚼 → 看计分板%s" % [
+		Rules.side_name(side), "" if healed else "（缆线已断，回不上血）",
+	])
 	# 1. 低头：牌在桌上，先看它
 	await _look(0.0, gum_dolly, 0.0, gum_pitch, gum_move_t)
-	# 2. 咀嚼：正弦衰减的歪头（自己会停，不用手动复位）+ 猫跟着点头
-	if _rig != null:
-		_rig.shake(gum_shake_amp, gum_hz, gum_shake_t, gum_roll)
+	# 2. 咀嚼：镜头上下点头（只有俯仰）+ 猫跟着点头。
+	#    频率 = 几下 / 这么久，改任何一个都不用改另一个。
+	if _rig != null and gum_bob_deg > 0.0 and gum_bob_cycles > 0.0 and gum_shake_t > 0.0:
+		_rig.nod(gum_bob_deg, gum_bob_cycles / gum_shake_t, gum_shake_t)
 	if _cat != null and _cat.has_method("chew"):
-		_cat.call("chew", gum_shake_t + 0.15)        # 比震屏长一点点，收尾更顺
+		_cat.call("chew", gum_shake_t + 0.15)        # 比镜头长一点点，收尾更顺
 	await _tick(gum_shake_t)
-	# 3. 抬头看计分板（你手摆的 count 机位）—— 数字在这一拍才涨
+	# 3. 抬头看计分板（你手摆的 count 机位）—— 数字在这一拍才动
 	if _dir != null:
 		await _dir.play(&"count")
 	_cue(on_count)
-	await _tick(gum_count_hold)
+	if not healed and _board != null:
+		# 断缆了：牌确实吃了，血一点没涨。数字先跳「?」再落回原数 —— 两件事都必须
+		# 发生在你正看着板子的时候，所以这一拍比平时长一点（hold + 抖进 / 落回）。
+		_board.hp_unknown(side, _board.hp_of(side), gum_count_hold)
+		await _tick(gum_count_hold + 0.30)
+	else:
+		await _tick(gum_count_hold)
 	# 4. 回座位（连续移动，不切 —— 和 present_fire 收尾一个路子）
 	await _sit(gum_move_t)
 	step_finished.emit(&"gum")
+
+
+## 黄油：糊在**被跳过那一方**的分数上，然后**一直留着**，直到那一次围困真的被消费掉。
+##
+## 为什么糊在计分板、而不是别处：
+##   · 3D 里你低头看不见自己，也没有"耳朵"可以贴（2D 贴的是耳朵上的小图标）；
+##   · 计分板是全场双方**共用的一张脸** —— "分数被糊住"是唯一一眼能读出来的位置；
+##   · 而且它正好就长在「谁的回合被抹掉」这件事上：被围的那一方，数字上盖着一片黄油。
+##
+## 物件只有一片（butter_used.glb = 抹开的那一片），手牌桌上那张走 &"quiet" 安静退场
+## （house_game.QUIET_CONSUME）—— 同一个物体绝不在同一时刻出现两个尺度。
+##
+## 生命周期不在这里判断：交给 sync_butter() 按 battle.skip_next 同步（规则说了算）。
+func present_butter(skipped: int) -> void:
+	step_started.emit(&"butter")
+	print("[3d] 黄油：糊在%s的分数上（那一侧整个回合被围住）" % Rules.side_name(skipped))
+	# ① 抬头看计分板 —— 和手套同一套镜头语言（一个 count 机位，用完就回）
+	if _dir != null and _dir.has_shot(&"count"):
+		await _dir.play(&"count")
+	await _tick(butter_in)
+	# ② 糊上去
+	var node := place_butter(skipped)
+	if node != null:
+		node.scale = node.scale * 0.15
+		var full: Vector3 = node.scale * (1.0 / 0.15)
+		var tw := create_tween()
+		tw.tween_property(node, "scale", full, 0.16) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	# ③ 停住让你看清（走 _tick，不是 _hold：这是"它被围住了"的宣告，不是可跳过的过场）
+	await _tick(butter_hold)
+	if _dir != null and _dir.has_shot(&"player"):
+		await _dir.play(&"player")
+	await _tick(0.2)
+	step_finished.emit(&"butter")
+
+
+## 把一片"抹开的黄油"贴到某一侧的血量数字上（运行时造节点，不改场景）。
+##
+## 挂在数字 Label3D 下面：父节点已经是门板坐标系（朝 +Z），所以不用自己算朝向；
+## 数字被 pop_hp 砸一下的时候，糊痕会**跟着一起动**——"糊在分数上"的物理感。
+## 返回 null 表示这局没有可贴的位置（headless / 板子没解析出来），调用方保持原行为。
+func place_butter(side: int) -> Node3D:
+	if _board == null:
+		return null
+	var lb: Label3D = _board.hp_label(side)
+	if lb == null:
+		return null
+	_drop_butter(side)                       ## 重糊：旧的那片先走
+	var node := HouseItems.make_used_visual(Rules.BUTTER)
+	if node == null:
+		return null
+	node.name = "ButterSplat"
+	lb.add_child(node)
+	# glb 原始尺寸彼此不等（实测 0.10~0.19 差 1.5~2.9 倍），所以按 aabb 归一化到 butter_size。
+	# aabb_of 只在 root 局部空间合并、不含 root.scale，可以当分母。
+	var box := HouseItems.aabb_of(node)
+	var longest := maxf(maxf(box.size.x, box.size.y), maxf(box.size.z, 0.0001))
+	var k := butter_size / longest if butter_size > 0.0 else 1.0
+	node.scale = Vector3.ONE * k
+	node.position = butter_offset + Vector3(0.0, 0.0, butter_forward)
+	node.rotation_degrees = Vector3(butter_pitch_deg, butter_yaw_deg, butter_roll_deg)
+	_butter[side] = node
+	return node
+
+
+## 化掉：围困被消费的那一刻演 —— 抖两下（它确实"动过"）→ 胀一下 → 缩没。
+## 不碰材质透明度（glb 的材质不一定开了 alpha），只用**尺寸**说"化开了"。
+func present_butter_melt(side: int) -> void:
+	var node: Node3D = null
+	if side >= 0 and side < _butter.size():
+		node = _butter[side]
+		_butter[side] = null
+	if node == null or not is_instance_valid(node):
+		_butter_melts += 1               ## 没糊过也记一笔：测试要能验"真的被叫过"
+		await _tick(0.01)
+		return
+	if not anim:
+		node.queue_free()
+		await _tick(0.01)
+		return
+	var full: Vector3 = node.scale
+	var tw := create_tween()
+	tw.tween_property(node, "rotation_degrees:z", 9.0, 0.09)
+	tw.tween_property(node, "rotation_degrees:z", -7.0, 0.09)
+	tw.tween_property(node, "rotation_degrees:z", 0.0, 0.08)
+	tw.parallel().tween_property(node, "scale", full * 1.18, 0.26)
+	tw.tween_property(node, "scale", Vector3.ZERO, 0.16)
+	await tw.finished
+	if is_instance_valid(node):
+		node.queue_free()
+	_butter_melts += 1
+
+
+## 黄油的存亡由**规则**说了算（对应 2D 的 battle_ui._sync_butter）：
+##   battle.skip_next[side] 为真 → 这一侧还被围着，痕迹留着；
+##   false → 围困已被消费（它那一回合跳完了）或重装解围 → 收走。
+## force = true 时无条件清（换局 / 局终：拿不着戏也要先收拾干净）。
+##
+## 这里只做**静默**收走；「看见它化掉」那一下由 present_butter_melt 负责（house_game 在
+## 规则层报告 res.skipped 的那一拍调它，抢在本函数之前）。
+func sync_butter(battle, force := false) -> void:
+	for side in 2:
+		if not force and battle != null and bool(battle.skip_next[side]):
+			continue
+		_drop_butter(side)
+
+
+## 现在有一片黄油糊在哪一侧（-1 = 没有）。给测试 / 调试读。
+func butter_side() -> int:
+	for side in _butter.size():
+		var node = _butter[side]
+		if node != null and is_instance_valid(node):
+			return side
+	return -1
+
+
+## "化掉"被叫过几次（含"本来就没糊"的空跑）。给测试读，不参与任何判断。
+func butter_melt_count() -> int:
+	return _butter_melts
+
+
+func _drop_butter(side: int) -> void:
+	if side < 0 or side >= _butter.size():
+		return
+	var node = _butter[side]
+	_butter[side] = null
+	if node != null and is_instance_valid(node):
+		node.queue_free()
 
 
 ## 手套：**探身去看计分机，把「当前这一发」那颗灯点亮** —— 这就是 2D 的 pulse_dots。
@@ -1015,6 +1176,8 @@ func _phones_closeup() -> void:
 		return
 	node.name = "PhonesCloseup"
 	_rig.add_child(node)
+	if phones_scale > 0.0 and not is_equal_approx(phones_scale, 1.0):
+		node.scale = node.scale * phones_scale
 	var near := Vector3(0.0, -0.05, -phones_near)     ## 终：贴在眼前
 	if not anim:
 		node.position = near

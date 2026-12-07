@@ -38,6 +38,7 @@ const STAGES: Array[StringName] = [
 	&"revive",       ## 16 被救回来：黑屏 → 醒 → 血量 0→X
 	&"over",         ## 17 结算幕 + "再来一场"按钮
 	&"red_cross",    ## 18 大红叉：盒子开缝退出这一发（灯排亮真色 → 熄灭）
+	&"butter",       ## 19 黄油：糊在被跳过那一方的分数上，直到围困被消费才化掉
 ]
 
 var fails := 0
@@ -213,6 +214,7 @@ func _run_stage(name: String) -> void:
 		"revive": await _stage_revive()
 		"over": await _stage_over()
 		"red_cross": await _stage_red_cross()
+		"butter": await _stage_butter()
 		_: _check(false, "未知阶段：%s" % name)
 
 
@@ -818,6 +820,97 @@ func _stage_gum() -> void:
 	_check(hp_when[0] == 2 and int(_board.hp_of(Rules.PLAYER)) == 2,
 		"gum：回调那一刻板子已经改好（掉过一格 → 回血看得见）")
 	_check(not _rig.moving(), "gum：演完回座位停稳")
+
+	# 第 3 局断缆之后：牌吃了、动作做完了，血一点没涨（规则层 healed = false）。
+	# 数字不能干脆不动 —— 那样玩家只会以为牌卡住了。
+	_board.set_hp(Rules.PLAYER, 2)
+	await _pres.present_gum(Rules.PLAYER, Callable(), false)
+	_check(int(_board.hp_of(Rules.PLAYER)) == 2, "gum：healed=false 时血不涨（断缆后回不上血）")
+	_check(_hp_text(Rules.PLAYER) == "2", "gum：演完落回真实数字（不会一直停在「?」）")
+
+	# 那一下的具体形状：先跳一个红色的半角「?」，再落回原数
+	_check(str(_board.get("unknown_char")) == "?", "gum：那一跳用**半角**「?」（不会形变）")
+	_board.hp_unknown(Rules.PLAYER, 2, 0.12)
+	_check(_hp_text(Rules.PLAYER) == "?",
+		"gum：断缆后数字先跳「?」（实得「%s」）" % _hp_text(Rules.PLAYER))
+	await _wait_until(func() -> bool: return _hp_text(Rules.PLAYER) == "2", 240)
+	_check(_hp_text(Rules.PLAYER) == "2" and int(_board.hp_of(Rules.PLAYER)) == 2,
+		"gum：「?」之后落回原数，真相从头到尾没变过")
+
+	# 实机抓图（--shot=）：让「?」停在板子上拍一张 —— 字形 / 红色 / 大小只能看图。
+	if _shot != "":
+		var dir = _pres.get("_dir")
+		if dir != null and dir.has_shot(&"count"):
+			await dir.play(&"count")
+		_board.hp_unknown(Rules.PLAYER, 2, 1.2)
+		await _grab()
+		_board.set_hp(Rules.PLAYER, 2)
+	_anim_restore()
+
+
+## 某一侧血量数字现在写着什么（「?」那一跳要读它）。
+func _hp_text(side: int) -> String:
+	var labels: Array = _board.get("_labels")
+	var idx := 0 if side == Rules.PLAYER else 1
+	if idx >= labels.size():
+		return ""
+	var lb := labels[idx] as Label3D
+	return str(lb.text) if lb != null else ""
+
+
+# ---------------------------------------------------------------- ⑲ 黄油（糊在分数上）
+
+## 黄油只有一片：糊在被跳过那一侧的**分数**上，一直留着，直到规则说"这次围困没了"。
+## 验四件事：
+##   ① 糊在谁那儿 —— 被围的那一方（对面糊我 = 我被围）
+##   ② 挂在血量数字下面（跟着门板朝向走；数字被 pop_hp 砸时它一起动）
+##   ③ 规则说"还围着" → sync_butter 一帧都不许收
+##   ④ 规则说"解围了"（真的跳过它那一回合 / 重装 / 换局）→ 立刻收，且演过一次"化掉"
+func _stage_butter() -> void:
+	_anim_on({"butter_in": 0.05, "butter_hold": 0.15})
+	_board.set_hp(Rules.PLAYER, 6)
+	_board.set_hp(Rules.AI, 6)
+	var melts0 := int(_pres.butter_melt_count())
+	await _pres.present_butter(Rules.AI)
+	_check(_pres.butter_side() == Rules.AI, "butter：糊在对面（被围那一方）的分数上")
+
+	var slots: Array = _pres.get("_butter")
+	var node := slots[Rules.AI] as Node3D
+	_check(node != null and is_instance_valid(node), "butter：计分板上真的多了一片")
+	if node != null:
+		_check(node.get_parent() == _board.hp_label(Rules.AI),
+			"butter：挂在那个血量数字下面（朝向 / 被砸时都跟着它）")
+		var box := HouseItems.aabb_of(node)
+		var longest := maxf(maxf(box.size.x * node.scale.x, box.size.y * node.scale.y),
+			box.size.z * node.scale.z)
+		_check(absf(longest - float(_pres.get("butter_size"))) < 0.06,
+			"butter：归一化到 butter_size（最长边 %.3f m）" % longest)
+		_check(float(node.position.z) > 0.0,
+			"butter：往门板外侧挪了一点（不贴在门板上打架）")
+
+	# 实机抓图（--shot=）：回到 count 机位拍一张 —— 这片到底糊在哪儿只能看图
+	if _shot != "":
+		var dir = _pres.get("_dir")
+		if dir != null and dir.has_shot(&"count"):
+			await dir.play(&"count")
+		await _grab()
+
+	# ③ 还被围着 → 同步不许收
+	var battle = _game.match_flow.battle
+	battle.skip_next[Rules.AI] = true
+	_pres.sync_butter(battle)
+	await _wait_frames(2)
+	_check(_pres.butter_side() == Rules.AI, "butter：skip_next 还是真 → 痕迹留着（不许提前化掉）")
+
+	# ④ 解围了 → 演一下"化掉"，然后板上干净
+	battle.skip_next[Rules.AI] = false
+	await _pres.present_butter_melt(Rules.AI)
+	_check(_pres.butter_side() == -1, "butter：它那一回合真被跳过之后，痕迹收掉")
+	_check(int(_pres.butter_melt_count()) == melts0 + 1, "butter：化掉那一下演过一次")
+
+	# 收摊兜底：没有痕迹时强制清场也不能崩（换局 / 局终都走这一条）
+	_pres.sync_butter(battle, true)
+	_check(_pres.butter_side() == -1, "butter：强制清场在「本来就没有」时也不崩")
 	_anim_restore()
 
 

@@ -11,8 +11,9 @@ static func next_decision(battle: Battle, rng: RandomNumberGenerator) -> Diction
 	var hp: int = int(battle.hp[me])
 	var known := _known(battle, me)
 
-	# 1) 残血先回血
-	if hp < battle.hp_max and battle.item_usable(me, Rules.GUM).ok:
+	# 1) 残血先回血（断缆后嚼了也回不上来 —— 那张牌留着换信息，别白烧）
+	if hp < battle.hp_max and not battle.in_sudden_death(me) \
+			and battle.item_usable(me, Rules.GUM).ok:
 		return {"action": "item", "item": Rules.GUM, "intent": "item"}
 
 	# 2) 不知道当前这一条 → 先摸信息

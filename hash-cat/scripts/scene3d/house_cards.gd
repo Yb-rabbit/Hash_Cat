@@ -357,6 +357,10 @@ func fly_to_row(side: int, ids: Array) -> void:
 ##   &"fan"  ：玩家发牌 —— 散到桌子中间，你还得一张张搬进自己的格子
 ##   &"deal" ：整批铺进该侧卡位（从中间飞入）—— 猫发牌 / 谁换弹
 ##   &"hold" ：不动位置：多收少补，原地无动画 —— 用牌之后
+##   &"quiet"：不动位置，而且**收牌不演「使用态」** —— 给那两件"演出里还会再出现一次
+##             同一个物体"的道具（耳机 / 黄油）：桌上那张冲大 1.45× 的同时，镜头前
+##             或计分板上又出现一只一片，玩家看到的是"同一个东西一小一大"（原话）。
+##             它们的使用由演出层单独说（耳机贴脸 / 黄油糊分数），桌上这张安静退场。
 func sync_hand(side: int, ids: Array, layout: StringName = &"hold") -> void:
 	if _cards == null:
 		return
@@ -366,11 +370,12 @@ func sync_hand(side: int, ids: Array, layout: StringName = &"hold") -> void:
 	if layout == &"deal":
 		fly_to_row(side, ids)
 		return
-	_sync_diff(side, ids)
+	_sync_diff(side, ids, layout == &"quiet")
 
 
 ## diff：把现有（fan + slots）收/补到 ids。新增的原地落到第一个空位，无动画。
-func _sync_diff(side: int, ids: Array) -> void:
+## quiet = true 时收走不演使用态（见 sync_hand 的说明）。
+func _sync_diff(side: int, ids: Array, quiet := false) -> void:
 	var want := _counts(ids)
 	# 1) 收走多出来的。fan 只属于玩家（还没搬上桌的那几张）。
 	if side == SIDE_PLAYER:
@@ -398,7 +403,7 @@ func _sync_diff(side: int, ids: Array) -> void:
 		if left > 0:
 			want[id] = left - 1
 		else:
-			_consume_node(side, i)
+			_consume_node(side, i, quiet)
 	# 3) 补上缺的（原地，不走飞入动画）
 	for id in want.keys():
 		for _k in int(want[id]):
@@ -496,7 +501,9 @@ func consume(slot: int) -> String:
 
 
 ## 收走某一侧第 slot 格那张（使用态 → 停留 used_hold → 缩没）。
-func _consume_node(side: int, slot: int) -> String:
+## quiet = true：**跳过使用态**，直接缩没 —— 只给"演出层会另外再演一遍同一件东西"的那两张
+## （耳机 / 黄油）。否则同一个物体会在同一时刻出现在两个尺度上（小的大的一张脸）。
+func _consume_node(side: int, slot: int, quiet := false) -> String:
 	var id := _slot_id(side, slot)
 	if id.is_empty():
 		return ""
@@ -505,7 +512,7 @@ func _consume_node(side: int, slot: int) -> String:
 	_clear_glow()
 	if node == null or not is_instance_valid(node):
 		return id
-	if used_hold <= 0.0:
+	if quiet or used_hold <= 0.0:
 		_shrink_out(node)
 		return id
 	_play_used_pose(node, HouseItems.make_used_visual(id))

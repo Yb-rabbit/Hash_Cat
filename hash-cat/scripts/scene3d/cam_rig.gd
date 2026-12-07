@@ -76,6 +76,10 @@ extends Camera3D
 @export_range(0.2, 3.0, 0.01) var foe_shake_t := 1.20
 @export_range(0.0, 5.0, 0.05) var foe_shake_roll := 0.45
 
+@export_group("点头（嚼东西 / 打瞌睡：只有上下，绝不歪头）")
+## 关掉 = 一点点头都没有（截图对照用）。
+@export var nod_enabled := true
+
 var _seat := Transform3D.IDENTITY      ## 座位基准位姿（bind_seat 记下来，只读）
 var _seat_fov := 70.0
 var _base := Transform3D.IDENTITY      ## 当前该站的位姿（呼吸只叠在它上面）
@@ -91,6 +95,15 @@ var _sh_roll := 0.0                    ## 震屏：滚转（度）
 var _sh_left := 0.0                    ## 震屏：还剩多久
 var _sh_len := 0.0
 var _sh_t := 0.0
+## 点头层（和震屏同一层：只叠在 _base 上，不改座位）。
+## 单开一层是因为「上下点头」和「乱抖」是两件事：震屏两根轴各用各的频率、还有滚转，
+## 读起来是"被撞了"；点头只有**俯仰一根轴的正弦**，读起来是"在嚼东西"。
+var _nod_deg := 0.0
+var _nod_hz := 1.0
+var _nod_left := 0.0
+var _nod_len := 0.0
+var _nod_t := 0.0
+var _nod_active := false
 
 
 func _ready() -> void:
@@ -263,6 +276,33 @@ func shaking() -> bool:
 	return _sh_left > 0.0
 
 
+## 上下点头：**只有俯仰一根轴**，正弦、幅度按剩余时间线性收掉（自己会停）。
+## deg = 幅度（度），hz = 每秒几下，t = 点多久（秒）。
+##
+## 为什么不做成「歪头 + 滚转」：镜头绕视轴一转，观众读到的是"镜子歪了 / 天旋地转"，
+## 不是"头在上下点"。3D 里"嚼东西"只能由**俯仰**说（猫那边 chew() 也是俯仰）。
+func nod(deg: float, hz: float, t: float) -> void:
+	if not nod_enabled or deg <= 0.0 or t <= 0.0:
+		return
+	_nod_deg = deg
+	_nod_hz = maxf(hz, 0.1)
+	_nod_len = t
+	_nod_left = t
+	_nod_t = 0.0
+	_nod_active = true
+
+
+## 现在点得多狠（1 = 刚起，0 = 停）。
+func nod_strength() -> float:
+	if _nod_left <= 0.0 or _nod_len <= 0.0:
+		return 0.0
+	return clampf(_nod_left / _nod_len, 0.0, 1.0)
+
+
+func nodding() -> bool:
+	return _nod_left > 0.0 or _nod_active
+
+
 # ---------------------------------------------------------------- 呼吸
 
 ## 站着不动的时候，让画面活着（只叠在 _base 上，不改 _base 本身）。
@@ -272,10 +312,14 @@ func _process(delta: float) -> void:
 	if _sh_left > 0.0:
 		_sh_left = maxf(_sh_left - delta, 0.0)
 		_sh_t += delta
+	if _nod_left > 0.0:
+		_nod_left = maxf(_nod_left - delta, 0.0)
+		_nod_t += delta
 	var k := shake_strength()
+	var nk := nod_strength()
 	if _moving:
 		return
-	if not _breathing and k <= 0.0:
+	if not _breathing and k <= 0.0 and nk <= 0.0 and not _nod_active:
 		return
 	_t += delta
 	var wb := sin(TAU * _t / maxf(breathe_period, 0.01)) if _breathing else 0.0
@@ -289,6 +333,11 @@ func _process(delta: float) -> void:
 		off += _base.basis.x * (sin(ph) * a) + _base.basis.y * (sin(ph * 1.37 + 0.9) * a * 0.7)
 		if _sh_roll != 0.0:
 			basis = basis * Basis(Vector3.BACK, deg_to_rad(_sh_roll) * k * sin(ph * 0.83))
+	if _nod_active:
+		# 点头：俯仰正弦 × 收尾包络。t = n 个整周期 → 结束那一刻正好回到 0。
+		basis = basis * Basis(Vector3.RIGHT, deg_to_rad(_nod_deg) * sin(TAU * _nod_hz * _nod_t) * nk)
+		if _nod_left <= 0.0:
+			_nod_active = false        ## 这一帧已经把俯仰摆回 0，下一帧可以彻底不动
 	global_transform = Transform3D(basis, _base.origin + off)
 
 

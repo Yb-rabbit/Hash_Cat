@@ -36,6 +36,8 @@ const LINES := {
 	&"blank":        ["运气挺好", "怎么是滚木", "哈！"],
 	&"win":          ["哈希匹配准确", "你赢了"],
 	&"lose":         ["你也没什么实力嘛", "放轻松，头晕是正常的"],
+	&"last_two":     ["最后两分，你最好别那么倒霉"],
+	&"stack":        ["这么多道具，不使用的话，栈堆可是会溢出的"],
 }
 
 ## 信息卡第三行：这一条永远不变，变了就是规则变了、该去改 2D。
@@ -384,6 +386,9 @@ func _flat(bg: Color, border: Color, width: int, radius: int) -> StyleBoxFlat:
 const SAY_KEYS_CLASSIC := [
 	&"entry", &"revived", &"reload", &"aim_hint", &"pick_target",
 	&"your_turn", &"ai_aim", &"hit", &"blank", &"win", &"lose", &"no_items",
+	## 第 3 局（无 `cable_cut_at()` 即最后一局）开局那两句：规则说明挂在台词条上，
+	## 因为 3D 里没有教程面板 —— 不念一遍，玩家不知道"最后两格回不上血"。
+	&"last_two", &"stack",
 ]
 
 ## 无尽：去掉「被救回来」和开荒教学 —— 无尽输一轮直接回起点，也没有新手可教。

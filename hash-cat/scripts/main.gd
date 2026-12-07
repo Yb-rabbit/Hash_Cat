@@ -143,7 +143,7 @@ func _on_shoot(target: int) -> void:
 		return
 
 	var res := b.request_shoot(target)
-	dealt = int(res.get("damage", dealt))          # 断缆那一发是「剩下的全部」，不是 1 点
+	dealt = int(res.get("damage", dealt))          # 过期恒 1 点（+手锯）
 	await ui.play_shot(actor, victim, suit, dealt, int(b.hp[victim]))
 	if gen != _gen:
 		return
@@ -301,7 +301,7 @@ func _ai_turn_loop() -> void:
 		if gen != _gen:
 			return
 		var shot := b.request_shoot(int(decision.target))
-		dealt = int(shot.get("damage", dealt))     # 断缆那一发是「剩下的全部」，不是 1 点
+		dealt = int(shot.get("damage", dealt))     # 过期恒 1 点（+手锯）
 		await ui.play_shot(actor, victim, suit, dealt, int(b.hp[victim]))
 		if gen != _gen:
 			return
@@ -340,13 +340,11 @@ func _shot_text(actor: int, target: int, suit: int, damage: int) -> String:
 		return "新鲜。%s 自己嚼了，再来一次。" % who
 	return "新鲜。%s 的回合结束。" % who
 
-## 断缆的两个瞬间要跟在开枪那句后面说清：刚被剪线（回血失效、下一发致命）、
-## 以及真的被剪线打死（这一发是命，不是「掉 1 点」）。
+## 断缆那一瞬间要跟在开枪那句后面说清：缆线被剪断 ≠ 致命，
+## 只是「回血从此失效」（伤害照常 1 点，第 3 局双方都是 6 点血）。
 func _shot_notice(text: String, res: Dictionary) -> String:
-	if bool(res.get("lethal", false)):
-		return text + " 缆线已断 —— 这一发就是命。"
 	if int(res.get("cut", -1)) >= 0:
-		return text + " 缆线被剪断：之后一发过期就致命，口香糖也不再回血。"
+		return text + " 缆线被剪断：回血从此失效（伤害照常 1 点）。"
 	return text
 
 ## 黄油把谁的回合整个抹掉了：先让耳朵上那块抖一下就化掉，再补一句「回合作废」。
