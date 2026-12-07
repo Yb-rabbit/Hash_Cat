@@ -269,11 +269,32 @@ signal step_finished(id: StringName)
 ## 凑近 / 抬回来用多久（秒）。
 @export var contract_move_t := 0.75
 
-@export_group("弹药盒（装填的实体版）")
-## 打开 = 装填时**切到你的 CamAmmo 机位**，把盒盖翻开给你看一盒子弹，然后合上。
-## **灯那一套原样保留**（灯说配比、盒子说封存），两段演出前后分开、互不顶替。
-## 关掉就跳过盒子这一段，灯照演。
+@export_group("弹药盒（盒子的两拍，二选一）")
+## 总开关。关掉就彻底不演盒子，灯照演。
+##
+## **默认路线**（`HouseGame.ammo_box_in_load = true`）：**装填里演** ——
+## 分堆 → 洗黄 → 落位 → **回座位** → 盒子在座位视野右下角自己开盖 / 摆 / 合盖。
+## **不给它切镜头**（不横移到 CamAmmo 再横回来）：落位逐颗本来就是「按顺序数一遍」，
+## 如果它是这一幕的最后一拍，看起来就像「洗牌等于没洗」；远处动一下能把视线带走
+## （2026-12-07 玩家提的）。
+##
+## **另一条路**（`HouseGame.ammo_box_in_load = false`）：`present_reload()` 在
+## `_begin_round` 里、`present_round_start` **之前**演 —— 切 CamAmmo 开盖，
+## 演完不回座位（present_round_start 自己接 `count` 机位）。
+## 由 `HouseGame.ammo_box_rounds` 决定演第几局（默认只第 1 局）。
+## **两条路互斥**：HouseGame._want_ammo_box() 里守着，不会演两遍。
 @export var use_ammo_box := true
+## 远处（不聚焦）盒子开盖后停多久（秒）。-1 = 沿用 HouseAmmo.lid_hold（4.0）。
+## 默认 1.6：在座位视角看不清子弹，只看得出「这一局的弹匣装好了」。
+@export_range(-1.0, 12.0, 0.1) var box_off_hold := 1.6
+## 回座位之后要不要把头往盒子那边带一点。0 = 严格回主视角。
+## 负 yaw = 向右转，负 pitch = 向下看（盒子在座位视角的**右下角**：
+## 水平 34°、垂直 -23°，画面半角 43.5° / 28° —— 在画里，但贴边）。
+## 实机觉得不够显眼就调到 -15 / -8。
+@export_range(-30.0, 0.0, 1.0) var box_off_yaw := 0.0
+@export_range(-30.0, 0.0, 1.0) var box_off_pitch := 0.0
+## `present_reload()` 那条路（切 CamAmmo）开盖之后停多久。-1 = 沿用 lid_hold（4.0）。
+@export_range(-1.0, 12.0, 0.1) var ammo_hold := -1.0
 
 var _dir: ShotDirector = null
 var _rig: CamRig = null
@@ -670,6 +691,35 @@ func _blackout_beat() -> void:
 
 # ---------------------------------------------------------------- 装填
 
+## 「重新载入」：切到 CamAmmo → 开盖 → 停 → 合盖。
+##
+## **只在整场第一次装填之前演**（由 `HouseGame.ammo_box_rounds` 决定），
+## 目的是先让玩家认识「盒子 = 一局的弹匣」，之后就把焦点全交给计分板那 8 颗灯 ——
+## 它们才说得出「这是第几发」，盒子只说得出一局的总配比。
+##
+## 演完**不回座位**：紧接着的 present_round_start 会自己 `_dir.play(&"count")`，
+## CamRig 从盒子连续滑到计分机 —— 眼睛跟着桌面从左扫到右，比「回座位再出发」少一次折返。
+##
+## 参数就是「数量公开，顺序隐藏」的同一条规矩：这里只拿得到配比，拿不到排列，也不该去问。
+func present_reload(total: int, fresh: int, expired: int) -> void:
+	step_started.emit(&"reload")
+	var n := maxi(int(total), 0)
+	if not use_ammo_box or _ammo == null or not _ammo.ok() or n <= 0:
+		await get_tree().process_frame
+		step_finished.emit(&"reload")
+		return
+	if _dir != null and _dir.has_shot(&"ammo"):
+		await _dir.play(&"ammo")
+	else:
+		await _tick(0.2)
+	var hold_save: float = _ammo.lid_hold
+	if ammo_hold >= 0.0:
+		_ammo.lid_hold = ammo_hold
+	await _ammo.present_sealed(n, clampi(int(fresh), 0, n), clampi(int(expired), 0, n))
+	_ammo.lid_hold = hold_save
+	step_finished.emit(&"reload")
+
+
 ## 装填演出。参数就是「数量公开，顺序隐藏」：只看数量，不看顺序 ——
 ## 这里拿不到真实排列，也不该去问。
 ##   total   本阶段共几发（= 亮几颗灯）
@@ -680,8 +730,12 @@ func _blackout_beat() -> void:
 ##           台词必须挂在这儿说：在函数开头就喊，整句都是打在滑动的画面上的。
 ##   from_board 开局初始化（present_round_start）已经把镜头挪到计分机了 ——
 ##            别再播一次 count 机位，不然同一帧连播两遍、画面会抖一下。
+##   show_box  **默认 false**：盒子这一拍演不演由 HouseGame 决定 ——
+##            默认 true（`ammo_box_in_load`），在**回座位之后、不聚焦**地演；
+##            false = 盒子走 `present_reload()`，在第 1 局开场单独演。
+##            两条路互斥，HouseGame._want_ammo_box() 守着。
 func present_load(total: int, fresh: int, expired: int, short := false,
-		on_arrive := Callable(), from_board := false) -> void:
+		on_arrive := Callable(), from_board := false, show_box := false) -> void:
 	step_started.emit(&"load")
 	# 观察计分板：**探身过去**（0.79 米的连续移动，不是切过去），8 颗灯 + 两块数字全在画面里。
 	if not from_board and _dir != null:
@@ -719,19 +773,28 @@ func present_load(total: int, fresh: int, expired: int, short := false,
 	for k in i:
 		_board.lamp_neutral(k)
 		await _tick(settle_step)
-	# 实体版：**切到你摆的 CamAmmo 机位**（不是原地转头敷衍）→ 开盖 → 停 → 合盖。
-	# 这一拍和灯是两段独立演出：灯说配比（几蓝几红），盒子说「封存了，你看一眼」。
-	if use_ammo_box and _ammo != null and _ammo.ok() and n_total > 0:
-		if _dir != null and _dir.has_shot(&"ammo"):
-			await _dir.play(&"ammo")
-		var hold_save: float = _ammo.lid_hold
-		if short:
-			_ammo.lid_hold = minf(hold_save, 1.2)      # 换弹匣别让盒子再站满 4 秒
-		await _ammo.present_sealed(n_total, n_fresh, n_expired)
-		_ammo.lid_hold = hold_save
 	await _hold(load_out * (0.6 if short else 1.0))
 	if _dir != null:
-		await _dir.play(&"player")
+		await _dir.play(&"player")                    # 先回主视角
+	# 实体版：**不给盒子切镜头** —— 它就在座位视野的右下角自己开盖 / 摆 / 合盖。
+	#
+	# 为什么不再去 CamAmmo：落位逐颗本来就是「按第 1 发 … 第 N 发数一遍」，
+	# 盒子要是演在别处（或干脆不演），落位就成了这一幕的最后一拍，看起来像
+	# 「洗完牌还是原来的顺序，一一对应」。远处动一下能把视线带走，
+	# 又不用横移到右边 1.57m 再横回来（省一趟折返）。
+	# 两条路互斥：HouseGame 传 show_box = ammo_box_in_load。
+	if show_box and use_ammo_box and _ammo != null and _ammo.ok() and n_total > 0:
+		var turned := not is_zero_approx(box_off_yaw) or not is_zero_approx(box_off_pitch)
+		if turned:
+			await _look(0.0, 0.0, box_off_yaw, box_off_pitch, 0.4)
+		var hold_save: float = _ammo.lid_hold
+		_ammo.lid_hold = ammo_hold if ammo_hold >= 0.0 else box_off_hold
+		if short:
+			_ammo.lid_hold = minf(_ammo.lid_hold, 1.0)   # 换弹匣别让远处站太久
+		await _ammo.present_sealed(n_total, n_fresh, n_expired)
+		_ammo.lid_hold = hold_save
+		if turned:
+			await _look(0.0, 0.0, 0.0, 0.0, 0.4)         # 回正，发牌接着走
 	await _tick(0.2)
 	step_finished.emit(&"load")
 

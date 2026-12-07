@@ -24,18 +24,19 @@ const STAGES: Array[StringName] = [
 	&"round",        ## 2  板子初始化："-" → 局号 → 血量 0→X → 局号收走
 	&"load",         ## 3  装填：N 颗灯逐颗亮 → 黄 → 中性（尺寸一帧都不许变）
 	&"ammo",         ## 4  弹药盒：子弹竖立压扁插在槽位、不出盒口
-	&"deal",         ## 5  发牌：中间散 N 张 → 搬空 → 进自己的格子
-	&"deal_size",    ## 6  牌有多大：模型占地 == 标记块 × card_scale（P2 判决器）
-	&"turn",         ## 7  交接：换手才摇头，换到哪一侧铃就亮哪一侧
-	&"fire",         ## 8  开炮：揭晓 → 落账 → 黑幕/熄灯
-	&"gloves",       ## 9  手套：一颗灯常亮（不抖不缩放），演完回"待打"档
-	&"headphones",   ## 10 耳机：只有它点的那一颗亮，且是私知亮档
-	&"sausage",      ## 11 火腿肠：knew<0 = 只改不揭示（一个颜色都不给）
-	&"gum",          ## 12 口香糖：数字涨（回调那一刻板子已经改好）
-	&"seen",         ## 13 对面用私知：**镜头一动不动**，只有灯排亮度乱跳
-	&"empty",        ## 14 空桌：低头看一眼 → 回座位（不摆烂）
-	&"revive",       ## 15 被救回来：黑屏 → 醒 → 血量 0→X
-	&"over",         ## 16 结算幕 + "再来一场"按钮
+	&"reload",       ## 5  重新载入：盒子只演一次，装填里不许再切过去
+	&"deal",         ## 6  发牌：中间散 N 张 → 搬空 → 进自己的格子
+	&"deal_size",    ## 7  牌有多大：模型占地 == 标记块 × card_scale（P2 判决器）
+	&"turn",         ## 8  交接：换手才摇头，换到哪一侧铃就亮哪一侧
+	&"fire",         ## 9  开炮：揭晓 → 落账 → 黑幕/熄灯
+	&"gloves",       ## 10 手套：一颗灯常亮（不抖不缩放），演完回"待打"档
+	&"headphones",   ## 11 耳机：只有它点的那一颗亮，且是私知亮档
+	&"sausage",      ## 12 火腿肠：knew<0 = 只改不揭示（一个颜色都不给）
+	&"gum",          ## 13 口香糖：数字涨（回调那一刻板子已经改好）
+	&"seen",         ## 14 对面用私知：**镜头一动不动**，只有灯排亮度乱跳
+	&"empty",        ## 15 空桌：低头看一眼 → 回座位（整场只演一次）
+	&"revive",       ## 16 被救回来：黑屏 → 醒 → 血量 0→X
+	&"over",         ## 17 结算幕 + "再来一场"按钮
 ]
 
 var fails := 0
@@ -46,6 +47,9 @@ var fail_labels: Array[String] = []
 var _fast := true          ## 快跑（headless）：所有节拍只等一帧
 var _hold := false         ## 演完不退出（实机用）
 var _only: Array = []      ## 空 = 全部；否则装 "名字" 或 "序号"
+## --shot=路径：在「揭晓回调」那一刻（灯正亮着）顺手抓一张图。
+## 只有实机（有窗口）有用 —— headless 抓不到画面，会直接跳过。
+var _shot := ""
 
 var _root: Node = null
 var _game = null
@@ -86,6 +90,8 @@ func _parse() -> bool:
 		elif s.begins_with("--stage="):
 			for part in s.substr(8).split(",", false):
 				_only.append(str(part).strip_edges())
+		elif s.begins_with("--shot="):
+			_shot = s.substr(7)
 		elif not s.begins_with("--"):
 			_only.append(s)
 	return true
@@ -192,6 +198,7 @@ func _run_stage(name: String) -> void:
 		"round": await _stage_round()
 		"load": await _stage_load()
 		"ammo": await _stage_ammo()
+		"reload": await _stage_reload()
 		"deal": await _stage_deal()
 		"deal_size": await _stage_deal_size()
 		"turn": await _stage_turn()
@@ -282,6 +289,27 @@ func _probe_into(into: Dictionary) -> void:
 	into["energy0"] = _lamp_energy(0)
 	into["color0"] = _lamp_color(0)
 	print("[LAB] 采样 energies=%s priv=%s" % [str(_all_energies()), str(into["priv"])])
+	if _shot != "":
+		_grab.call_deferred()
+
+
+## 抓一张「灯正亮着」的图（--shot=）。异步跑，靠后面那几拍 await 把帧推下去。
+func _grab() -> void:
+	if _shot == "":
+		return
+	var path := _shot
+	_shot = ""
+	if DisplayServer.get_name() == "headless":
+		return
+	for i in 3:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var img := get_root().get_texture().get_image()
+	if img == null or img.is_empty():
+		print("[shot] 抓不到画面：%s" % path)
+		return
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	print("[shot] %s → %s" % [path, "ok" if img.save_png(path) == OK else "fail"])
 
 
 ## 第 i 颗灯现在的自发光颜色（私知到底给没给颜色，只能看这个）。
@@ -459,7 +487,58 @@ func _stage_ammo() -> void:
 
 
 
-# ---------------------------------------------------------------- ⑤ 发牌
+# ---------------------------------------------------------------- ⑤ 重新载入（盒子）
+
+## 盒子有两条路，这段验的是**切 CamAmmo 那条**（`HouseGame.ammo_box_in_load = false`）：
+## `present_reload()` 独立演完（开盖 → 停 → 合盖），演完不回座位。
+## 默认那条路在装填里：`present_load(..., show_box = true)` —— 回座位之后不聚焦地演。
+## 这一段守两件事：
+##   ① `present_load` 的**默认参数**不演盒子（show_box 默认 false，不用显式关）
+##   ② `present_reload` 自己把盒子演完、盖子合回去（不要演一半）
+func _stage_reload() -> void:
+	var ammo = _pres.get_node_or_null("Ammo")
+	_check(ammo != null and bool(ammo.call("ok")), "reload：弹药盒接上了（盒子 + 槽位都找到）")
+	if ammo == null or not bool(ammo.call("ok")):
+		return
+	# ① 装填里不许切盒子（回归 show_box 默认 false）
+	var saw_reload := [false]
+	var on_step := func(sid: StringName) -> void:
+		if sid == &"reload":
+			saw_reload[0] = true
+	_pres.step_started.connect(on_step)
+	_anim_on({"load_in": 0.05, "fill_step": 0.01, "pile_hold": 0.05,
+		"yellow_hold": 0.05, "settle_step": 0.01, "load_out": 0.05})
+	await _pres.present_load(4, 3, 1)
+	_pres.step_started.disconnect(on_step)
+	_anim_restore()
+	_check(not saw_reload[0],
+		"reload：present_load 默认参数不演盒子（show_box 默认 false）")
+
+	# ② 单独演这一拍：切 CamAmmo → 开盖 → 停 → 合盖
+	var done := [false]
+	var on_done := func(sid: StringName) -> void:
+		if sid == &"reload":
+			done[0] = true
+	_pres.step_finished.connect(on_done)
+	await _pres.present_reload(4, 3, 1)
+	_pres.step_finished.disconnect(on_done)
+	_check(done[0], "reload：这一幕跑完了（step_finished 发出了 reload）")
+	var rounds: Array = ammo.get("_rounds")
+	var shown := 0
+	for r in rounds:
+		if (r as MeshInstance3D).visible:
+			shown += 1
+	_check(shown == 4, "reload：盒子打开时摆着 4 发（实得 %d）" % shown)
+	var lid := ammo.get("_lid") as Node3D
+	if lid != null:
+		_check(absf(lid.rotation.x) < 0.01, "reload：演完盖子合回去了")
+	else:
+		_skip("reload：场景里没有盖子节点")
+
+
+
+
+# ---------------------------------------------------------------- ⑥ 发牌
 
 func _stage_deal() -> void:
 	_cards.call("clear_all")

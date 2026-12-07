@@ -196,6 +196,9 @@ func reset() -> void:
 func present_sealed(total: int, fresh: int, expired: int) -> void:
 	if not ok():
 		return
+	# 一行日志：冒烟里看得出来盒子在哪几局演过。
+	# 默认 HouseGame.ammo_box_in_load = true → 每局装填末尾演一次（回座位之后，不聚焦）。
+	print("[ammo] 开盖：%d 发（%d 新鲜 / %d 过期）" % [total, fresh, expired])
 	_arrange(total, fresh, expired)
 	await lid_open()
 	await _tick(lid_hold)

@@ -67,6 +67,9 @@ const ROUND_EMPTY := "-"
 ## 亮档（新鲜 / 过期 / 洗牌黄）的自发光能量。环境 glow 很弱（intensity 0.15），
 ## 亮度主要靠这颗 8mm 小球自己，但别给太狠：9.0 实测会把周围照成一片白（像核爆）。
 @export_range(0.0, 24.0, 0.05) var energy_lit := 4.5
+## 私知在「energy_lit × gain」之上再乘的倍数。
+## Presenter 的 private_gain 是全场粗调，这个是板子自己的细调。
+@export_range(1.0, 3.0, 0.01) var private_boost := 1.20
 ## 暗档（待打）的能量：压在 glow 阈值（1.3）以下，看得出"亮着但没在发光"。
 @export_range(0.0, 3.0, 0.05) var energy_dim := 1.0
 ## 铃在"轮到它"时亮到这个能量。
@@ -75,6 +78,22 @@ const ROUND_EMPTY := "-"
 @export_range(0.0, 3.0, 0.05) var energy_bell_off := 0.10
 ## 换手时铃的亮度**过渡**用多久（秒）。0 = 硬切 —— 以前就是硬切，看着像"啪一下没了"。
 @export_range(0.0, 1.0, 0.01) var turn_fade := 0.25
+
+@export_group("尺寸")
+## 灯珠在 glb 里直径只有 8 mm（`CM_Lamp_*`，间距 26 mm）。
+## 8 mm 在 count 近景只有 6~8 像素、玩家主视角 4 像素 —— 读不出「第几发」。
+## 这里把球**静态**放大（只改节点 transform，不改 glb、不做动画、不进 _lamp_state）。
+## 上限 3.0：24 mm 球在 26 mm 间距上会连成一条灯带，「哪一颗」就没了。
+@export_range(1.0, 3.0, 0.05) var lamp_scale := 2.5
+
+@export_group("熄灭（OFF 也要看得见）")
+## OFF 时的自发光能量：几乎不发光，但让 8 个格位在黑机身上显形，
+## 玩家才有「第 1 格 … 第 8 格」的刻度可以数。
+@export_range(0.0, 1.0, 0.01) var energy_off := 0.12
+## OFF 的灯色（暗琥珀，和蓝 / 红 / 黄都区分得开）。
+@export var off_color := Color(0.62, 0.55, 0.46, 1.0)
+## OFF 的底色（emission 之外还要有 albedo，凹槽边缘才吃得到一点环境光）。
+@export var off_albedo := Color(0.30, 0.27, 0.24, 1.0)
 
 @export_group("敲铃（只放缩，不旋转）")
 ## 铃被敲一下：横向胖 / 纵向扁的倍数（都填 1 = 不做动画）。
@@ -88,11 +107,14 @@ var _lamp_mats: Array[StandardMaterial3D] = []
 var _lamp_state: Array[int] = []
 ## 每颗灯珠各一条「亮度」tween（对面用私知时的故障闪动）。
 ##
-## **只改 emission_energy_multiplier，这个文件里一个 `.scale` 也不许出现。**
+## **tween / 动画里只许改 emission_energy_multiplier。**
 ## 教训：上一版用「放大 → 回基准」做脉动，玩家反馈「灯被搞得一直动、看不懂」——
-## 尺寸变化读不出任何信息，只会让人觉得灯在报错。灯要说的话由**亮度和颜色**说，
-## 尺寸永远交给场景里手摆的那个值。
+## 尺寸变化读不出任何信息，只会让人觉得灯在报错。灯要说的话由**亮度和颜色**说。
+## 尺寸只有一处例外：`lamp_scale` 在 _resolve() 里一次性摆定（见 _apply_lamp_scale）——
+## 那是"道具多大"，不是"灯在说什么"，摆完就再也不变。
 var _lamp_btw: Array[Tween] = []
+## 现在有哪一颗被私知点亮（-1 = 没有）。只给调试 / 截图工具读，不参与任何判断。
+var private_lit := -1
 var _bells: Array[MeshInstance3D] = []
 var _bell_mats: Array[StandardMaterial3D] = []
 var _bell_rest_scale: Array[Vector3] = []
@@ -155,6 +177,7 @@ func _resolve() -> void:
 			continue
 		_lamps.append(mi)
 		_lamp_mats.append(_own_material(mi))
+		_apply_lamp_scale(mi)
 		_lamp_state.append(Lamp.OFF)
 	_lamp_btw.resize(_lamps.size())
 	_bells.clear()
@@ -193,6 +216,18 @@ func _own_material(mi: MeshInstance3D) -> StandardMaterial3D:
 	mi.material_override = mat
 	return mat
 
+
+## 绕**网格自己的 AABB 中心**把灯珠放大 —— 不能直接写 `mi.scale`：
+## glb 里 8 颗灯的顶点是带偏移烘进 mesh 的（节点 translation 全是 0），
+## 直接缩放会连位置一起放大 2.5 倍，8 颗灯会被甩到 CM_Root 外面去。
+## 幂等：只由 mesh 的 AABB 算，重复调用结果一样（改 lamp_scale 后要重启才生效）。
+func _apply_lamp_scale(mi: MeshInstance3D) -> void:
+	if mi.mesh == null or is_equal_approx(lamp_scale, 1.0):
+		return
+	var c := mi.mesh.get_aabb().get_center()
+	mi.transform = Transform3D(Basis().scaled(Vector3.ONE * lamp_scale),
+		c * (1.0 - lamp_scale))
+
 # ---------------------------------------------------------------- 灯珠
 
 func lamp_count() -> int:
@@ -222,9 +257,21 @@ func lamp_yellow(i: int) -> void:
 
 func lamp_neutral(i: int) -> void:
 	_set_lamp(i, Lamp.NEUTRAL, neutral_color, energy_dim)
+	private_lit = -1
 
+## 熄掉一颗 = 变成**看得见的暗格位**，不是"彻底消失"。
+## 全黑的话 8 个位置贴在黑机身上是隐形的，玩家连"第几格"都数不出来，
+## 灯亮了一颗也读不出那是"第 4 发"。留一点琥珀微光，灯排才是刻度尺。
+## 仍然写 Lamp.OFF：first_lit / lit_count / fill_public / settle_lit 一个都不受影响。
 func lamp_off(i: int) -> void:
-	_set_lamp(i, Lamp.OFF, Color(0.0, 0.0, 0.0), 0.0)
+	if i < 0 or i >= _lamp_state.size():
+		return
+	_lamp_state[i] = Lamp.OFF
+	_kill_lamp_tw(i)          ## 上一局的故障抖动不能漏到熄灭态
+	var mat: StandardMaterial3D = _lamp_mats[i]
+	mat.emission = off_color
+	mat.emission_energy_multiplier = energy_off
+	mat.albedo_color = off_albedo
 
 ## 全部熄掉（新一局 / 装填前）。
 ## 顺手把尺寸抖动和提亮过渡收回去：上一局的私知高亮不能漏到这一局。
@@ -303,8 +350,9 @@ func lamp_private(i: int, suit: int, gain := 1.9) -> void:
 	## 亮过 energy_lit：那是「装填 / 揭晓」的亮度，私知要比它高一档，
 	## 玩家才知道这一颗不是装填留下的，是刚有人看过。
 	mat.emission = color
-	mat.emission_energy_multiplier = energy_lit * gain
+	mat.emission_energy_multiplier = energy_lit * gain * private_boost
 	mat.albedo_color = color.darkened(0.8)
+	private_lit = i
 
 
 ## 对面用过私知道具：**整排灯故障** —— 所有亮着的灯亮度随机乱跳几下。

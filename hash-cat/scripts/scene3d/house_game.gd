@@ -32,6 +32,20 @@ class_name HouseGame
 ## 一局打完就停在那儿（截图 / 调试）。
 @export var stop_after_round := false
 
+@export_group("弹药盒（实体）")
+## 盒子这一拍演在**哪里**（默认 = 老行为，装填里）：
+##   true  → 装填里演：分堆 → 洗黄 → 落位 → **回座位** → 盒子在视野右下角开盖 / 合盖。
+##           不切镜头、不横移（present_load 的 show_box = ammo_box_in_load）。
+##   false → 搬到开局、装填**之前**单独演（present_reload，切 CamAmmo，演完不回座位），
+##           演第几局由下面的 ammo_box_rounds 决定。
+## 2026-12-07 玩家试过 false：落位逐颗成了这一幕的最后一拍，看起来像
+## 「洗完牌还是原来的顺序、一一对应」，要求改回 true。
+@export var ammo_box_in_load := true
+## **只在 `ammo_box_in_load = false` 时生效**：单独演第几局。
+##   1 = 只第 1 局（默认），0 = 每局都演，-1 = 从不演。
+## 重打同一局（被救回来）永远不重演；局内换弹匣永远不演（那条路走 _play_load）。
+@export var ammo_box_rounds := 1
+
 var match_flow: MatchFlow = null
 
 var _entry: Node = null
@@ -66,6 +80,8 @@ var _focus_side := -1           ## 炮口现在锁在哪个环上（-1 = 没锁�
 var _awaiting_overlay := false  ## 结算幕摆着、等玩家点按钮（这时不吃别的输入）
 var _auto_restarts := 0         ## --auto3d：结算幕自动点过一次就够了（别无限循环）
 var rounds_started := 0         ## 已经开过几局（自检 / 冒烟靠它等「这一局开完了」）
+var _empty_table_seen := false  ## 「这局桌上什么都没有」的运镜：整场只演一次（见 _deal）
+var _ammo_rounds_done := 0      ## 这场已经给几局演过弹药盒（ammo_box_rounds 的账本，换场归零）
 var _lmb_prev := false
 var _focus_item := ""             ## 鼠标现在指着哪个道具（底部那行用）          ## 上一帧左键按着吗（合同点击靠边沿检测）
 var _tick_logged := false        ## 合同轮询第一次跑到时打一行日志
@@ -223,6 +239,27 @@ func _await_entry() -> void:
 ## 顺序（就是玩家看到的顺序）：
 ##   板子归 "-" / 上局数字 → 猫一句 → **探身看计分机**（"-" → 局号 → 血量 0→X）
 ##   → 一句台词 → 装填（灯 + 弹药盒）→ 发牌
+## 这一局装填之前要不要**先单独演盒子**（present_reload，切 CamAmmo 那条路）。
+##   ammo_box_in_load = true → **永不**：盒子已经在 present_load 里（回座位之后）演了，
+##                             这里必须返回 false，否则一场会演两遍。
+##   ammo_box_rounds > 0 → 整场前 N 局各演一次（默认 1 = 只第 1 局）
+##   ammo_box_rounds = 0 → 每局都演
+##   ammo_box_rounds < 0 → 从不演
+## 重打同一局（被救回来）永远不重演 —— 上一遍刚演过，再演就是重复。
+## 局内换弹匣永远不演：那条路走 _play_load，根本不经过这里。
+##
+## 账本用 `_ammo_rounds_done`，**不用 rounds_started**：后者是自检/冒烟拿来等
+## 「这一局开完了」的单调计数，换场归零会让 test_house3d 的 _wait_started(5) 永远等不到。
+func _want_ammo_box(replay: bool) -> bool:
+	if ammo_box_in_load:
+		return false            ## 装填里已经演了，不许再单独演一遍
+	if _pres == null or replay or ammo_box_rounds < 0:
+		return false
+	if ammo_box_rounds == 0:
+		return true
+	return _ammo_rounds_done < ammo_box_rounds
+
+
 func _begin_round(replay := false) -> void:
 	var b := _battle()
 	if b == null:
@@ -251,6 +288,13 @@ func _begin_round(replay := false) -> void:
 		match_flow.round_index, match_flow.round_word(),
 		"（被救回来，重打）" if replay else "开始", match_flow.hp_max(),
 	])
+	# 先看盒子，再抬头看计分板（玩家定的顺序）：一条从左扫到右的动线，中间不回头。
+	# present_reload 演完**停在 CamAmmo**，下面 present_round_start 自己接 `count` 机位。
+	if _want_ammo_box(replay):
+		_ammo_rounds_done += 1
+		var info := b.stage_info()      # chamber_index = 0 → 本局的完整配比
+		await _pres.present_reload(int(info.get("total", 0)),
+			int(info.get("fresh", 0)), int(info.get("expired", 0)))
 	if replay:
 		await _say_wait(&"revived")
 		await _play_load()
@@ -293,7 +337,8 @@ func _play_load(short := false, from_board := false) -> void:
 		# 整场只说一次：每局开局都念「看清楚。N 发 —— X 新鲜、Y 过期。」会变成噪音，
 		# 而且计分板那排灯本身就把发数说清楚了。弹匣打空的重装同理（_say_once 一起管了）。
 		func() -> void: _say_once(&"reload", [total, fresh, expired]),   ## 镜头到位、灯亮之前：报数
-		from_board)
+		from_board,
+		ammo_box_in_load)     ## 盒子这一拍：默认在装填末尾、回座位之后演（不聚焦）
 	if gen != _gen:
 		return
 	print("[3d] 幕=装填 用时=%.2fs" % (_clock - t0))
@@ -326,11 +371,19 @@ func _deal() -> void:
 		# 规则如此：经典第 1 局是空桌（RunRules.items_for_round(1) = []）。
 		# **必须把「空」演出来** —— 以前这里只打一行日志就跳过（present_empty_table 写好了
 		# 却从没被调用过），玩家第一局看到桌上空的、猫那边也空，只会以为「道具没发出来」。
+		#
+		# 但**整场只演一次**：第 1 局里 _deal() 会被叫好几次（开局 / 弹匣打空换弹后
+		# 的 reloaded / 被救回来重打），以前每一遍都低头看一次空桌 —— 玩家原话
+		# 「道具第一回合重载时依然是空的」就是这么来的。台词 no_items 早就靠
+		# HUD._once_said 挡成整场一次了，运镜却没跟着挡，这里补上。
 		print("[3d] 这局没有道具（规则：第 1 局空桌）")
 		if gen != _gen or serial != _deal_serial:
 			return
-		if _pres != null:
-			await _pres.present_empty_table()      ## 低头看一眼空桌 → 回座位
+		if _pres != null and not _empty_table_seen:
+			_empty_table_seen = true
+			await _pres.present_empty_table()      ## 低头看一眼空桌 → 回座位（整场一次）
+		elif _pres != null:
+			print("[3d] 空桌运镜已演过（整场一次）：这一拍不再低头")
 		if gen != _gen or serial != _deal_serial:
 			return
 		await _say_once_wait(&"no_items")          ## 整场只说一次（和 reload 一个待遇）
@@ -1035,6 +1088,12 @@ func _apply_mode(mode: int) -> void:
 func _reset_match() -> void:
 	match_flow.start_match()
 	_bind()
+	# 新的一场：盒子 / 空桌这些「整场一次」的教学演出要重新可用，
+	# 否则第二场进门后什么都没有（玩家只会觉得少了一段）。
+	# ⚠️ **别动 rounds_started**：它是自检/冒烟等「这一局开完了」的单调计数，
+	# 归零会让 test_house3d 的 _wait_started(5) 永远等不到（刚踩过）。
+	_ammo_rounds_done = 0
+	_empty_table_seen = false
 	if _hud != null:
 		_hud.call("set_mode", match_flow.rules.rounds < 0)
 	# 教学台词也跟着归零：新的一场，第一局该重新提示一次。

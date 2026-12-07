@@ -6,6 +6,8 @@ extends SceneTree
 ##
 ## --when=board  计分机中间翻出局号的那一刻（看 "-"→"1"、血量、灯）
 ## --when=ammo   弹药盒里第一发子弹落进槽位的那一刻（看有没有穿模）
+## --when=load   灯排第一颗亮起（看灯珠尺寸 / 颜色）
+## --when=box_off 装填末尾：**回到座位**、盒子在视野右下角开着盖（默认那条路，不聚焦）
 ## --fast=<n>    时间加速（默认 6）：实机抓图不用真等十几秒
 ## --auto3d      让 HouseGame 自己往下演（不点鼠标也能到装填 / 开炮）
 ##
@@ -92,6 +94,30 @@ func _moment(node: Node, board) -> bool:
 		"contract_zoom":
 			var cz := node.get_node_or_null("Props/Contract")
 			return cz != null and bool(cz.call("is_near"))
+		## 计分机灯排已经点亮（装填开始后第一颗亮起）—— 看"灯珠尺寸 / 颜色"够不够清楚。
+		"load":
+			return int(board.call("lit_count")) > 0
+		## 装填末尾：**已经回到座位**、盒子在视野右下角开着盖 ——
+		## 看它在画里够不够显眼（默认那条路：盒子不聚焦，不切 CamAmmo）。
+		## `HouseGame.ammo_box_in_load = false` 时这条永远等不到（盒子演在开局），正常。
+		"box_off":
+			var pbox := node.get_node_or_null("Presenter")
+			if pbox == null:
+				return false
+			var abox = pbox.get("_ammo")
+			if abox == null:
+				return false
+			var lbox = abox.get("_lid")
+			if lbox == null or absf((lbox as Node3D).rotation.x) < 1.2:
+				return false
+			var rig := node.get_node_or_null("Cameras/CamRig")
+			if rig == null:
+				return false
+			var seat_t: Transform3D = rig.get("_seat")
+			return (rig as Node3D).global_position.distance_to(seat_t.origin) < 0.3
+		## 私知高亮那一拍（手套 / 耳机 / 火腿肠）—— 看"那颗更亮的"能不能一眼指出来。
+		"gloves":
+			return int(board.get("private_lit")) >= 0
 	return false
 
 
