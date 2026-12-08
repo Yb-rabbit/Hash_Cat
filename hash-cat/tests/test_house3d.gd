@@ -196,6 +196,14 @@ func _run() -> void:
 	await process_frame
 	_check(bool(con.call("is_showing")), "合同：纸摊在桌上，等玩家点")
 	_check(bool(con.get("click_anywhere")), "合同：整块屏幕都能点（不会点空）")
+	# 2026-12-08 清掉的那一族：纸上原来还有「[ 先不上桌 ]」和两行模式选项。
+	# 「先不上桌」是假按钮 —— 它和 signed 接的是同一个回调，签不签都进第一轮。
+	_check(not con.has_signal("declined"), "合同：纸上只有一条路（「先不上桌」/ declined 已删）")
+	var props := []
+	for p in con.get_property_list():
+		props.append(str(p.get("name", "")))
+	_check(not props.has("skip_text") and not props.has("mode_pick"),
+		"合同：不再兼模式选择器（skip_text / mode_pick 已从属性表删掉）")
 
 	# 合同期间 HUD 让路：点击由它转发给合同，坦克不响应
 	hud.call("set_blocked", true)
@@ -214,7 +222,7 @@ func _run() -> void:
 
 	# 第二下：签名
 	_check(bool(con.call("click_at", Vector2(1100.0, 380.0))), "合同：凑近后再点被吃下")
-	_check(int(signed_mode[0]) == -1, "合同：第二次点击 = 签名（mode_pick 关着 = -1）")
+	_check(int(signed_mode[0]) == -1, "合同：第二次点击 = 签名（纸上不再选模式，mode 恒 -1）")
 	hud.call("set_blocked", false)
 	_check(not bool(hud.get("input_blocked")), "签完之后 HUD 才放行")
 	await con.call("dismiss")
@@ -449,6 +457,24 @@ func _run() -> void:
 	_check(layout_bad.is_empty(),
 		"用牌收场：耳机 / 黄油走 quiet（不冲大），其余五张照旧 hold（不对的：%s）"
 			% [", ".join(layout_bad)])
+
+	# ---------------- ⑯ 进屋「醒来」这一拍：开始页问过模式就整段不演
+	# 玩家原话："进屋那段眩晕提醒当前模式可以清理掉了，我看着都要晕3D了"。
+	# 老样子：黑幕压到 0.86 →「醒了？」→「这一桌：经典 · 三局」→ 趴下抬头的 8 次横摇。
+	# 模式已经在开始页（TerminalBoot 三个按钮）选过，这段唯一的职责"黑里问模式"不存在了。
+	var wake_was: bool = bool(game.get("wake_pick"))
+	game.set("wake_pick", true)
+	game.set("_mode_from_boot", false)
+	_check(bool(game.call("wants_wake")),
+		"没人问过模式时：进屋仍演「醒来」（直接开 3D 的保底入口还在）")
+	game.set("_mode_from_boot", true)
+	_check(not bool(game.call("wants_wake")),
+		"开始页定过模式：进屋整段「醒来」不演（不压黑 / 不提醒模式 / 不横摇）")
+	game.set("wake_pick", false)
+	_check(not bool(game.call("wants_wake")),
+		"wake_pick 关掉：任何时候都不演（自检 / 抓图那条路）")
+	game.set("wake_pick", wake_was)
+	game.set("_mode_from_boot", false)
 
 	_finish()
 

@@ -28,6 +28,8 @@ class_name HouseGame
 ## 进门落座后先静多久再开口（秒）—— 先让人看清这间屋子，别一进门就开打。
 @export var entry_quiet := 1.0
 ## 进屋第一拍要不要演「断片 → 黑里选模式 → 颤抖醒来」。
+## **只在没人问过模式时才有意义**：从开始页（TerminalBoot）进来时 `_mode_from_boot` = true，
+## 一律不演（不黑、不问、不抖）—— 见 `wants_wake()`。
 ## 关掉 = 直接按经典开打（自检 / 截图 / 调试用）。
 @export var wake_pick := true
 ## 局末停多久再开下一局（秒）。台词自己已经停 ~2.6s，这里只补一个收尾。
@@ -35,6 +37,12 @@ class_name HouseGame
 ## 刚看完开场教程进来时，画面从纯黑淡入要多久（秒）—— 2D 那头停在纯黑，这里是"睁眼"。
 ## 只在 GameSession.from_tutorial 为真时生效，其它入口（自检 / --auto3d / 再来一场）完全不受影响。
 @export var eye_open := 2.5
+## 「断片醒来」那一拍：黑幕从 0.86 升到 0 用多少秒。
+## 屏幕上那句「醒了？」和模式面板**跟着黑幕一起淡出**（不是字先没了）——
+## 想改「醒来怎么接 3D」的手感就动这两个数。
+@export var wake_open := 1.0
+## 醒来时那屏字（模式面板 + 台词）淡出用多少秒；默认和 wake_open 一样，两头一起归零。
+@export var wake_text_fade := 1.0
 ## 一局打完就停在那儿（截图 / 调试）。
 @export var stop_after_round := false
 
@@ -53,6 +61,9 @@ class_name HouseGame
 @export var ammo_box_rounds := 1
 
 var match_flow: MatchFlow = null
+## 模式是不是已经在开始页（TerminalBoot）问过了。
+## 是 → 进屋整个「醒来」演出跳过（`wants_wake()`）：不压黑、不提醒「这一桌：…」、不横摇。
+var _mode_from_boot := false
 
 ## 演出层会**再演一遍"这件东西本身"**的道具 —— 牌桌上那张就别再冲大一次。
 ## 耳机：镜头前会贴一只（present_headphones → _phones_closeup）
@@ -143,18 +154,28 @@ func _ready() -> void:
 	match_flow = MatchFlow.new(Rules.make_rng(_int_arg("--seed=")), null)
 	match_flow.start_match()
 	_bind()
-	# 命令行直接指定模式（截图 / 冒烟 / 自检用）：--mode=classic|endless
+	# 模式从哪来（优先级从高到低）：命令行 --mode= → 开始页选的（GameSession.mode_picked）
+	# → 都没有，才在「醒来」那一拍的黑里问玩家（见 _wake_up）。
+	#   但那只发生在"没人问过模式"时（wants_wake()）：从开始页进来永远走不到。
 	var forced := _mode_arg()
 	if forced >= 0:
+		GameSession.mode_picked = false      ## 命令行说了算，开始页那次选择作废
 		_apply_mode(forced)
+		_reset_match()
+	elif GameSession.mode_picked:
+		## 开始页已经问过「经典模式 / 无尽校验」：直接用，别再在黑里问第二遍。
+		GameSession.mode_picked = false      ## 一次性标记，读完就清（再来一场不重复生效）
+		_mode_from_boot = true
+		_apply_mode(GameSession.mode)
 		_reset_match()
 	if _hud != null:
 		_hud.call("set_mode", match_flow.rules.rounds < 0)
 	_hide_model_garbage()
 	_spawn_cat()
-	# 刚看完开场教程：那头结尾停在纯黑，先把黑幕按满，别让这间屋子"啪"地亮起来。
+	# 刚看完开场教程 / 刚在开始页选完校验方式：那一头都停在近黑，
+	# 先把黑幕按满，别让这间屋子"啪"地亮起来。
 	# 真正的淡入在 _await_entry 开头（读完就把标记清掉，一次性）。
-	if GameSession.from_tutorial and _hud != null:
+	if (GameSession.from_tutorial or _mode_from_boot) and _hud != null:
 		_hud.set_blackout(1.0, 0.0)
 	_await_entry()
 
@@ -219,8 +240,9 @@ func _hide_model_garbage() -> void:
 ## 等进门演完（门口桌上必须是空的，发牌一律在这之后）。
 func _await_entry() -> void:
 	var gen := _gen
-	# 刚看完教程：从纯黑里慢慢睁眼（黑接黑，不闪白）。标记一次性，读完就清。
-	if GameSession.from_tutorial:
+	# 刚看完教程 / 刚从开始页的黑里进来：从纯黑慢慢睁眼（黑接黑，不闪白）。
+	# 标记一次性，读完就清。
+	if GameSession.from_tutorial or _mode_from_boot:
 		GameSession.from_tutorial = false
 		if _hud != null:
 			_hud.set_blackout(0.0, eye_open)
@@ -234,9 +256,10 @@ func _await_entry() -> void:
 		await _entry.entered
 	if gen != _gen:
 		return
-	# ① 一坐下就断片：黑幕压下去 → 黑里选这一桌怎么算 → 颤抖屏幕醒来
+	# ① 一坐下就断片（**只有没人问过模式时才演**，见 wants_wake()）：
+	#    黑幕压下去 → 黑里选模式 → 颤抖屏幕醒来 → 字和黑一起淡出
 	if not _skip_wake():
-		await _wake_pick_mode(gen)
+		await _wake_up(gen)
 		if gen != _gen:
 			return
 	# 落座后先静一秒：看清这间屋子再开口（一进门就开打，看着像秒切）。
@@ -247,11 +270,11 @@ func _await_entry() -> void:
 	if gen != _gen:
 		return
 	# 合同：摆出来给人读（这是屋里唯一讲"怎么点"的地方），但**不卡流程** ——
-	# 读并签 / 先不上桌，两条路都直接进第一轮。模式已经在"醒来"那一刻定过了。
+	# 签完就进第一轮。模式已经在开始页定过了。
 	if _contract != null and not _contract_done and not _has_arg("--skip-contract"):
 		var con_on = _contract.get("enabled")
 		if con_on == null or bool(con_on):
-			print("[3d] 合同：纸摊在桌上（读它，或「先不上桌」）")
+			print("[3d] 合同：纸摊在桌上（点它凑近，再点一下就是签）")
 			_contract.call("appear")
 			if _hud != null:
 				_hud.set_blocked(true)      ## 合同摆着时：坦克 / 目标环全部待机
@@ -269,10 +292,23 @@ func _await_entry() -> void:
 	_begin_round()
 
 
-## 摆"醒来 + 选模式"这一拍：--skip-wake / --auto3d / --mode= 都跳过（截图与自检用）。
+## 逻辑层：进屋这一拍「断片 → 黑里选模式 → 颤抖醒来」**该不该演**。
+##
+## 只有"没人问过模式"时才该演（直接开 HOUSE3D.tscn 调试、或命令行没给 --mode）。
+## 从开始页（TerminalBoot）进来时 `_mode_from_boot` = true —— 模式已经选过了，
+## 再压黑一次、再说一遍「这一桌：经典 · 三局」、再横摇八下，只有晕、没有信息。
+## 玩家原话："进屋那段眩晕提醒当前模式可以清理掉了……我看着都要晕3D了"。
+##
+## 拆成两层是为了**测得动**：`_skip_wake()` 在 headless 下恒为 true，行为根本观察不到；
+## 自检只问这一层（不看有没有人在看）。
+func wants_wake() -> bool:
+	return wake_pick and not _mode_from_boot
+
+
+## 实际要不要演：在 `wants_wake()` 之上再叠「没人看 / 自检 / 抓图」这些外部条件。
 ## 无头也一律跳过 —— 那里没人点选项，摆了就把流程卡死。
 func _skip_wake() -> bool:
-	if not wake_pick:
+	if not wants_wake():
 		return true
 	if DisplayServer.get_name() == "headless":
 		return true
@@ -280,9 +316,12 @@ func _skip_wake() -> bool:
 		or _has_arg("--mode=classic")
 
 
-## 断片：黑幕压到 0.86 → 黑里选这一桌怎么算 → 颤抖着醒来（黑幕拉亮）。
-## 模式**只在这里定**（合同纸上不再选）；无尽要经典通关过才解锁。
-func _wake_pick_mode(gen: int) -> void:
+## 断片：黑幕压到 0.86 → 黑里说「醒了？」→ 黑里选模式 → 颤抖着醒来
+## → **字和黑幕一起淡出**（睁眼那一刻屏幕上什么都不留）。
+##
+## **只有"没人问过模式"时才走得到这里**（见 `wants_wake()`）：从开始页进来的玩家
+## 走的是 `_await_entry` 开头那条"从纯黑渐亮"的路（`set_blackout(0, eye_open)`，不抖）。
+func _wake_up(gen: int) -> void:
 	if _hud == null:
 		return
 	_hud.set_blocked(true)
@@ -294,35 +333,49 @@ func _wake_pick_mode(gen: int) -> void:
 	if GameSession.serial > 0:
 		hello = "#%d，醒了？" % GameSession.serial
 	_hud.call("say_text", hello)
+	if _hud.has_method("pin_line"):
+		_hud.call("pin_line")             ## 钉住：等会儿和黑幕一起淡出，别自己先没了
 	await _wait(0.6)
 	if gen != _gen:
 		return
 	var locked: Array = []
 	if not _classic_cleared():
-		locked.append(1)          ## 无尽先锁着：通关经典三局才开
+		locked.append(1)          ## 无尽先锁着：通关经典三局才开（开始页那条路不上锁）
 	_hud.call("show_choice", "这一桌，怎么算。",
 		"经典三局：生命 2 / 4 / 6，三局全胜。\n无尽：一条命打到底，输了就什么都没有。",
 		PackedStringArray(["经典 · 三局", "无尽 · 不限局"]), locked)
 	var idx: int = await _hud.choice_picked
 	if gen != _gen:
 		return
-	_hud.call("hide_choice")
 	_apply_mode(idx)
 	_reset_match()
+	# _reset_match 会顺手清掉教学台词：重新钉一句，让它在睁眼时和黑幕一起淡出。
+	var picked: bool = match_flow != null and match_flow.rules.rounds < 0
+	_hud.call("say_text", "这一桌：%s" % ("无尽 · 不限局" if picked else "经典 · 三局"))
+	if _hud.has_method("pin_line"):
+		_hud.call("pin_line")
 	if _pres != null:
 		await _pres.present_wake()
 	if gen != _gen:
 		return
-	_hud.set_blackout(0.0, 1.0)
-	await _wait(0.6)
+	# 睁眼：黑幕升起来的同时，那屏字（面板 + 台词）跟着一起淡掉。
+	# 玩家原话："醒来应该是字跟黑幕一起淡出，而不是字先没了。" 时长见 wake_open / wake_text_fade。
+	_hud.set_blackout(0.0, maxf(wake_open, 0.0))
+	if _hud.has_method("fade_choice"):
+		_hud.call("fade_choice", wake_text_fade)
+	if _hud.has_method("fade_line"):
+		_hud.call("fade_line", wake_text_fade)
+	await _wait(maxf(maxf(wake_open, wake_text_fade), 0.0) + 0.05)
 	if gen != _gen:
 		return
+	_hud.call("hide_choice")
 	_hud.call("say_text", "")
 	_hud.set_blocked(false)
 
 
-## 合同这一段：读完签字 / 点「先不上桌」，两条路都往下走。
-## **不在这里选模式**（mode 恒为 -1 的那个时代已经过去了），所以不看返回值。
+## 合同这一段：纸摊在桌上 → 玩家点一下（镜头凑近）→ 再点一下签完 → 往下走。
+## **纸上只有一条路**（签）：模式在开始页定过，「先不上桌」那条假路 2026-12-08 已删
+## （它和签署接的是同一个 on_done，签不签都进第一轮）。见 争议.md 十六。
 func _wait_contract(gen: int) -> void:
 	if _contract == null:
 		return
@@ -330,8 +383,6 @@ func _wait_contract(gen: int) -> void:
 	var on_done := func(_x = null) -> void: done[0] = true
 	if _contract.has_signal("signed"):
 		_contract.connect("signed", on_done, CONNECT_ONE_SHOT)
-	if _contract.has_signal("declined"):
-		_contract.connect("declined", on_done, CONNECT_ONE_SHOT)
 	await _contract.tapped
 	if gen != _gen:
 		return

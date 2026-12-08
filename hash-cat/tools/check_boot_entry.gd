@@ -14,7 +14,11 @@ func _run() -> void:
 	get_root().add_child(page)
 	await process_frame
 	page._skip_boot()
+	page.type_speed = 2000.0
+	page.menu_fade = 0.01
 	page.start_game()
+	await process_frame
+	page.choose_mode(RunRules.Kind.CLASSIC)   ## 开始页先问「校验方式」，选完才动身
 
 	var waited := 0.0
 	while current_scene == null and waited < 40.0:

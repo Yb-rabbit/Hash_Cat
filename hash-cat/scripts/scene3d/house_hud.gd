@@ -514,6 +514,15 @@ func is_showing() -> bool:
 	return _showing
 
 
+## 把当前这句**钉住**：不再按 hold_sec 自己消失，等 fade_line / clear 来收。
+## 给「醒来」那一拍用 —— 那句「醒了？」必须和黑幕一起淡出，
+## 不能在黑幕还没升起来的时候就被计时收走（玩家原话："字先没了"）。
+func pin_line() -> void:
+	if not _showing:
+		return
+	_show_left = 1.0e9
+
+
 ## 这一句已经在屏幕上多久了（秒；没在显示就返回很大，等于"随便切"）。
 ## HouseGame 靠它保证"字至少给玩家看一眼再切"—— 刚出来的字被运镜立刻抹掉，
 ## 那一句就等于没说过。
@@ -567,6 +576,28 @@ func _hide_line(instant: bool) -> void:
 		return
 	_tween = create_tween()
 	_tween.tween_property(_bar, "modulate", Color(1, 1, 1, 0), maxf(fade_out, 0.01))
+	_tween.tween_callback(func() -> void:
+		_bar.visible = false
+		_fading = false
+		line_finished.emit())
+
+
+## 醒来那一拍：字幕跟着黑幕**一起淡出**（时长由外面给，见 house_game.wake_text_fade）。
+## 和 _hide_line(false) 走同一条 tween 通道，只是时长不取 fade_out —— 这样才能和
+## set_blackout(0.0, t) 同时归零：黑升起来的那一刻，字也刚好没了。
+func fade_line(dur: float) -> void:
+	if not _showing:
+		_bar.visible = false
+		return
+	if dur <= 0.0:
+		_hide_line(true)
+		return
+	_showing = false
+	_fading = true
+	if _tween != null and _tween.is_valid():
+		_tween.kill()
+	_tween = create_tween()
+	_tween.tween_property(_bar, "modulate", Color(1, 1, 1, 0), dur)
 	_tween.tween_callback(func() -> void:
 		_bar.visible = false
 		_fading = false
@@ -1088,6 +1119,22 @@ func hide_choice() -> void:
 	_choice_on = false
 	if _choice != null:
 		_choice.visible = false
+
+
+## 醒来那一拍：选项面板跟着黑幕**一起淡出**（不是啪一下消失，玩家原话：
+## 「醒来应该是字跟黑幕一起淡出，而不是字先没了」）。
+## 时长由外面给（house_game.wake_text_fade）；调用瞬间就不再吃点击。
+func fade_choice(dur: float) -> void:
+	_choice_on = false
+	if _choice == null or not _choice.visible:
+		return
+	if dur <= 0.0:
+		_choice.visible = false
+		_choice.modulate = Color(1, 1, 1, 1)
+		return
+	var tw := create_tween()
+	tw.tween_property(_choice, "modulate", Color(1, 1, 1, 0), dur)
+	tw.tween_callback(func() -> void: _choice.visible = false)
 
 
 func choice_visible() -> bool:

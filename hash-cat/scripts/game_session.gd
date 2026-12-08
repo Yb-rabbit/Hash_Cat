@@ -11,6 +11,11 @@ static var mode: int = RunRules.Kind.CLASSIC
 ## 纯装饰 + 记号：教程铭牌、3D 醒来那句「#N」、结算终端都用它，**不参与任何规则**。
 static var serial: int = 0
 
+## 模式是"开始页明确选过"的吗（经典模式 / 无尽校验）：开始页选了就置 true，
+## 屋子进门读到就清 —— 所以屋里「醒来」那一拍不会再问第二遍。
+## 和 from_tutorial 一样是**一次性内存标记**，不落盘（重开游戏 = 没选过，开始页会重新问）。
+static var mode_picked: bool = false
+
 ## 刚看完开场教程（2D 轮盘仪）进来：教程那头停在纯黑，3D 这边要从黑里淡入「睁眼」。
 ## 一次性标记：house_game 进门那一拍读到就清掉，之后「再来一场」不再走这条路。
 static var from_tutorial: bool = false

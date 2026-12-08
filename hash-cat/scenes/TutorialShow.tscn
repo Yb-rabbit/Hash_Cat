@@ -148,12 +148,6 @@ mouse_filter = 2
 theme_override_constants/separation = 10
 alignment = 1
 
-[node name="Ammo" type="Label" parent="Center/Machine/Body/Screen/ScreenBox" unique_id=1466958827]
-layout_mode = 2
-theme_type_variation = &"Small"
-text = "—"
-horizontal_alignment = 1
-
 [node name="Say" type="PanelContainer" parent="Center/Machine/Body" unique_id=764376617]
 custom_minimum_size = Vector2(0, 84)
 layout_mode = 2
@@ -178,7 +172,7 @@ alignment = 1
 [node name="Hint" type="Label" parent="Center/Machine/Body" unique_id=978821369]
 layout_mode = 2
 theme_type_variation = &"Small"
-text = "点击任意处继续 · Esc 跳过"
+text = "点击任意处继续"
 horizontal_alignment = 1
 
 [node name="Void" type="ColorRect" parent="."]

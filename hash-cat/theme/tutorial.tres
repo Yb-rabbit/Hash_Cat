@@ -85,17 +85,17 @@ corner_radius_bottom_right = 8
 corner_radius_bottom_left = 8
 
 [sub_resource type="StyleBoxFlat" id="SB_dot_blank"]
-bg_color = Color(0.490196, 0.85098, 0.478431, 1)
+bg_color = Color(0.290196, 0.615686, 0.94902, 1)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.490196, 0.85098, 0.478431, 1)
+border_color = Color(0.290196, 0.615686, 0.94902, 1)
 corner_radius_top_left = 8
 corner_radius_top_right = 8
 corner_radius_bottom_right = 8
 corner_radius_bottom_left = 8
-shadow_color = Color(0.490196, 0.85098, 0.478431, 0.6)
+shadow_color = Color(0.290196, 0.615686, 0.94902, 0.6)
 shadow_size = 10
 
 [sub_resource type="StyleBoxFlat" id="SB_dot_cur"]
@@ -104,13 +104,13 @@ border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(1, 0.94902, 0.815686, 1)
+; "正在打这一颗"只用暖色细边表示，**不发光、也不用蓝白** ——
+; 蓝白会和"新鲜"（DotBlank）撞在一起，于是"当前"看着像"这颗是新鲜的"，等于剧透。
+border_color = Color(1, 0.87451, 0.627451, 1)
 corner_radius_top_left = 8
 corner_radius_top_right = 8
 corner_radius_bottom_right = 8
 corner_radius_bottom_left = 8
-shadow_color = Color(1, 0.94902, 0.815686, 0.6)
-shadow_size = 12
 
 [sub_resource type="StyleBoxFlat" id="SB_dot_live"]
 bg_color = Color(1, 0.352941, 0.235294, 1)

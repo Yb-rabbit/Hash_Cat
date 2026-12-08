@@ -24,8 +24,8 @@ func _initialize() -> void:
 
 
 func _watchdog() -> void:
-	await create_timer(150.0).timeout
-	_log("看门狗：150s 还没结束，强制退出")
+	await create_timer(240.0).timeout
+	_log("看门狗：240s 还没结束，强制退出")
 	_report(false)
 	quit(2)
 
@@ -54,16 +54,23 @@ func _run() -> void:
 	#（玩家已经看过教程时 tutorial_seen = true，先设 false 会被它冲掉 → 开始页直接进屋）。
 	Settings.ensure_loaded()
 	var seen_before := Settings.tutorial_seen
-	Settings.tutorial_seen = false            ## 假装第一次来（只动内存，不落盘）
-	_log("② 开始页之前：tutorial_seen 已置 false")
+	# 经典模式现在**每次都先演 2D 教程**（_target_scene 不看 tutorial_seen），
+	# 这里照样置 false 只是为了模拟"第一次来"，不再是必要条件。
+	Settings.tutorial_seen = false
+	_log("② 开始页之前：tutorial_seen 已置 false（经典必演教程，这个标记不再拦路）")
 
 	# ① 开始页：点「开始游戏」→ 应该先进教程
 	var boot = (load(BOOT) as PackedScene).instantiate()
 	boot.persist_settings = false
+	boot.type_speed = 2000.0
+	boot.menu_fade = 0.01
+	boot.scramble_time = 0.0          ## 冒烟不等转场（乱码留给实机 / 截图）
 	get_root().add_child(boot)
 	await process_frame
 	boot.start_game()
-	_log("① 已经点了开始游戏，等场景…")
+	await process_frame
+	boot.choose_mode(RunRules.Kind.CLASSIC)   ## 开始页先问「校验方式」：选经典
+	_log("① 已经选了「经典模式」，等场景…")
 	var ok1 := await _wait_scene("TutorialShow", 12.0)
 	_log("① 开始页 → %s" % _scene_name())
 
@@ -99,6 +106,13 @@ func _run() -> void:
 	var ok3 := alpha > 0.25
 	_log("③ 进屋黑幕 = %.2f（>0.25 = 真的从纯黑淡入）" % alpha)
 
+	## ③b 进屋那一段「醒来」不许演：开始页已经问过模式（_mode_from_boot）
+	##     → wants_wake() 必须是 false。演了就是又压黑一次、再说一遍「这一桌：经典 · 三局」、
+	##     再横摇八下 —— 玩家原话："进屋那段眩晕提醒当前模式可以清理掉了，我看着都要晕3D了"。
+	var ok3b: bool = game != null and bool(game.get("_mode_from_boot")) \
+			and not bool(game.call("wants_wake"))
+	_log("③b 进屋不演「醒来」（模式已在开始页定过）= %s" % str(ok3b))
+
 	var ok4 := not GameSession.from_tutorial
 	_log("④ from_tutorial 已被屋子读掉 = %s" % str(ok4))
 
@@ -108,11 +122,46 @@ func _run() -> void:
 		str(game != null),
 		"经典" if ok5 and int(flow.rules.rounds) > 0 else "无尽/未知"])
 
+	# ⑥ 「无尽校验」那条入口（这次改动的正题）：开始页选无尽 → 不演教程、直接进屋子，且按无尽开
+	var ok6 := await _check_endless()
+	_log("⑥ 无尽校验入口 = %s" % str(ok6))
 	Settings.tutorial_seen = seen_before
-	var all_ok := ok1 and ok2 and ok3 and ok4 and ok5
+	var all_ok := ok1 and ok2 and ok3 and ok3b and ok4 and ok5 and ok6
 	_log("结论：%s" % ("全通" if all_ok else "有断点"))
 	_report(all_ok)
 	quit(0 if all_ok else 1)
+
+
+## ⑥ 从开始页真的走一遍「无尽校验」：教程一次都不许演，直接进屋子，并且按无尽的规则开。
+func _check_endless() -> bool:
+	Settings.tutorial_seen = false        ## 故意"没看过教程"：无尽也不该演
+	var old := current_scene
+	var boot = (load(BOOT) as PackedScene).instantiate()
+	boot.persist_settings = false
+	boot.type_speed = 2000.0
+	boot.menu_fade = 0.01
+	boot.scramble_time = 0.0
+	get_root().add_child(boot)
+	await process_frame
+	boot._skip_boot()
+	boot.start_game()
+	await process_frame
+	boot.choose_mode(RunRules.Kind.ENDLESS)
+	var left := 40.0
+	while left > 0.0 and (current_scene == null or current_scene == old):
+		await create_timer(0.1).timeout
+		left -= 0.1
+	var house := current_scene
+	_log("⑥ 选了无尽之后进入：%s" % _scene_name())
+	var ok_scene: bool = house != null and str(house.name) == "HOUSE3D"
+	var game = house.get_node_or_null("Game") if house != null else null
+	var flow = game.get("match_flow") if game != null else null
+	var ok_mode: bool = flow != null and int(flow.rules.rounds) < 0
+	_log("⑥ 直接进屋=%s ／ 屋里 rounds = %s（-1 = 无尽）" % [
+		str(ok_scene), str(int(flow.rules.rounds)) if flow != null else "?"])
+	if boot != null and is_instance_valid(boot):
+		boot.queue_free()
+	return ok_scene and ok_mode
 
 
 func _scene_name() -> String:

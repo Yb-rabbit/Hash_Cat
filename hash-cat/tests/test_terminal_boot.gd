@@ -8,9 +8,11 @@ extends SceneTree
 ## 外观（颜色 / 字号 / 日志文案）随便改，不该红的不会红。
 
 const Settings = preload("res://scripts/settings.gd")
+const GameSession = preload("res://scripts/game_session.gd")
 
 const SCENE_PATH := "res://scenes/menu/TerminalBoot.tscn"
 const GAME_PATH := "res://scenes/HOUSE3D.tscn"
+const TUT_PATH := "res://scenes/TutorialShow.tscn"
 
 var fails := 0
 var checks := 0
@@ -196,9 +198,127 @@ func _run() -> void:
 				hint.get_global_rect().position.y if hint != null else -1.0, r_quit.end.y])
 
 	# ---- 开始：go_to_game 关着时只走流程，不切场景 ----
+	# 打字速度放慢：专门抓"点开始游戏时整页从头重放"（只比对最终文本抓不到过程）。
+	menu.type_speed = 30.0
+	var log_len_before_ask := rich.get_parsed_text().length()
 	(start_btn as BaseButton).pressed.emit()
 	await process_frame
 	_check(current_scene == null, "go_to_game 关着时不切场景（测试不污染）")
+
+	# ---- 校验方式：点「开始游戏」→ **三行按钮原地换文案** ----
+	# 玩家原话："直接更新按钮跟它们对应的属性（这样也保持位置风格统一）？视觉上能保持
+	# 只有三个按钮在执行运作不是更好吗"。所以这一页永远只有那三行按钮。
+	_check(menu._asking_mode, "点「开始游戏」→ 进入校验方式询问")
+	_check(menu.get_node_or_null("Center/Window/Body/ModeRow") == null,
+		"没有第二排按钮（ModeRow 已删，屏幕上只有三行）")
+	_check((menu_col as Control).visible, "询问时三行菜单仍在（不藏起一套再换另一套）")
+	_check((start_btn as Control).text == "经典模式", "第 1 行原地变成「经典模式」")
+	_check((set_btn as Control).text == "无尽校验", "第 2 行原地变成「无尽校验」")
+	_check((quit_btn as Control).text == "返回", "第 3 行原地变成「返回」")
+	_check((start_btn as Control).custom_minimum_size == Vector2(0, 44)
+		and (set_btn as Control).custom_minimum_size == Vector2(0, 44)
+		and (quit_btn as Control).custom_minimum_size == Vector2(0, 44),
+		"三行尺寸没变（还是 0×44 通栏）")
+	_check((start_btn as Button).alignment == HORIZONTAL_ALIGNMENT_LEFT
+		and (start_btn as Control).theme_type_variation == &"TermButton",
+		"三行仍左对齐 + TermButton（位置风格统一）")
+	# 顶上那套 `mount / OK / READY / WAITING...` 是标题 / 背景：**一律不清屏**
+	# （玩家原话："保留上面那些文本不动，变的是下面三个按钮跟对应那条待选"）。
+	var typed := false
+	var min_vc := 1 << 30
+	for _i in 400:
+		await process_frame
+		if rich.visible_characters >= 0:
+			min_vc = mini(min_vc, rich.visible_characters)
+		if rich.get_parsed_text().contains("待选"):
+			typed = true
+			break
+	_check(typed, "询问时终端继续输出（`$ ./hash-cat --verify` + `校验方式… 待选`）")
+	_check(min_vc >= log_len_before_ask,
+		"只打新行，没有从第 0 个字重放（最小可见字数 %d ≥ 询问前 %d）" % [
+			min_vc, log_len_before_ask])
+	menu.type_speed = 2000.0
+	var log_now := rich.get_parsed_text()
+	_check(log_now.contains("--verify") and log_now.contains("待选"), "这次的两行都在")
+	_check(log_now.contains("mount") and log_now.contains("READY")
+		and log_now.contains("WAITING"),
+		"顶上那套标题 / 启动日志原样留着（不清屏）")
+	# 三行仍自上而下 / 居中 / 通栏（多打两行只会让整块跟着日志往下走一点，风格不变）
+	var rr_start := (start_btn as Control).get_global_rect()
+	var rr_set := (set_btn as Control).get_global_rect()
+	var rr_quit := (quit_btn as Control).get_global_rect()
+	_check(rr_start.end.y <= rr_set.position.y and rr_set.end.y <= rr_quit.position.y,
+		"询问时三行仍自上而下不重叠")
+	_check(absf(rr_start.position.x + rr_start.size.x * 0.5 - 640.0) <= 4.0,
+		"询问时三行仍随窗体居中（中心 %.1f）" % (rr_start.position.x + rr_start.size.x * 0.5))
+	_check(rr_start.size.x >= r_start.size.x - 1.0,
+		"询问时三行仍是通栏宽（%.1f / 询问前 %.1f）" % [rr_start.size.x, r_start.size.x])
+
+	# Esc 不再是一条退路：想退只能点第 3 行「返回」
+	menu._unhandled_input(_key(KEY_ESCAPE))
+	await process_frame
+	_check(menu._asking_mode and (start_btn as Control).text == "经典模式",
+		"询问态按 Esc 不打断（还停在「经典模式 / 无尽校验 / 返回」）")
+
+	# 防误触：摊开那一刻的余波（双击 / Enter 连发）不算选择
+	menu.ask_grace = 5.0
+	menu._ask_at = Time.get_ticks_msec()
+	menu._on_menu_row(0)
+	_check(menu._asking_mode, "grace 之内点第 1 行不算选择（还停在询问态）")
+	menu.ask_grace = 0.0
+	menu._ask_at = 0
+
+	var seen_mode: Array = []
+	menu.mode_chosen.connect(func(k: int) -> void: seen_mode.append(k))
+	GameSession.mode = RunRules.Kind.CLASSIC
+	GameSession.mode_picked = false
+	var log_before_pick := rich.get_parsed_text()
+	(start_btn as BaseButton).pressed.emit()
+	for _i in 60:
+		await process_frame
+	_check(rich.get_parsed_text() == log_before_pick,
+		"选完不再追加「已选 …」（「待选」保持原样，选哪个靠按钮高亮说）")
+	_check(GameSession.mode == RunRules.Kind.CLASSIC and GameSession.mode_picked,
+		"点第 1 行「经典模式」→ 记下经典 + mode_picked")
+	_check(seen_mode.size() == 1 and int(seen_mode[0]) == RunRules.Kind.CLASSIC,
+		"点第 1 行「经典模式」→ 发 mode_chosen(经典)")
+	_check((start_btn as Control).text == "开始游戏" and (quit_btn as Control).text == "退出",
+		"选完文案自动复原（回到 开始 / 设置 / 退出）")
+	_check(current_scene == null, "go_to_game 关着时选了也不切场景")
+	# 再走一遍「无尽」那条路（go_to_game 关着时这一页不锁死，能反复问）
+	GameSession.mode_picked = false
+	menu.start_game()
+	await process_frame
+	(set_btn as BaseButton).pressed.emit()
+	for _i in 30:
+		await process_frame
+	_check(GameSession.mode == RunRules.Kind.ENDLESS and GameSession.mode_picked,
+		"点第 2 行「无尽校验」→ 记下无尽 + mode_picked")
+	_check(seen_mode.size() == 2 and int(seen_mode[1]) == RunRules.Kind.ENDLESS,
+		"点第 2 行「无尽校验」→ 发 mode_chosen(无尽)")
+	# 无尽不进教程（教程演的是经典三局那套）：终端机错乱一下直接进屋。
+	_check(menu.next_scene_path() == GAME_PATH,
+		"选无尽 → 跳过教程，直接进屋（%s）" % menu.next_scene_path())
+	# 经典**每次都先演 2D 教程**：tutorial_seen 只表示"演过"，不表示"以后不许再演"
+	# （玩家机器上它早就是 true，于是"经典模式的 2D 教学"被这道门吞掉了）。
+	GameSession.mode = RunRules.Kind.CLASSIC
+	Settings.tutorial_seen = true
+	_check(menu.next_scene_path() == TUT_PATH,
+		"选经典 → 先演 2D 教程（tutorial_seen=true 也照演：%s）" % menu.next_scene_path())
+	Settings.tutorial_seen = false
+	_check(menu.next_scene_path() == TUT_PATH,
+		"选经典 → 先演 2D 教程（没看过也演：%s）" % menu.next_scene_path())
+	# 第 3 行「返回」：文案换回主菜单（Esc 已经不是退路了，见上）
+	# 反复进出询问**不许**把同样的两行再刷一遍（玩家原话："选开始游戏的时候还是会被重新输出?"）
+	var log_before_reask := rich.get_parsed_text()
+	menu.start_game()
+	await process_frame
+	_check(menu._asking_mode, "再点「开始游戏」→ 又进询问态")
+	_check(rich.get_parsed_text() == log_before_reask, "再进询问 → 终端不重复输出同样的两行")
+	(quit_btn as BaseButton).pressed.emit()
+	_check(not menu._asking_mode, "点第 3 行「返回」→ 回到主菜单")
+	_check((start_btn as Control).text == "开始游戏" and (set_btn as Control).text == "设置"
+		and (quit_btn as Control).text == "退出", "返回后三行文案复原")
 
 	# ---- 设置：只有音量，且不碰窗口 ----
 	var music_index := AudioServer.get_bus_index(Settings.BUS_MUSIC)

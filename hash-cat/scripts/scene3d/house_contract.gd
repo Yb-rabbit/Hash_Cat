@@ -1,19 +1,19 @@
 class_name HouseContract
 extends Node3D
-## 桌上那张**免责书**：入场后必须先点它，签完才进第一轮。
+## 桌上那张**免责书**：入场后摊在桌上，点它凑近看，再点一下就签完（**不卡流程**）。
 ##
 ## 对齐原版（恶魔轮盘）：一张**平摊在桌上**的纸，黑白字，**不发光、不立起来、没有边框**。
 ## 离得远只看出是张纸（字太小读不清）；纸会极慢地**呼吸**（±5% 亮度）= 零文字的「点我」。
-## 点一下 → 镜头移到纸正上方凑近 → 看清了再点 → 盖章 → 抬回来 → 纸淡出 1 秒。
+## 点一下 → 镜头移到纸正上方凑近 → 看清了再点 → 签下 → 抬回来 → 纸淡出 1 秒。
 ##
 ## 规矩：不认识规则 / 血量 / 模式。只负责「摊着 → 被点 → 近处签 → 淡出」。
+## 纸上**只有一条路**（签）：没有模式选择、没有「先不上桌」（见 争议.md 十六）。
 
 ## 玩家点了纸（还远）—— 调用方据此把镜头凑近。
 signal tapped
-## 在近处签了。mode = -1（没开模式选择）/ 0（经典）/ 1（无尽）。
+## 在近处签了。**纸上不再选模式**（模式在开始页 TerminalBoot 定过），mode 恒为 -1 ——
+## 参数留着，是为了以后真要在纸面选模式时不用改信号形状（见 争议.md 十六）。
 signal signed(mode: int)
-## 玩家点了「先不上桌」：不签，直接进屋（决定权在玩家，纸不卡流程）。
-signal declined
 
 ## 四段：远处等点 → 镜头在靠近（不吃点击）→ 近处可签 → 签完。
 const STAGE_FAR := 0
@@ -62,19 +62,12 @@ const STAGE_DONE := 3
 @export_multiline var title_text := "免责书"
 @export_multiline var body_text := "一、本机不含真实枪械与真实电流。\n二、「血格」是演出，一格都不疼。\n三、若中途不适，请合眼深呼吸。\n四、签名即表示你看过下面那遍演示。"
 @export var sign_text := "[ 点击签署 ]"
-## 「先不上桌」那一行的字：点了 = 不签也进屋（纸只是形式，不卡流程）。空串 = 不提供这条路。
-@export var skip_text := "[ 先不上桌 ]"
 ## 签完之后纸上留一行什么（空串 = 什么都不留）。
+##
+## ⚠️ 纸上**不再有模式选择、也不再有第二条路**（2026-12-08 清掉）：
+## 模式在开始页（TerminalBoot）定过；当年「先不上桌」和「签署」是两条路，
+## 现在只剩签 —— 签不签走的是同一段流程，那条路是假的（见 争议.md 十六）。
 @export var signed_text := "已签署"
-
-@export_group("模式选择")
-## 关掉 = 凑近后点纸面任意位置就是签署（signed 传 -1）。
-## 打开 = 下半页分两行选项，点哪行就是哪个模式。
-@export var mode_pick := false
-@export var mode_classic_text := "经典 · 三局"
-@export var mode_endless_text := "无尽 · 不限局"
-## 无尽要不要上锁（true = 只能看不能点）。
-@export var mode_endless_locked := false
 
 @export_group("开关")
 ## 关掉 = 这张纸完全不出现（调试 / 自检 / 截图用）。
@@ -89,9 +82,6 @@ var _ink_mat: StandardMaterial3D = null
 var _title: Label = null
 var _text: RichTextLabel = null
 var _hint: Label = null
-var _skip: Label = null              ## 「先不上桌」那一行
-var _opt_a: Label = null
-var _opt_b: Label = null
 var _stage := STAGE_FAR
 var _done := false                   ## 签过了（一次性）
 var _breath := 0.0                   ## 呼吸相位（零文字的「这里能点」）
@@ -189,22 +179,9 @@ func _build_ui() -> void:
 	_text.add_theme_constant_override("line_separation", int(round(10.0 * k)))   ## 默认行距太挤
 	ui.add_child(_text)
 
-	_opt_a = _mk_label("OptA", int(round(float(body_size) * k)), ink_color)
-	_opt_a.position = Vector2(28.0 * k, float(view_size.y) - 112.0 * k)
-	ui.add_child(_opt_a)
-
-	_opt_b = _mk_label("OptB", int(round(float(body_size) * k)), ink_color)
-	_opt_b.position = Vector2(28.0 * k, float(view_size.y) - 88.0 * k)
-	ui.add_child(_opt_b)
-
 	_hint = _mk_label("Hint", int(round(float(body_size) * k)), accent_color)
 	_hint.position = Vector2(28.0 * k, float(view_size.y) - 54.0 * k)
 	ui.add_child(_hint)
-
-	_skip = _mk_label("Skip", int(round(float(body_size) * k)), ink_color)
-	_skip.position = Vector2(28.0 * k, float(view_size.y) - 86.0 * k)
-	_skip.text = skip_text
-	ui.add_child(_skip)
 
 
 func _mk_label(n: String, fs: int, c: Color) -> Label:
@@ -246,13 +223,6 @@ func _fill_text() -> void:
 		_text.text = _redden(body_text)
 	if _hint != null:
 		_hint.text = sign_text
-	if _opt_a != null:
-		_opt_a.text = mode_classic_text if mode_pick else ""
-	if _opt_b != null:
-		if mode_pick:
-			_opt_b.text = mode_endless_text + ("（通关后开放）" if mode_endless_locked else "")
-		else:
-			_opt_b.text = ""
 
 
 ## 淡出用：纸和字一起变透明（a 从 1 掉到 0）。
@@ -308,7 +278,7 @@ func dismiss() -> void:
 # ---------------------------------------------------------------- 点击（只认左键）
 
 ## 远处点 = 凑近；近处点 = 签名。
-func _click(uv: Vector2) -> void:
+func _click() -> void:
 	print("[CONTRACT] click stage=%d" % _stage)
 	match _stage:
 		STAGE_FAR:
@@ -318,23 +288,9 @@ func _click(uv: Vector2) -> void:
 			Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 			tapped.emit()                  ## 立刻推进，没有延迟
 		STAGE_NEAR:
-			var pick := -1
-			# 「先不上桌」：不签也进屋（在 sign_text 上面那一带）
-			if not mode_pick and not skip_text.is_empty() and uv.y > 0.78 and uv.y <= 0.87:
-				_stage = STAGE_DONE
-				declined.emit()
-				return
-			if mode_pick:
-				if uv.y > 0.72 and uv.y <= 0.86:
-					pick = 0
-				elif uv.y > 0.86:
-					if mode_endless_locked:
-						return
-					pick = 1
-				else:
-					return
+			# 近处点哪都是签：纸上只剩一行「[ 点击签署 ]」，没有第二条路可走。
 			_stage = STAGE_DONE
-			signed.emit(pick)
+			signed.emit(-1)                ## 纸上不再选模式，mode 恒 -1
 		STAGE_DONE:
 			pass                           ## 签过了：吃掉，不留静默死角
 
@@ -417,9 +373,7 @@ func click_at(mouse_pos: Vector2) -> bool:
 	if not visible or _stage == STAGE_DONE:
 		return false
 	var uv := screen_uv(mouse_pos)
-	if uv.x < 0.0:
-		if not click_anywhere:
-			return false          ## 点在纸外：不吃，让别的东西去响应
-		uv = Vector2(0.5, 0.5)
-	_click(uv)
+	if uv.x < 0.0 and not click_anywhere:
+		return false              ## 点在纸外：不吃，让别的东西去响应
+	_click()
 	return true

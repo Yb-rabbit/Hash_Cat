@@ -16,7 +16,7 @@ const Settings = preload("res://scripts/settings.gd")
 const GameSession = preload("res://scripts/game_session.gd")
 
 signal finished          ## 演完了（正常收尾，已准备进屋）
-signal skipped           ## 被玩家跳过（Esc）
+signal skipped           ## 被跳过（skip()：自检 / 工具用；玩家已经不能按 Esc 跳了）
 
 ## 谁的座位（和 Rules.Side 一致，直接用常量免得混）
 const PLAYER := 0
@@ -37,7 +37,6 @@ const T_SELF := 1
 @export var plate: Label
 @export var serial_label: Label
 @export var round_lab: Label
-@export var ammo_lab: Label
 @export var say_text: RichTextLabel
 @export var hint: Label
 @export var choices: HBoxContainer
@@ -54,11 +53,14 @@ const T_SELF := 1
 @export_group("演出参数")
 ## 一秒钟打几个字（0 = 整句直接出现）。
 @export var type_speed := 45.0
+## 开场从黑里亮起来用多久（秒）—— 上一页（开场终端）被打乱成黑，这头接住。
+## 0 = 不淡入（直接亮）；fast（自检 / 截图）也直出。
+@export var rise_time := 0.45
 ## 一句说完停多久再进下一拍。
 @export var line_hold := 0.35
 ## headless / 截图：所有等待只等一帧（测试与出图用）。
 @export var fast := false
-## 点空白 = 打字立刻完成 / 立刻进入下一拍。关掉就只认 Esc。
+## 点空白 = 打字立刻完成 / 立刻进入下一拍。关掉就只剩"自动播完"这一条路。
 @export var skip_on_click := true
 
 # ---------------------------------------------------------------- 目标
@@ -78,7 +80,6 @@ const FALLBACK_PATHS := {
 	"plate": "Center/Machine/Body/TopBar/Plate",
 	"serial_label": "Center/Machine/Body/TopBar/Serial",
 	"round_lab": "Center/Machine/Body/Screen/ScreenBox/Seats/Mid/Round",
-	"ammo_lab": "Center/Machine/Body/Screen/ScreenBox/Ammo",
 	"say_text": "Center/Machine/Body/Say/SayText",
 	"hint": "Center/Machine/Body/Hint",
 	"choices": "Center/Machine/Body/Choices",
@@ -138,7 +139,7 @@ const BEATS := [
 	{"op": "roll"},
 	{"op": "say", "text": "两条薄荷：一条新鲜，一条过期",
 		"small": "数量公开，顺序你猜"},
-	{"op": "load", "suit": [FRESH, EXPIRED], "lab": "本桌 2 发"},
+	{"op": "load", "suit": [FRESH, EXPIRED]},
 	{"op": "say", "text": "押一条。押中了，这条归你。"},
 	{"op": "peek"},
 	{"op": "say", "text": "看好。新鲜的留给自己，过期的推给对方。"},
@@ -149,7 +150,7 @@ const BEATS := [
 	{"op": "say", "text": "吃到过期的，掉一分，换人。",
 		"small": "打你，也一样。"},
 	{"op": "say", "text": "该你了。"},
-	{"op": "load", "suit": [FRESH, EXPIRED], "lab": "本桌 2 发"},
+	{"op": "load", "suit": [FRESH, EXPIRED]},
 	{"op": "aim", "only": "self"},
 	{"op": "say", "text": "对。新鲜的就得这样大口大口撕咬……"},
 	{"op": "say", "text": "剩下这条是变味了。打谁都是打。"},
@@ -157,14 +158,15 @@ const BEATS := [
 	{"op": "say", "text": "打对面，不管什么味道，回合都归我。"},
 	{"op": "round", "index": 2, "hp": 2},
 	{"op": "say", "text": "够了。新的一局 —— 血也是新的。"},
-	{"op": "load", "suit": [EXPIRED, FRESH], "lab": "本桌 2 发"},
+	{"op": "load", "suit": [EXPIRED, FRESH]},
 	# 撒谎这句：整句一个字一个字抖着打出来（机器不抖，只有字抖）。
 	{"op": "say", "text": "最后一条，我告诉你：这条是空的。", "shake": true},
 	{"op": "aim", "only": "self", "gun": true},
 	# 世界跟着这一枪塌掉：机箱淡出、红漫上来压成黑，之后台面上一个字都不留。
 	{"op": "dissolve"},
 	{"op": "say", "text": "我什么时候说过实话？", "small": "这一发，我记下了", "shake": true},
-	{"op": "say", "text": "我难道真的是一只很坏的小猫咪吗……"},
+	# 最后一句和前面两句同款：逐字形抖（黑底上只剩这点动静）
+	{"op": "say", "text": "我难道真的是一只很坏的小猫咪吗……", "shake": true},
 	{"op": "end"},
 ]
 
@@ -177,8 +179,22 @@ func _ready() -> void:
 	_show_round(1)
 	_say_text("")
 	if hint != null:
-		hint.text = "点击任意处继续 · Esc 跳过"
+		hint.text = "点击任意处继续"
+	_rise_from_black()
 	_play()
+
+
+## 从黑里亮起来：上一页（开场终端）选完校验方式就「打乱」成近黑，这头接住 ——
+## 接缝两侧都有东西，才不会像两个不相干的页面硬切在一起。
+## fast（自检 / 截图）直接亮满：不影响后面 dissolve 那条 world → 0 的断言。
+func _rise_from_black() -> void:
+	if machine == null:
+		return
+	if fast or rise_time <= 0.0:
+		machine.modulate.a = 1.0
+		return
+	machine.modulate.a = 0.0
+	create_tween().tween_property(machine, "modulate:a", 1.0, rise_time)
 
 
 func _resolve_refs() -> void:
@@ -246,17 +262,9 @@ func _gui_input(event: InputEvent) -> void:
 	accept_event()
 
 
-## Esc = 整段跳过（直接进屋）。
-func _unhandled_input(event: InputEvent) -> void:
-	if not (event is InputEventKey):
-		return
-	var key := event as InputEventKey
-	if not key.pressed or key.echo or key.keycode != KEY_ESCAPE:
-		return
-	skip()
-	get_viewport().set_input_as_handled()
-
-
+## 没有 Esc 跳过这条路：Esc 在这里什么都不做（玩家定的：手滑一下就跳掉整段教学，
+## 比"看不完"更糟）。想跳过 2D 教学只能在开始页选「无尽校验」。
+## 仍然保留"点空白 = 打字立刻完成 / 立刻进下一拍"（skip_on_click）。
 func _advance() -> void:
 	if _typing:
 		_finish_typing()
@@ -401,8 +409,6 @@ func _op_load(beat: Dictionary, gen: int) -> void:
 	var list: Array = beat.get("suit", [])
 	_chamber = list.duplicate()
 	_ci = 0
-	if ammo_lab != null:
-		ammo_lab.text = str(beat.get("lab", ""))
 	_build_dots(_chamber.size())
 	_refresh_dots()
 	await _hold(0.3)
@@ -475,8 +481,6 @@ func _op_round(beat: Dictionary, gen: int) -> void:
 	_ci = 0
 	_turn = PLAYER
 	_build_dots(0)
-	if ammo_lab != null:
-		ammo_lab.text = "—"
 	_show_round(idx)
 	_last_life = false                ## 新的一局：血条重新算，"最后一条命"是上一局的事
 	_blink_left = 0.0
@@ -729,16 +733,22 @@ func _build_dots(n: int) -> void:
 		_dots.append(d)
 
 
-## 只改"当前 / 还没打"的那几颗；已经打掉的保持它被翻开时的颜色（看得见打过什么）。
+## 还没打的那几颗**一律保持未知暗色**；已经打掉的保持它被翻开时的颜色（看得见打过什么）。
+##
+## ⚠️ 这里**绝不许**给 `_ci` 上高亮：那就是"光先于选择被暴露" —— 玩家还没押哪一条，
+## 第一颗就已经亮着一团冷白蓝，看着就像"这颗是新鲜的"（玩家报的 bug）。
+## "正在打这一颗"只在开火那一瞬由 `_mark_current()` 标（暖色细边、不发光，见 theme）。
 func _refresh_dots() -> void:
 	if _dots.is_empty():
 		return
 	for i in _dots.size():
 		if i < _ci:
 			continue
-		(_dots[i] as Panel).theme_type_variation = &"DotCur" if i == _ci else &"Dot"
+		(_dots[i] as Panel).theme_type_variation = &"Dot"
 
 
+## "正在打的就是这一颗"：只在 _resolve_shot 开火前那 0.3 秒标一下。
+## 玩家做选择的那整段时间里，一颗未打的灯都不许亮（见 _refresh_dots 上面那段）。
 func _mark_current() -> void:
 	if _ci < _dots.size():
 		(_dots[_ci] as Panel).theme_type_variation = &"DotCur"
@@ -759,7 +769,8 @@ func _spend_dot(suit: int) -> void:
 
 # ---------------------------------------------------------------- 收尾 / 跳过 / 自检
 
-## Esc：整段跳过，直接进屋。
+## 整段跳过，直接进屋。**Esc 已经不再触发这里**（见 _advance 上面那段），
+## 只留给自检 / 截图工具用。
 func skip() -> void:
 	if _leaving:
 		return
@@ -833,6 +844,19 @@ func is_solo() -> bool:
 ## 玩家只剩一条命的那一下演过没有（HpLast 闪红）。
 func last_life_flashed() -> bool:
 	return _last_life
+
+
+## 自检用：现在有几颗"**还没打、却亮着**"的灯。应该永远是 0 ——
+## 亮着就等于把顺序提前告诉了玩家（"光先于选择被暴露"）。
+## 已经打出去的那几颗亮着是对的（"看得见打过什么"），所以不算在内。
+func lit_dots() -> int:
+	var n := 0
+	for i in _dots.size():
+		if i < _ci:
+			continue
+		if _dots[i] != null and (_dots[i] as Panel).theme_type_variation != &"Dot":
+			n += 1
+	return n
 
 
 ## 当前那一组按钮有几个（测试用来判断"现在在等玩家点什么"）。

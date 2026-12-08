@@ -9,14 +9,19 @@ extends SceneTree
 ## --when=load   灯排第一颗亮起（看灯珠尺寸 / 颜色）
 ## --when=box_off 装填末尾：**回到座位**、盒子在视野右下角开着盖（默认那条路，不聚焦）
 ## --when=red_cross 大红叉：那一发已退出盒子、灯排正亮出真色（看「少了一发」和「灯上是哪个色」对不对得上）
+## --when=entry  刚进屋、黑幕还在渐亮（看屏幕上有没有「醒了？」/「这一桌：经典 · 三局」那一段）
+## --from=boot   模拟"从开始页进来"（GameSession.mode_picked = true · 经典）—— --when=entry 要配它
 ## --fast=<n>    时间加速（默认 6）：实机抓图不用真等十几秒
 ## --auto3d      让 HouseGame 自己往下演（不点鼠标也能到装填 / 开炮）
 ##
 ## ⚠️ 不要加 --headless：headless 是假渲染，抓出来是黑图。
 
+const GameSession = preload("res://scripts/game_session.gd")
+
 var _out := "res://shots/house3d.png"
 var _when := "board"
 var _fast := 6.0
+var _from_boot := false
 
 
 func _initialize() -> void:
@@ -28,6 +33,13 @@ func _initialize() -> void:
 			_when = s.substr(7)
 		elif s.begins_with("--fast="):
 			_fast = float(s.substr(7))
+		elif s == "--from=boot":
+			_from_boot = true
+	# 从开始页进来：模式是玩家在 TerminalBoot 那三个按钮上选的 → 屋里「醒来」整段不演。
+	# 必须在 add_child（_ready 读这两个标记）之前置好。
+	if _from_boot:
+		GameSession.mode_picked = true
+		GameSession.mode = RunRules.Kind.CLASSIC
 	var ps := load("res://scenes/HOUSE3D.tscn") as PackedScene
 	if ps == null:
 		push_error("[shot] HOUSE3D.tscn 打不开")
@@ -44,7 +56,18 @@ func _run(node: Node) -> void:
 	var con := node.get_node_or_null("Props/Contract")
 	if con != null and _when != "contract" and _when != "contract_zoom":
 		con.set("enabled", false)        # 截图不等玩家签字
-	Engine.time_scale = maxf(_fast, 1.0)    # 抓图不用真等十几秒
+	# --when=entry：关掉进场（不等玩家点门），直接坐到位上 —— 要拍的就是"落座那一刻屏上有没有字"。
+	if _when == "entry":
+		var en := node.get_node_or_null("Entry")
+		if en != null:
+			en.set("enabled", false)
+		var rig0 := node.get_node_or_null("Cameras/CamRig")
+		if rig0 is Camera3D:
+			(rig0 as Camera3D).make_current()
+			if rig0.has_method("goto_seat"):
+				rig0.call("goto_seat", 0.0)      ## 0 秒 = 立刻坐正，不拍运镜
+	# 「刚进屋」那一拍本身只有 2.5 秒（eye_open）：跟着加速就抓不稳，固定 1×。
+	Engine.time_scale = 1.0 if _when == "entry" else maxf(_fast, 1.0)    # 抓图不用真等十几秒
 	var board := node.get_node_or_null("Scoreboard")
 	var ok := await _wait_until(func() -> bool: return _moment(node, board), 6000)
 	Engine.time_scale = 1.0
@@ -92,9 +115,19 @@ func _moment(node: Node, board) -> bool:
 		"contract":
 			var cn := node.get_node_or_null("Props/Contract")
 			return cn != null and bool(cn.call("is_showing")) and not bool(cn.call("is_near"))      ## 远处：纸摊在桌上
+		## 合同凑近：**镜头要真的到纸正上方**才拍。
+		## `is_near()` 在第一下点击的瞬间就 true（"直接进可签，不等镜头"），
+		## 那时运镜才刚开始 —— 拍到的是半路视角，纸上的字还看不清。
 		"contract_zoom":
 			var cz := node.get_node_or_null("Props/Contract")
-			return cz != null and bool(cz.call("is_near"))
+			if cz == null or not bool(cz.call("is_near")):
+				return false
+			var prz := node.get_node_or_null("Presenter")
+			var camz := node.get_viewport().get_camera_3d()
+			if prz == null or camz == null:
+				return false
+			var want := float(prz.get("contract_height"))
+			return camz.global_position.distance_to((cz as Node3D).global_position) < want + 0.06
 		## 计分机灯排已经点亮（装填开始后第一颗亮起）—— 看"灯珠尺寸 / 颜色"够不够清楚。
 		"load":
 			return int(board.call("lit_count")) > 0
@@ -130,6 +163,17 @@ func _moment(node: Node, board) -> bool:
 			if arc == null or int(arc.get("_popped")) < 1:
 				return false
 			return int(board.call("lamp_state", 0)) != 0
+		## 刚进屋、黑幕还在渐亮（配 --from=boot 才有意义）。
+		## 有「醒来」那一拍时，这里看到的是纯黑压着「醒了？/这一桌：经典 · 三局」；
+		## 清掉之后只剩均匀渐亮，屏上没有任何字 —— 这就是"不晕"的证据。
+		"entry":
+			var hud_e := node.get_node_or_null("Hud")
+			if hud_e == null:
+				return false
+			if str(hud_e.call("current_key")) != "":
+				return false             ## 已经开口了就不是"刚进屋"那一拍
+			var a := float(hud_e.call("blackout_alpha"))
+			return a > 0.15 and a < 0.9
 	return false
 
 

@@ -664,6 +664,10 @@ func camera_stats() -> String:
 ## 醒来：镜头从"趴在桌上"的位姿抬到座位，配四组递减的小抖。
 ## 黑幕（全黑 → 拉亮）由 HouseGame 用 HUD 的 set_blackout 负责，这里只管镜头。
 ## anim = false（自检 / 截图）时直接跳过 —— 别让测试等一段看不见的抖。
+##
+## ⚠️ 唯一调用者是 `house_game._wake_up`，而"模式已在开始页定过"（`_mode_from_boot`）时
+## 那一拍整段不演（`wants_wake()` = false）—— 从开始页进来的玩家永远看不到这 8 次横摇。
+## 玩家原话："进屋那段眩晕提醒当前模式可以清理掉了，我看着都要晕3D了"。
 func present_wake() -> void:
 	step_started.emit(&"wake")
 	if not anim:

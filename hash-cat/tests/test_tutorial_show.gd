@@ -9,7 +9,7 @@ extends SceneTree
 ##   ③ 整段演出能在 headless 里跑完，**只发一次 finished**
 ##   ④ 跑完的血账 = 你 1 / 猫 2（你只在最后那一发被做局掉 1 点）→ 那时你只剩一条命
 ##   ⑤ 报号拿到了 #N 并写进 GameSession.serial
-##   ⑥ skip() 只发 skipped，不再发 finished
+##   ⑥ skip() 只发 skipped，不再发 finished；Esc **已经不是跳过键**（教程不再收 Esc）
 ##   ⑦ 结尾的 dissolve：世界塌干净（world 0 / void 1），最后两句话打在黑底上而不是机箱里
 ##   ⑧ 收尾目标场景存在
 
@@ -102,13 +102,18 @@ func _run() -> void:
 	page.skipped.connect(func() -> void: skipped_count[0] += 1)
 
 	var waited := 0
+	var lit_while_picking := 0        ## 等玩家选择时"还没打却亮着"的灯最多几颗（必须恒为 0）
 	while waited < 6000 and not page.is_done():
 		await process_frame
 		waited += 1
+		if page.is_picking():
+			lit_while_picking = maxi(lit_while_picking, int(page.lit_dots()))
 		# 替玩家点当前那组按钮的第 0 个（报号点 1、押一条点 ①、打自己、扣扳机…）
 		if page.is_picking() and page.choice_count() > 0:
 			page.click_choice(0)
 	_check(page.is_done(), "整段演出跑完了（等了 %d 帧）" % waited)
+	_check(lit_while_picking == 0,
+		"等玩家选择时一颗未打的灯都不亮（光不提前暴露：最多亮过 %d 颗）" % lit_while_picking)
 	_check(finished_count[0] == 1, "finished 只发一次（%d）" % finished_count[0])
 	_check(skipped_count[0] == 0, "没被跳过时不发 skipped")
 	_check(page.serial_now() == 1, "报号拿到了 #1（%d）" % page.serial_now())
@@ -156,6 +161,16 @@ func _run() -> void:
 	var skip2 := [0]
 	page2.finished.connect(func() -> void: fin2[0] += 1)
 	page2.skipped.connect(func() -> void: skip2[0] += 1)
+	# ---- ⑥ 没有 Esc 这条退路：教程不再处理 Esc ----
+	# 玩家定的：手滑一下就跳掉整段 2D 教学，比"看不完"更糟；想跳过只能在开始页选「无尽校验」。
+	_check(not page2.has_method("_unhandled_input"), "教程不再收 Esc（skip() 只留给自检 / 工具）")
+	var esc := InputEventKey.new()
+	esc.pressed = true
+	esc.keycode = KEY_ESCAPE
+	get_root().push_input(esc)
+	await process_frame
+	_check(not page2.is_done() and skip2[0] == 0 and fin2[0] == 0,
+		"Esc 打进来既不跳过也不收尾（skipped=%d / finished=%d）" % [skip2[0], fin2[0]])
 	page2.skip()
 	await process_frame
 	_check(skip2[0] == 1, "skip() → 发 skipped")
