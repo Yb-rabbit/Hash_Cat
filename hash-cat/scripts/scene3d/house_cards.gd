@@ -503,7 +503,7 @@ func _clear_overflow_now() -> void:
 ##             你这边散到桌子中间（还得你自己搬），猫那侧飞进它那排的空位。
 ##             以前换弹走 &"deal"/&"fan"，等于把你已经摆好的牌全抓回中间重摆一遍，
 ##             读起来就是「用过的东西又冒出来了」（见 争议.md 十七）。
-func sync_hand(side: int, ids: Array, layout: StringName = &"hold") -> void:
+func sync_hand(side: int, ids: Array, layout: StringName = &"hold", eaten_slot := -1) -> void:
 	if _cards == null:
 		return
 	if layout == &"fan":
@@ -513,17 +513,26 @@ func sync_hand(side: int, ids: Array, layout: StringName = &"hold") -> void:
 		fly_to_row(side, ids)
 		return
 	if layout == &"refill":
-		_sync_diff(side, ids, false, side == SIDE_PLAYER)
+		_sync_diff(side, ids, false, side == SIDE_PLAYER, eaten_slot)
 		return
-	_sync_diff(side, ids, layout == &"quiet")
+	_sync_diff(side, ids, layout == &"quiet", false, eaten_slot)
 
 
 ## diff：把现有（fan + slots）收/补到 ids。
 ##   quiet  = true → 收走不演使用态（见 sync_hand 的说明）。
 ##   to_fan = true → 补上来的**散到桌子中间**（换弹后的新手牌：你自己搬进格子）；
 ##                   false → 直接进第一个空位（猫那排 / 原地补）。
-func _sync_diff(side: int, ids: Array, quiet := false, to_fan := false) -> void:
+func _sync_diff(side: int, ids: Array, quiet := false, to_fan := false, eaten_slot := -1) -> void:
 	var want := _counts(ids)
+	# 0) **先收「实际被点的那一格」** —— 同 id 多张时，只有这样才能保证「点哪张消失哪张」。
+	#    规则层 Battle.items.erase(id) 删的是**数组第一个**，而下面第 2 步按计数抵到的是
+	#    同 id 里**最靠右**那张（见 slot_of 的说明）—— 两边语义本来不一致。
+	#    玩家把两张纸巾摆成 [纸巾, 口香糖, 纸巾] 再点左边那张：不收这一格的话，
+	#    消失的会是右边那张，左边纹丝不动（点左、右消失，真穿帮）。
+	#    猫侧同理：house_game 用 slot_of() 拿到的就是它要走过去的那一格，两边传同一个数。
+	#    want 不用在这里扣 —— 传进来的 ids 已经不含被吃掉的那一张了。
+	if eaten_slot >= 0 and eaten_slot < PER_SIDE:
+		_consume_node(side, eaten_slot, quiet)
 	# 1) 收走多出来的。fan 只属于玩家（还没搬上桌的那几张）。
 	if side == SIDE_PLAYER:
 		var i := _fan.size() - 1
@@ -543,6 +552,8 @@ func _sync_diff(side: int, ids: Array, quiet := false, to_fan := false) -> void:
 			i -= 1
 	# 2) 收走卡位里多出来的（走使用态动画 —— 和玩家点牌是同一条路）
 	for i in PER_SIDE:
+		if i == eaten_slot:
+			continue           # 第 0 步已经收过这一格了
 		var id := _slot_id(side, i)
 		if id.is_empty():
 			continue

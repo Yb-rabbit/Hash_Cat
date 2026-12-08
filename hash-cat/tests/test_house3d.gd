@@ -286,6 +286,20 @@ func _run() -> void:
 			"道具：点空白只放下手里那张，不替你把剩下的摆上（中间仍是 %d 张）" % fan_before)
 		cv.call("clear_all")
 
+		# **点哪张就消失哪张**（同 id 两张摆在不连续格子时，以前是「点左边、右边消失」）。
+		# 规则层 Battle.items.erase(id) 删的是**数组第一个**，视觉层按计数抵到的是同 id 里
+		# **最靠右**那张 —— 玩家点的那一格必须显式传下去（sync_hand 的 eaten_slot）。
+		# 场景：两张纸巾故意隔开摆（0 和 2），点左边那张。
+		cv.call("sync_hand", 1, ["tissue", "gum", "tissue"], &"hold")
+		_check(str(cv.call("_slot_id", 1, 0)) == "tissue" and str(cv.call("_slot_id", 1, 2)) == "tissue",
+			"道具：同名两张能摆在不连续的两格（0 和 2 都是纸巾）")
+		cv.call("sync_hand", 1, ["tissue", "gum"], &"hold", 0)
+		_check(str(cv.call("_slot_id", 1, 0)) == "",
+			"道具：点第 0 格那张纸巾 → **第 0 格**空出来（点哪张消失哪张）")
+		_check(str(cv.call("_slot_id", 1, 2)) == "tissue",
+			"道具：第 2 格那张纸巾还在（不传 slot 时消失的会是它）")
+		cv.call("clear_all")
+
 		# 猫用 butter：走和玩家同一份「使用态」代码（先换脸 → 停留 → 缩没）
 		cv.call("clear_all")
 		cv.call("sync_hand", 1, ["butter", "gum"], &"hold")
@@ -295,6 +309,22 @@ func _run() -> void:
 		_check(used_nodes.size() >= 1, "道具：猫用 butter 也走使用态模型（和玩家同一份代码）")
 		cv.call("clear_all")
 		_check(int(cv.call("visible_card_count")) == 0, "道具：clear_all 之后桌上干净")
+
+	# ---------------- ⑧b 黑幕里的声音：挨了实弹就响，只有「真死」静着
+	# 声音在 _blackout_beat 里（黑屏中段，睁眼前收尾）。黑屏 2.40s 全静默会被读成
+	# 「卡住了」—— 掉一格血也必须响；只有「响了却没人来救」那一下不能响（会骗人）。
+	_check(HousePresenter.wants_blackout_sound(true, Rules.PLAYER, 0, true),
+		"黑幕声：被打倒 + 第 1/2 局（能救）→ 响")
+	_check(HousePresenter.wants_blackout_sound(true, Rules.PLAYER, 1, true),
+		"黑幕声：只掉一格血（没倒下）→ 也响（不然黑幕一片死寂）")
+	_check(not HousePresenter.wants_blackout_sound(true, Rules.PLAYER, 0, false),
+		"黑幕声：第 3 局真死（缆线已断）→ 不响，别骗人")
+	_check(HousePresenter.wants_blackout_sound(true, Rules.PLAYER, 1, false),
+		"黑幕声：第 3 局只掉一格血 → 照样响（还没死）")
+	_check(not HousePresenter.wants_blackout_sound(false, Rules.PLAYER, 0, true),
+		"黑幕声：空包（没打中）→ 不响")
+	_check(not HousePresenter.wants_blackout_sound(true, Rules.AI, 0, true),
+		"黑幕声：猫被打倒 → 不响（它自己爬起来哈气，不是被电回来的）")
 
 	# ---------------- ⑨ 血量：血板永远等于 Battle.hp（口香糖回血就是那个漏网的口子）
 	var b3 := flow.battle

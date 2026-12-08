@@ -462,12 +462,11 @@ func _begin_round(replay := false) -> void:
 	if b == null:
 		return
 	_bind()                     # 新的一局 = 新的 Battle，信号必须重挂
-	# 新的一局：猫必须先站起来。上一局它可能是躺着结束的
-	#（最终场被玩家打死那一局尤其），躺姿绝不能带进新局；
-	# 「再来一场」走的是 _on_overlay_pressed，也在这里汇合。
+	# 猫爬起来 = 纯视觉：站起来 + 哈一口气（重整旗鼓，见 cat_actor.stand_up 的 hiss_after）。
+	# **这条线没有音效**：receive_foe 那个除颤器声语义上就不对（对面不是被电回来的），
+	# 已经从工程里彻底断掉 —— 文件留着，但没有一行代码会播它。
 	if _cat != null and _cat.has_method("stand_up"):
-		_cat.call("stand_up")
-		Sfx.play(&"receive_foe", 0.0, 1.0, 1.5)   # 对面复活：每局开场它自己从躺姿爬起来（2.66s 的长尾拖到清场，截 1.5s）
+		_cat.call("stand_up", true)
 	if _cards != null:
 		_cards.call("clear_all")
 	if _board != null:
@@ -931,7 +930,8 @@ func _shoot(actor: int, target: int, gen: int) -> Dictionary:
 		func() -> void:
 			# 揭晓完、炮响前：只留「玩家自射空包」（那时没有黑幕，这句说得完）
 			pass,                            ## 空包不说了：炮声和灯已经说明
-		reloading)
+		reloading,
+			match_flow.can_revive())        ## 第 3 局 = 缆线已断：黑幕里不放除颤器
 	if gen != _gen:
 		return res
 	# 猫的余味：玩家刚睁眼、血格少了一格，这时候才开口（黑幕挡不着了）
@@ -1056,7 +1056,9 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	# 从这一刻到这一整拍演完，牌都不许再点 —— 以前只有口香糖那几支会置 _busy，
 	# 于是「牌正在冲大 / 镜头已经在路上」的那一秒里还能再点一张。
 	_busy = true
-	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], _consume_layout(id))
+	# 把**点的那一格**传下去：同 id 多张时，规则层 erase() 删数组第一个、视觉层按计数
+	# 抵到最右那张 —— 不传 slot 就是「点左边、右边消失」（见 _sync_diff 第 0 步）。
+	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], _consume_layout(id), slot)
 	# **桌上那张先演完，镜头才准动**：使用态 = 冲大 used_scale + 停 used_hold + 缩没。
 	# 不等它的话，下面 present_* 的第一件事就是 `_dir.play("count")` —— 牌还在冲大，
 	# 镜头已经转头去看计分机了，玩家根本看不清是哪张被用掉（见 争议.md 十七）。
@@ -1221,10 +1223,11 @@ func _ai_turn() -> void:
 			# 演出比规则慢，所以先取证再 await，规则调用原地不动。
 			var target := Vector3.ZERO
 			var has_target := false
+			var card_slot := -1          # 它要走过去的那一格（同 id 多张 = 最右那张，见 slot_of）
 			var scan: Array = []
 			if _cat != null and _cards != null:
-				var slot := int(_cards.call("slot_of", 1, item_id))
-				var node: Node3D = _cards.call("card_at", 1, slot)
+				card_slot = int(_cards.call("slot_of", 1, item_id))
+				var node: Node3D = _cards.call("card_at", 1, card_slot)
 				if node != null:
 					target = node.global_position
 					has_target = true
@@ -1245,7 +1248,7 @@ func _ai_turn() -> void:
 				# 猫用掉一张：走和玩家**同一条路**（收走那一张 + 使用态动画），
 				# 不再 set_hand 全量重建（那样会闪、会双份、还没有 used 过渡）。
 				if _cards != null:
-					_cards.call("sync_hand", 1, b.items[Rules.AI], _consume_layout(item_id))
+					_cards.call("sync_hand", 1, b.items[Rules.AI], _consume_layout(item_id), card_slot)
 					# **桌上那张先演完，镜头才准动**（和玩家那一侧同一条规矩）：
 					# 否则它嚼口香糖 / 弹大红叉的时候，那张牌还在冲大。
 					await _wait_used()

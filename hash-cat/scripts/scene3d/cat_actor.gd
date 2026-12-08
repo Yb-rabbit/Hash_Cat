@@ -813,11 +813,18 @@ func is_down() -> bool:
 
 ## 保证「站着、坐好、没有残留姿势」。每一局开场前调一次：
 ## 上一局它可能是躺着结束的（最终场输掉那一局尤其），别把躺姿带进新的一局。
-func stand_up() -> void:
+##
+## hiss_after：爬起来之后**哈一口气**（重整旗鼓）—— 猫的「复活」就是这个，纯视觉，
+## 没有任何音效。**必须等 get_up() 的 tween 演完**再 hiss()：Hiss 是从站姿开始的，
+## 半蹲着播会把猫瞬间拉直（视觉跳变）。
+func stand_up(hiss_after := false) -> void:
 	if _down:
-		get_up()
+		var tw := get_up()
+		if tw != null and hiss_after:
+			await tw.finished
+			hiss()
 		return
-	reset_look()
+	reset_look()          # 本来站着：只清姿势（第一局进屋别乱哈）
 
 
 func _kill_fall() -> void:

@@ -111,9 +111,10 @@ signal step_finished(id: StringName)
 ##   fire      「砰」在最开头 0.3s 内，后面全是尾音；紧接着要播 impact
 ##   impact    受击那一下的余韵，再长就压住下一拍
 ##   receive   复活是慢动作，给足（文件本身只有 1.33s，几乎播完）
-@export var sfx_shuffle_len := 1.3
-@export var sfx_fire_len := 0.9
-@export var sfx_impact_len := 0.6
+@export var sfx_shuffle_len := 0.50      ## 文件真实只有 0.488s 有声（后面 2.17s 是编码 padding）
+@export var sfx_fire_len := 0.20         ## 画面：火光 0.08 + 后坐 0.05 + 0.22 = 0.35s；
+                                         ## 文件前 0.5s 是恒定 −9dB 的平坦轰鸣，截在 0.20 才干脆
+@export var sfx_impact_len := 0.18       ## 画面 hit_t 0.18s；文件真实只有 0.125s 有声
 @export var sfx_receive_len := 1.2
 ## 空桌：第 1 局没有道具时，拍空桌停多久（要够看清「桌上真的什么都没有」）。
 @export var empty_table_hold := 1.5
@@ -760,7 +761,8 @@ func present_revive(hp_max: int, skip_blackout := false) -> void:
 		_board.set_hp(Rules.PLAYER, 0)
 		_board.set_hp(Rules.AI, 0)
 		await _tick(0.3)
-		Sfx.play(&"receive_player", 0.0, 1.0, sfx_receive_len)   # 除颤器上电：血量 0 → X 的那一刻
+		# 除颤器**不在这里响** —— 它已经在「被打黑」那一刻的黑幕里放过了
+		# （见 _blackout_beat 的 defib）。这里只演数字归位，再放一声就是重复。
 		_board.roll_hp(Rules.PLAYER, hp_max)
 		_board.roll_hp(Rules.AI, hp_max)
 		print("[板] 被救回来：局=%s 生命 0→%d" % [_board.round_text(), hp_max])
@@ -772,11 +774,25 @@ func present_revive(hp_max: int, skip_blackout := false) -> void:
 
 ## 黑屏 → 全黑停一拍 → 睁眼（相机"噩梦醒来"一样抖）。
 ## 「你被过期弹打中」和「被救回来」共用这一拍 —— 后者多一句台词、多一次血量归位。
-func _blackout_beat() -> void:
+func _blackout_beat(defib := false) -> void:
 	if _hud != null:
 		_hud.clear_fx()          ## 黑幕盖上去之前先把白环擦掉（不然醒来又露出来）
 		_hud.set_blackout(1.0, black_in)
-	await _tick(black_in + black_hold)
+	# 声音：**卡在黑屏中段**，让电流声正好在「睁眼」前收尾。
+	#   从黑屏第一帧就放 → 剩下的一秒多静默读起来像「电了一下没反应」；
+	#   放在睁眼那一刻 → 变成「醒来才有声音」，「被电回来」的因果反了。
+	# 放不放由 wants_blackout_sound 决定：**挨了实弹就放**（掉一格血也放 ——
+	# 黑屏 2.40s 全静默会被读成「卡住了」）；只有真死那一下静着，别骗人。
+	var dark := black_in + black_hold
+	if defib:
+		var lead := clampf(dark - sfx_receive_len - 0.1, 0.0, dark)
+		await _tick(lead)                    ## 先黑一会儿：昏迷
+		# +4dB：文件峰值只有 −19.7dBFS（全程 −30dB 的平稳嗡）。+9 在这片全黑里太炸，
+		# 会把「昏过去」的静默感砸掉；+4 刚好能从安静里浮出来，又不抢「睁眼」。
+		Sfx.play(&"receive_player", 4.0, 1.0, sfx_receive_len)   # 除颤器上电
+		await _tick(dark - lead)             ## 电流声收尾，紧接着就是睁眼
+	else:
+		await _tick(dark)
 	# 醒来：**镜头从被打歪的姿势滑回座位**（和睁眼同时），归位之后再抖一下。
 	# revive 时镜头本来就在座位，这一下是空操作，不会出副作用。
 	if _rig != null:
@@ -935,8 +951,9 @@ func present_empty_table(t := -1.0) -> void:
 	step_finished.emit(&"empty")
 
 ## 洗牌音效：交给播放器自己放完，不占演出时间（音效多长都不影响黄灯那 2 秒）。
+## +6dB：这个文件峰值只有 −19.3dBFS，比 fire 的 −3.6 低 16dB —— 不加根本听不见。
 func play_shuffle() -> void:
-	Sfx.play(&"shuffle", 0.0, 1.0, sfx_shuffle_len)
+	Sfx.play(&"shuffle", 6.0, 1.0, sfx_shuffle_len)
 	if _shuffle == null:
 		return
 	if _shuffle.stream == null:
@@ -1437,7 +1454,8 @@ func present_hp(side: int, hp: int) -> void:
 ## （装填那边不用传 from_board：`ShotDirector` 会认出「已经站在这台机位上了」，
 ## 不会为了同一个姿势再挪 0.7 秒。）
 func present_fire(actor: int, victim: int, suit: int, hp_after: int,
-		on_aim := Callable(), on_reveal := Callable(), stay_at_board := false) -> void:
+		on_aim := Callable(), on_reveal := Callable(), stay_at_board := false,
+		revivable := true) -> void:
 	step_started.emit(&"fire")
 	var live := suit == Rules.Suit.EXPIRED
 	var aimed_at_me := victim == Rules.PLAYER and actor != Rules.PLAYER
@@ -1494,7 +1512,8 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 		_board.lamp_off(lamp)
 	# ⑤ 落账。
 	if live and victim == Rules.PLAYER:
-		await _player_hit_beat(hp_after)
+		# 挨了实弹 = 黑幕里必须有声音（掉血也放）；只有真死那一下静着（见 wants_blackout_sound）。
+		await _player_hit_beat(hp_after, wants_blackout_sound(live, victim, hp_after, revivable))
 	elif live and victim == Rules.AI:
 		# 它挨实弹：灯暗一半、停得比你多一秒（你的黑屏 2.34s + 1s）——
 		# 这一拍自己含「停住」，不再叠 dmg_t / result_hold，别罚站两遍。
@@ -1529,14 +1548,25 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 	step_finished.emit(&"fire")
 
 
+## 这一发在黑幕里要不要出声。
+## **只要是你挨了实弹就出声** —— 黑屏 2.40s 完全静默会被读成「卡住了」，
+## 而手上唯一能填住这段的就是 receive_player 这条电流嗡（它本来就是「昏迷 / 被电」的音色）。
+## 唯一不放的是**真死**（经典第 3 局 / 无尽）：那一声会被读成「我会被救回来」，
+## 紧接着结算屏就是打脸 —— 见 match.can_revive()。
+static func wants_blackout_sound(live: bool, victim: int, hp_after: int, revivable: bool) -> bool:
+	if not live or victim != Rules.PLAYER:
+		return false
+	return hp_after > 0 or revivable
+
+
 ## 玩家吃到过期弹的专属四段：黑屏 → 醒来（抖）→ 计分板特写 → **数字在这时才改**。
-func _player_hit_beat(hp_after: int) -> void:
-	print("[3d] 被撞了一下 → 黑幕 → 醒来归位 → 计分特写")
+func _player_hit_beat(hp_after: int, defib := false) -> void:
+	print("[3d] 被撞了一下 → 黑幕（hp=%d → defib=%s）" % [hp_after, str(defib)])
 	# 炮响之后：**镜头被撞歪 + 变焦**，停在那儿，黑幕紧跟着压上来。
 	if _rig != null:
 		_rig.impact()
 		await _tick(0.10)
-	await _blackout_beat()
+	await _blackout_beat(defib)
 	# 计分板特写：探身过去看那两块数字（就是你手摆的 count 机位）。
 	if _dir != null:
 		await _dir.play(&"count")
