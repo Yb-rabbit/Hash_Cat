@@ -163,8 +163,9 @@ func _run() -> void:
 	var title: Label = hud.get("_overlay_title")
 	var body: Label = hud.get("_overlay_body")
 	var btn: Button = hud.get("_overlay_btn")
-	_check(title != null and title.text.contains("哈尽了"), "标题「哈尽了」")
+	_check(title != null and title.text.contains("判负"), "结算幕标题写着「判负」（终端结算）")
 	_check(body != null and not body.text.contains(" : "), "结算幕不写比分")
+	_check(body != null and body.text.contains("实弹"), "结算幕带本场统计（实弹/空包那几行）")
 	_check(btn != null and btn.text == "再来一场", "按钮是「再来一场」")
 
 	# 点按钮 → 整场归零，从第 1 局重开

@@ -17,6 +17,8 @@ signal logged(text: String)                     ## 战况流水：一行一条�
 signal fired(info: Dictionary)                  ## 开出一枪：{actor, target, suit, damage, hp}
 signal reloaded(info: Dictionary)               ## 装填完成：{chamber, fresh, expired, items}
 signal items_changed(side: int)                 ## 某侧道具数量变化
+## 有人真的用掉了一张道具（成功那一次才发）。结算统计用。
+signal item_used(side: int, id: String)
 signal round_ended(result: Dictionary)          ## {winner, hp, hp_max, chamber}
 
 var rng: RandomNumberGenerator
@@ -296,6 +298,7 @@ func use_item(id: String) -> Dictionary:
 			])
 			_log_item(actor, id, "· 弹出" + Rules.suit_name(ejected))
 			items_changed.emit(actor)
+			item_used.emit(actor, id)
 			state = Rules.State.CHECK
 			state_changed.emit(state)
 			## 没开枪：不换人；弹空则 _after_check 让本人重装后继续
@@ -305,6 +308,7 @@ func use_item(id: String) -> Dictionary:
 			return ejected_res
 
 	items_changed.emit(actor)
+	item_used.emit(actor, id)
 	return {"ok": true, "reason": "", "healed": healed}
 
 ## 道具是否可用；不可用时给出原因（UI 置灰 + tooltip 复用）。

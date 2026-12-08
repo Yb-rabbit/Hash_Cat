@@ -53,6 +53,8 @@ signal target_pressed(target: int)
 signal targeting_canceled
 ## 遮罩上的按钮被点了（整场结算 → 再来一场）。
 signal overlay_pressed
+## 玩家在「选模式」卡里点了一项：0 = 经典三局 / 1 = 无尽。
+signal choice_picked(index: int)
 
 const TARGET_NONE := -1
 
@@ -128,6 +130,8 @@ const TARGET_NONE := -1
 @export var overlay_border := Color(0.92, 0.72, 0.30, 0.85)
 ## 面板尺寸（像素）。
 @export var overlay_size := Vector2(560, 268)
+## 「选模式」卡：半梦半醒时（黑幕还压着）用的那种，没有压暗层，只有一块板 + N 个按钮。
+@export var choice_size := Vector2(620, 320)
 
 @export_group("命中 / 黑屏")
 ## 命中那一拍：目标处白环炸开用多久（秒）/ 炸到几倍大。
@@ -172,6 +176,12 @@ var _overlay_title: Label = null
 var _overlay_body: Label = null
 var _overlay_btn: Button = null
 var _overlay_on := false
+var _choice: Control = null       ## 「选模式」卡
+var _choice_title: Label = null
+var _choice_body: Label = null
+var _choice_buttons: VBoxContainer = null
+var _choice_locked: Array = []
+var _choice_on := false
 
 
 ## 画环 + 收鼠标的那个满屏 Control（CanvasLayer 自己不能 _draw，借它一手）。
@@ -265,6 +275,7 @@ func _build() -> void:
 	_item_desc = _mk_item_label(item_desc_size, item_row_hot)
 	_item_desc.modulate = Color(1.0, 1.0, 1.0, 0.80)   ## 用法比名称暗一档
 	_item_box.add_child(_item_desc)
+	_build_choice()
 	_build_overlay()
 
 
@@ -983,6 +994,166 @@ func _on_overlay_button() -> void:
 	if not _overlay_on:
 		return
 	overlay_pressed.emit()
+
+
+# ---------------------------------------------------------------- 选模式卡
+
+## 一块面板 + N 个按钮。锁住的项**不禁用**（禁用就点不出提示了），
+## 而是灰掉 + 后缀「未解锁」，点它只出一句话。
+func _build_choice() -> void:
+	_choice = Control.new()
+	_choice.name = "Choice"
+	_choice.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_choice.mouse_filter = Control.MOUSE_FILTER_STOP
+	_choice.visible = false
+	add_child(_choice)
+
+	var panel := Panel.new()
+	panel.name = "Panel"
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _flat(overlay_bg, overlay_border, 2, 10))
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -choice_size.x * 0.5
+	panel.offset_right = choice_size.x * 0.5
+	panel.offset_top = -choice_size.y * 0.5
+	panel.offset_bottom = choice_size.y * 0.5
+	_choice.add_child(panel)
+
+	var vb := VBoxContainer.new()
+	vb.name = "Lines"
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vb.offset_left = 28.0
+	vb.offset_right = -28.0
+	vb.offset_top = 26.0
+	vb.offset_bottom = -24.0
+	vb.add_theme_constant_override("separation", 12)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	panel.add_child(vb)
+
+	_choice_title = Label.new()
+	_choice_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_choice_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_choice_title.add_theme_font_size_override("font_size", 28)
+	_choice_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.62))
+	vb.add_child(_choice_title)
+
+	_choice_body = Label.new()
+	_choice_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_choice_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_choice_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_choice_body.add_theme_font_size_override("font_size", 17)
+	_choice_body.add_theme_color_override("font_color", Color(0.86, 0.82, 0.74))
+	vb.add_child(_choice_body)
+
+	_choice_buttons = VBoxContainer.new()
+	_choice_buttons.add_theme_constant_override("separation", 10)
+	vb.add_child(_choice_buttons)
+
+
+## 摆出「这一桌怎么算」。locked 里的下标会灰掉（点它只给一句提示）。
+func show_choice(title: String, body: String, options: PackedStringArray, locked: Array = []) -> void:
+	if _choice == null:
+		return
+	_choice_title.text = title
+	_choice_body.text = body
+	_choice_locked = locked.duplicate()
+	for c in _choice_buttons.get_children():
+		_choice_buttons.remove_child(c)
+		c.queue_free()
+	for i in options.size():
+		var locked_i := _choice_locked.has(i)
+		var b := Button.new()
+		b.text = options[i] + ("　· 未解锁" if locked_i else "")
+		b.add_theme_font_size_override("font_size", 20)
+		b.custom_minimum_size = Vector2(0, 54)
+		b.focus_mode = Control.FOCUS_ALL
+		b.modulate = Color(1, 1, 1, 0.45) if locked_i else Color(1, 1, 1, 1)
+		b.pressed.connect(_on_choice_button.bind(i))
+		_choice_buttons.add_child(b)
+	_choice_on = true
+	arm(false)
+	set_tank_hint(false)
+	_choice.visible = true
+	_choice.modulate = Color(1, 1, 1, 0)
+	var tw := create_tween()
+	tw.tween_property(_choice, "modulate", Color(1, 1, 1, 1), 0.22)
+	if _choice_buttons.get_child_count() > 0:
+		(_choice_buttons.get_child(0) as Button).grab_focus()
+	if _root != null:
+		_root.queue_redraw()
+
+
+func hide_choice() -> void:
+	_choice_on = false
+	if _choice != null:
+		_choice.visible = false
+
+
+func choice_visible() -> bool:
+	return _choice_on
+
+
+## 某一行叫什么（自检用）。
+func choice_option_text(i: int) -> String:
+	if _choice_buttons == null or i < 0 or i >= _choice_buttons.get_child_count():
+		return ""
+	return (_choice_buttons.get_child(i) as Button).text
+
+
+func _on_choice_button(i: int) -> void:
+	if not _choice_on:
+		return
+	if _choice_locked.has(i):
+		say_text("先通关经典三局。")
+		return
+	choice_picked.emit(i)
+
+
+# ---------------------------------------------------------------- 结算终端
+
+## 一整场的结算：终端味道的逐行打字。
+## ⚠️ 文案里**不许出现「 : 」**（旧自检 test_house3d 盯着这一条：结算幕不写比分）。
+func show_terminal_result(stats: Dictionary) -> void:
+	if _overlay == null:
+		return
+	var kind := "终局"
+	if bool(stats.get("cleared", false)):
+		kind = "通关"
+	elif bool(stats.get("failed", false)):
+		kind = "判负"
+	var serial := int(stats.get("serial", 0))
+	var head := kind
+	if serial > 0:
+		head = "#%d · %s" % [serial, kind]
+	var caps: Array = stats.get("caps", [])
+	var caps_txt := "—"
+	if not caps.is_empty():
+		var parts := PackedStringArray()
+		for c in caps:
+			parts.append(str(int(c)))
+		caps_txt = " / ".join(parts)
+	var rows := PackedStringArray([
+		"共 %d 局 · 每局血量 %s" % [int(stats.get("rounds", 0)), caps_txt],
+		"开枪 %d 次 · 实弹 %d × 空包 %d" % [
+			int(stats.get("shots", 0)), int(stats.get("expired", 0)), int(stats.get("fresh", 0))],
+		"朝自己 %d 次 × 朝对面 %d 次" % [
+			int(stats.get("at_self", 0)), int(stats.get("at_enemy", 0))],
+		"你挨 %d × 它挨 %d" % [int(stats.get("taken_player", 0)), int(stats.get("taken_cat", 0))],
+		"你的道具：%s" % str(stats.get("items_player", "—")),
+		"它的道具：%s" % str(stats.get("items_cat", "—")),
+		"用时 %s · 剩余 你 %d / 它 %d" % [
+			str(stats.get("time", "0:00")),
+			int((stats.get("hp", [0, 0]) as Array)[0]),
+			int((stats.get("hp", [0, 0]) as Array)[1])],
+	])
+	show_overlay(head, "\n".join(rows), "再来一场")
+	# 逐行打出来（终端味）。自检只等 overlay_visible()，不等这个动画。
+	var total := _overlay_body.text.length()
+	_overlay_body.visible_characters = 0
+	var tw := create_tween()
+	tw.tween_property(_overlay_body, "visible_characters", total,
+		minf(0.35 + 0.09 * float(total), 2.4))
 
 
 # ---------------------------------------------------------------- 鼠标

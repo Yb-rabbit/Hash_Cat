@@ -1,8 +1,13 @@
 [gd_resource type="Theme" format=3 uid="uid://dnga18ycfc145"]
 
-[sub_resource type="SystemFont" id="SystemFont_1"]
-font_names = PackedStringArray("Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "SimHei", "PingFang SC", "sans-serif")
+; 游戏 UI 主题 = 工程默认主题（project.godot → [gui] theme/custom）。
+; 中文字体统一：assets/font/LXGWNEOXIHEI.TTF（霞鹜新晰黑 LXGW Neo XiHei）。
+; 换字体只要改这一个 default_font + project.godot 的 theme/custom_font，
+; 旧的 SystemFont(微软雅黑) 已经不在了 —— 不要再加回来，否则两边字不一致。
+
+[ext_resource type="FontFile" uid="uid://di53pe5lrko24" path="res://assets/font/LXGWNEOXIHEI.TTF" id="1_cjk"]
 
 [resource]
-default_font = SubResource("SystemFont_1")
+default_font = ExtResource("1_cjk")
 default_font_size = 18
+

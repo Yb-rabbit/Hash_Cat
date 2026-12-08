@@ -1,0 +1,207 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/tutorial_show.gd" id="1_script"]
+[ext_resource type="Theme" path="res://theme/tutorial.tres" id="2_theme"]
+[ext_resource type="PackedScene" path="res://scenes/HOUSE3D.tscn" id="3_game"]
+
+[node name="TutorialShow" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+script = ExtResource("1_script")
+machine = NodePath("Center/Machine")
+plate = NodePath("Center/Machine/Body/TopBar/Plate")
+serial_label = NodePath("Center/Machine/Body/TopBar/Serial")
+round_lab = NodePath("Center/Machine/Body/Screen/ScreenBox/Seats/Mid/Round")
+ammo_lab = NodePath("Center/Machine/Body/Screen/ScreenBox/Ammo")
+say_text = NodePath("Center/Machine/Body/Say/SayText")
+hint = NodePath("Center/Machine/Body/Hint")
+choices = NodePath("Center/Machine/Body/Choices")
+chambers = NodePath("Center/Machine/Body/Screen/ScreenBox/Chambers")
+seat_player = NodePath("Center/Machine/Body/Screen/ScreenBox/Seats/PSeat")
+seat_cat = NodePath("Center/Machine/Body/Screen/ScreenBox/Seats/CSeat")
+hp_player = NodePath("Center/Machine/Body/Screen/ScreenBox/Seats/PSeat/PBox/PBar")
+hp_cat = NodePath("Center/Machine/Body/Screen/ScreenBox/Seats/CSeat/CBox/CBar")
+flash = NodePath("Flash")
+game_scene = ExtResource("3_game")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.0470588, 0.0392157, 0.027451, 1)
+
+[node name="Center" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 48
+theme_override_constants/margin_top = 40
+theme_override_constants/margin_right = 48
+theme_override_constants/margin_bottom = 40
+
+[node name="Machine" type="PanelContainer" parent="Center"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"Machine"
+
+[node name="Body" type="VBoxContainer" parent="Center/Machine"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="TopBar" type="HBoxContainer" parent="Center/Machine/Body"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Plate" type="Label" parent="Center/Machine/Body/TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Plate"
+text = "猫用轮盘仪 · 双席型 MK-0"
+
+[node name="Serial" type="Label" parent="Center/Machine/Body/TopBar"]
+layout_mode = 2
+theme_type_variation = &"Amber"
+text = "#—"
+
+[node name="Screen" type="PanelContainer" parent="Center/Machine/Body"]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 2
+theme_type_variation = &"Screen"
+
+[node name="ScreenBox" type="VBoxContainer" parent="Center/Machine/Body/Screen"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Seats" type="HBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="PSeat" type="PanelContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats"]
+custom_minimum_size = Vector2(190, 84)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"Seat"
+
+[node name="PBox" type="VBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats/PSeat"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="PWho" type="Label" parent="Center/Machine/Body/Screen/ScreenBox/Seats/PSeat/PBox"]
+layout_mode = 2
+theme_type_variation = &"Amber"
+text = "你"
+
+[node name="PBar" type="HBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats/PSeat/PBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Mid" type="VBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 6
+alignment = 1
+
+[node name="Round" type="Label" parent="Center/Machine/Body/Screen/ScreenBox/Seats/Mid"]
+layout_mode = 2
+theme_type_variation = &"Amber"
+text = "第 1 局"
+horizontal_alignment = 1
+
+[node name="CSeat" type="PanelContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats"]
+custom_minimum_size = Vector2(190, 84)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"Seat"
+
+[node name="CBox" type="VBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats/CSeat"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="CWho" type="Label" parent="Center/Machine/Body/Screen/ScreenBox/Seats/CSeat/CBox"]
+layout_mode = 2
+theme_type_variation = &"Amber"
+text = "猫"
+
+[node name="CBar" type="HBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats/CSeat/CBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Spacer" type="Control" parent="Center/Machine/Body/Screen/ScreenBox"]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 2
+
+[node name="Chambers" type="HBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+alignment = 1
+
+[node name="Ammo" type="Label" parent="Center/Machine/Body/Screen/ScreenBox"]
+layout_mode = 2
+theme_type_variation = &"Small"
+text = "—"
+horizontal_alignment = 1
+
+[node name="Say" type="PanelContainer" parent="Center/Machine/Body"]
+custom_minimum_size = Vector2(0, 84)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"Say"
+
+[node name="SayText" type="RichTextLabel" parent="Center/Machine/Body/Say"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"SayText"
+bbcode_enabled = true
+text = ""
+fit_content = true
+scroll_active = false
+
+[node name="Choices" type="HBoxContainer" parent="Center/Machine/Body"]
+custom_minimum_size = Vector2(0, 66)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="Hint" type="Label" parent="Center/Machine/Body"]
+layout_mode = 2
+theme_type_variation = &"Small"
+text = "点击任意处继续 · Esc 跳过"
+horizontal_alignment = 1
+
+[node name="Flash" type="ColorRect" parent="."]
+modulate = Color(1, 1, 1, 0)
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(1, 1, 1, 1)
+

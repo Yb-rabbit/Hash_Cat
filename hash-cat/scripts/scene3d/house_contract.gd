@@ -12,6 +12,8 @@ extends Node3D
 signal tapped
 ## 在近处签了。mode = -1（没开模式选择）/ 0（经典）/ 1（无尽）。
 signal signed(mode: int)
+## 玩家点了「先不上桌」：不签，直接进屋（决定权在玩家，纸不卡流程）。
+signal declined
 
 ## 四段：远处等点 → 镜头在靠近（不吃点击）→ 近处可签 → 签完。
 const STAGE_FAR := 0
@@ -60,6 +62,8 @@ const STAGE_DONE := 3
 @export_multiline var title_text := "免责书"
 @export_multiline var body_text := "一、本机不含真实枪械与真实电流。\n二、「血格」是演出，一格都不疼。\n三、若中途不适，请合眼深呼吸。\n四、签名即表示你看过下面那遍演示。"
 @export var sign_text := "[ 点击签署 ]"
+## 「先不上桌」那一行的字：点了 = 不签也进屋（纸只是形式，不卡流程）。空串 = 不提供这条路。
+@export var skip_text := "[ 先不上桌 ]"
 ## 签完之后纸上留一行什么（空串 = 什么都不留）。
 @export var signed_text := "已签署"
 
@@ -85,6 +89,7 @@ var _ink_mat: StandardMaterial3D = null
 var _title: Label = null
 var _text: RichTextLabel = null
 var _hint: Label = null
+var _skip: Label = null              ## 「先不上桌」那一行
 var _opt_a: Label = null
 var _opt_b: Label = null
 var _stage := STAGE_FAR
@@ -195,6 +200,11 @@ func _build_ui() -> void:
 	_hint = _mk_label("Hint", int(round(float(body_size) * k)), accent_color)
 	_hint.position = Vector2(28.0 * k, float(view_size.y) - 54.0 * k)
 	ui.add_child(_hint)
+
+	_skip = _mk_label("Skip", int(round(float(body_size) * k)), ink_color)
+	_skip.position = Vector2(28.0 * k, float(view_size.y) - 86.0 * k)
+	_skip.text = skip_text
+	ui.add_child(_skip)
 
 
 func _mk_label(n: String, fs: int, c: Color) -> Label:
@@ -309,6 +319,11 @@ func _click(uv: Vector2) -> void:
 			tapped.emit()                  ## 立刻推进，没有延迟
 		STAGE_NEAR:
 			var pick := -1
+			# 「先不上桌」：不签也进屋（在 sign_text 上面那一带）
+			if not mode_pick and not skip_text.is_empty() and uv.y > 0.78 and uv.y <= 0.87:
+				_stage = STAGE_DONE
+				declined.emit()
+				return
 			if mode_pick:
 				if uv.y > 0.72 and uv.y <= 0.86:
 					pick = 0

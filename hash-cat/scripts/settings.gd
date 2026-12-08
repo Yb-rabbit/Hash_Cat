@@ -17,6 +17,9 @@ const PATH := "user://settings.cfg"
 const DEFAULT_FULLSCREEN := false
 const DEFAULT_MUSIC := 80
 const DEFAULT_SFX := 80
+## 进度（[progress] 段）：教程看过了吗 / 经典三局通关了吗。
+const DEFAULT_TUTORIAL_SEEN := false
+const DEFAULT_CLASSIC_CLEARED := false
 
 const BUS_MUSIC := "Music"
 const BUS_SFX := "SFX"
@@ -37,6 +40,10 @@ static var fullscreen: bool = DEFAULT_FULLSCREEN
 static var music: int = DEFAULT_MUSIC      ## 0~100，0 = 静音
 static var sfx: int = DEFAULT_SFX          ## 0~100，0 = 静音
 
+## 进度：只在"这一份存档"里有意义，和画面/音量分开一段存（[progress]）。
+static var tutorial_seen: bool = DEFAULT_TUTORIAL_SEEN
+static var classic_cleared: bool = DEFAULT_CLASSIC_CLEARED
+
 static var _loaded := false
 
 ## 只读一次盘；开始页每次进来调都不会重复读。
@@ -54,12 +61,18 @@ static func load_from(path: String = PATH) -> void:
 	fullscreen = bool(cfg.get_value("display", "fullscreen", DEFAULT_FULLSCREEN))
 	music = clampi(int(cfg.get_value("audio", "music", DEFAULT_MUSIC)), 0, 100)
 	sfx = clampi(int(cfg.get_value("audio", "sfx", DEFAULT_SFX)), 0, 100)
+	tutorial_seen = bool(cfg.get_value("progress", "tutorial_seen", DEFAULT_TUTORIAL_SEEN))
+	classic_cleared = bool(cfg.get_value("progress", "classic_cleared", DEFAULT_CLASSIC_CLEARED))
 
+## ⚠️ 这里必须把**所有**段都写回去：ConfigFile 是新建的，少写一段就等于把那段抹掉
+##（曾经差点出现"改一次音量就把通关进度清了"）。
 static func save_to(path: String = PATH) -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("display", "fullscreen", fullscreen)
 	cfg.set_value("audio", "music", music)
 	cfg.set_value("audio", "sfx", sfx)
+	cfg.set_value("progress", "tutorial_seen", tutorial_seen)
+	cfg.set_value("progress", "classic_cleared", classic_cleared)
 	cfg.save(path)
 
 ## 记到 user://settings.cfg（设置页改一项就存一次，不搞"确定 / 取消"）。
@@ -149,6 +162,18 @@ static func reset() -> void:
 	fullscreen = DEFAULT_FULLSCREEN
 	music = DEFAULT_MUSIC
 	sfx = DEFAULT_SFX
+	tutorial_seen = DEFAULT_TUTORIAL_SEEN
+	classic_cleared = DEFAULT_CLASSIC_CLEARED
+
+## 通关经典三局：记下来（无尽模式要它才解锁）。
+static func mark_classic_cleared() -> void:
+	classic_cleared = true
+	save_to_disk()
+
+## 教程看过了：下次直接进屋。
+static func mark_tutorial_seen() -> void:
+	tutorial_seen = true
+	save_to_disk()
 
 ## 0 = 静音，1~100 映射到 dB。总线被改名 / 删了就安静跳过，不要炸。
 static func _apply_bus(bus_name: String, value: int) -> void:

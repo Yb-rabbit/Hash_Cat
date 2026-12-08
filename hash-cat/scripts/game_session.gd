@@ -7,3 +7,7 @@ extends RefCounted
 
 static var mode: int = RunRules.Kind.CLASSIC
 
+## 入局编号：开场教程里玩家"报"的那个数（1~6）。
+## 纯装饰 + 记号：教程铭牌、3D 醒来那句「#N」、结算终端都用它，**不参与任何规则**。
+static var serial: int = 0
+

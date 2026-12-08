@@ -1,0 +1,265 @@
+[gd_scene format=3 uid="uid://1ydx0eh2tlkt"]
+
+[ext_resource type="Script" uid="uid://dia715lleb4jx" path="res://scripts/ui/terminal_boot.gd" id="1_script"]
+[ext_resource type="Theme" uid="uid://bnc262vktujoc" path="res://theme/terminal_boot.tres" id="2_theme"]
+[ext_resource type="PackedScene" uid="uid://m0gjit1t7cvm" path="res://scenes/HOUSE3D.tscn" id="3_game"]
+
+[node name="TerminalBoot" type="Control" unique_id=1055415243]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+script = ExtResource("1_script")
+log_label = NodePath("Center/Window/Body/Log")
+menu = NodePath("Center/Window/Body/Menu")
+cursor = NodePath("Center/Window/Body/PromptRow/Cursor")
+start_button = NodePath("Center/Window/Body/Menu/StartButton")
+settings_button = NodePath("Center/Window/Body/Menu/SettingsButton")
+quit_button = NodePath("Center/Window/Body/Menu/QuitButton")
+settings_layer = NodePath("SettingsLayer")
+settings_card = NodePath("SettingsLayer/Center/Card")
+close_settings_button = NodePath("SettingsLayer/Center/Card/Body/TitleBar/CloseButton")
+music_slider = NodePath("SettingsLayer/Center/Card/Body/MusicRow/MusicSlider")
+sfx_slider = NodePath("SettingsLayer/Center/Card/Body/SfxRow/SfxSlider")
+music_value = NodePath("SettingsLayer/Center/Card/Body/MusicRow/MusicValue")
+sfx_value = NodePath("SettingsLayer/Center/Card/Body/SfxRow/SfxValue")
+frame = NodePath("Center")
+game_scene = ExtResource("3_game")
+
+[node name="Background" type="ColorRect" parent="." unique_id=1559549032]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.00392157, 0.0156863, 0.0352941, 1)
+
+[node name="Center" type="MarginContainer" parent="." unique_id=353102566]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 40
+theme_override_constants/margin_top = 40
+theme_override_constants/margin_right = 40
+theme_override_constants/margin_bottom = 40
+
+[node name="Window" type="PanelContainer" parent="Center" unique_id=53912730]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+mouse_filter = 2
+theme_type_variation = &"TermWindow"
+
+[node name="Body" type="VBoxContainer" parent="Center/Window" unique_id=1445360192]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 13
+
+[node name="TitleBar" type="HBoxContainer" parent="Center/Window/Body" unique_id=261567179]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Dots" type="Label" parent="Center/Window/Body/TitleBar" unique_id=861508105]
+layout_mode = 2
+theme_type_variation = &"TermTitle"
+text = "● ● ●"
+
+[node name="WindowTitle" type="Label" parent="Center/Window/Body/TitleBar" unique_id=2138233277]
+layout_mode = 2
+theme_type_variation = &"TermTitle"
+text = "hash-cat — boot"
+
+[node name="Spine" type="Control" parent="Center/Window/Body/TitleBar" unique_id=590056022]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="Rule" type="ColorRect" parent="Center/Window/Body" unique_id=983014084]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.188235, 0.211765, 0.239216, 1)
+
+[node name="Log" type="RichTextLabel" parent="Center/Window/Body" unique_id=7352107]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"TermLog"
+bbcode_enabled = true
+text = "[color=#3fb950]$[/color] mount /dev/hashcat
+  [color=#8b949e]载入薄荷数据…[/color]        [color=#7ee787]OK[/color]
+  [color=#8b949e]校准坦克角度…[/color]        [color=#7ee787]OK[/color]
+  [color=#8b949e]连接对面那只…[/color]        [color=#7ee787]OK[/color]
+[color=#f85149]READY[/color]  哈希 · 你赢不过我你信不信"
+fit_content = true
+scroll_active = false
+
+[node name="Menu" type="VBoxContainer" parent="Center/Window/Body" unique_id=1361199363]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="StartButton" type="Button" parent="Center/Window/Body/Menu" unique_id=1566877045]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_type_variation = &"TermButton"
+text = "开始游戏"
+alignment = 0
+
+[node name="SettingsButton" type="Button" parent="Center/Window/Body/Menu" unique_id=511556179]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_type_variation = &"TermButton"
+text = "设置"
+alignment = 0
+
+[node name="QuitButton" type="Button" parent="Center/Window/Body/Menu" unique_id=584900842]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_type_variation = &"TermButton"
+text = "退出"
+alignment = 0
+
+[node name="PromptRow" type="HBoxContainer" parent="Center/Window/Body" unique_id=445982014]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="Prompt" type="Label" parent="Center/Window/Body/PromptRow" unique_id=1780124768]
+layout_mode = 2
+theme_type_variation = &"TermCursor"
+text = "$"
+
+[node name="Cursor" type="Label" parent="Center/Window/Body/PromptRow" unique_id=1992161830]
+layout_mode = 2
+theme_type_variation = &"TermCursor"
+text = "▌"
+
+[node name="Hint" type="Label" parent="Center/Window/Body" unique_id=184934289]
+layout_mode = 2
+theme_type_variation = &"TermTitle"
+text = "内容纯属虚构，切勿真实模仿！"
+
+[node name="SettingsLayer" type="Control" parent="." unique_id=798290044]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Backdrop" type="ColorRect" parent="SettingsLayer" unique_id=1034312430]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.552941)
+
+[node name="Center" type="CenterContainer" parent="SettingsLayer" unique_id=1825988308]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Card" type="PanelContainer" parent="SettingsLayer/Center" unique_id=880681231]
+custom_minimum_size = Vector2(546, 0)
+layout_mode = 2
+theme_type_variation = &"TermWindow"
+
+[node name="Body" type="VBoxContainer" parent="SettingsLayer/Center/Card" unique_id=545544723]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="TitleBar" type="HBoxContainer" parent="SettingsLayer/Center/Card/Body" unique_id=1522819650]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="SettingsLayer/Center/Card/Body/TitleBar" unique_id=773600969]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"TermTitle"
+text = "设置"
+
+[node name="CloseButton" type="Button" parent="SettingsLayer/Center/Card/Body/TitleBar" unique_id=947148024]
+custom_minimum_size = Vector2(44, 39)
+layout_mode = 2
+theme_type_variation = &"TermButton"
+text = "×"
+
+[node name="MusicRow" type="HBoxContainer" parent="SettingsLayer/Center/Card/Body" unique_id=1668892913]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="MusicLabel" type="Label" parent="SettingsLayer/Center/Card/Body/MusicRow" unique_id=223210529]
+custom_minimum_size = Vector2(72, 0)
+layout_mode = 2
+theme_type_variation = &"TermTitle"
+text = "音乐"
+vertical_alignment = 1
+
+[node name="MusicSlider" type="HSlider" parent="SettingsLayer/Center/Card/Body/MusicRow" unique_id=1575185328]
+custom_minimum_size = Vector2(260, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_type_variation = &"TermSlider"
+step = 5.0
+value = 80.0
+
+[node name="MusicValue" type="Label" parent="SettingsLayer/Center/Card/Body/MusicRow" unique_id=782399188]
+custom_minimum_size = Vector2(52, 0)
+layout_mode = 2
+theme_type_variation = &"TermTitle"
+text = "80"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="SfxRow" type="HBoxContainer" parent="SettingsLayer/Center/Card/Body" unique_id=398728983]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="SfxLabel" type="Label" parent="SettingsLayer/Center/Card/Body/SfxRow" unique_id=825846205]
+custom_minimum_size = Vector2(72, 0)
+layout_mode = 2
+theme_type_variation = &"TermTitle"
+text = "音效"
+vertical_alignment = 1
+
+[node name="SfxSlider" type="HSlider" parent="SettingsLayer/Center/Card/Body/SfxRow" unique_id=1430305498]
+custom_minimum_size = Vector2(260, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_type_variation = &"TermSlider"
+step = 5.0
+value = 80.0
+
+[node name="SfxValue" type="Label" parent="SettingsLayer/Center/Card/Body/SfxRow" unique_id=215780379]
+custom_minimum_size = Vector2(52, 0)
+layout_mode = 2
+theme_type_variation = &"TermTitle"
+text = "80"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="Hint" type="Label" parent="SettingsLayer/Center/Card/Body" unique_id=687088039]
+layout_mode = 2
+theme_type_variation = &"TermTitle"
+text = "改动立即生效并记盘"
+autowrap_mode = 3

@@ -7,7 +7,7 @@ const PAUSE_READ := 0.45      ## 普通播报后的停留
 const PAUSE_TELL := 0.80      ## AI 演出停留（让玩家有时间读破绽）
 const PAUSE_ITEM := 0.30
 const GameSession = preload("res://scripts/game_session.gd")
-const MENU_SCENE := "res://scenes/StartMenu.tscn"
+const MENU_SCENE := "res://scenes/menu/TerminalBoot.tscn"   ## 长按 Esc 回的「主界面」：开场终端页
 const ESC_HOLD := 0.9         ## 长按 Esc 多久算「要回主界面」（短按 / 误触不算）
 const ESC_HINT := 0.25        ## 按住多久才浮出提示（点一下不会闪一行字）
 

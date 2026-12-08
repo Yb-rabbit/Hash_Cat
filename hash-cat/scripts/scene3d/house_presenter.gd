@@ -659,6 +659,30 @@ func camera_stats() -> String:
 ##   6. 停住 —— 接着 present_load(from_board = true) 在同一台机位点灯
 ##
 ## 之后每一局都走这里（第 2 局是 "1"→"2"）；一场归零重开时先 set_round("-") 再进来。
+# ---------------------------------------------------------------- 醒来（进屋第一拍）
+
+## 醒来：镜头从"趴在桌上"的位姿抬到座位，配四组递减的小抖。
+## 黑幕（全黑 → 拉亮）由 HouseGame 用 HUD 的 set_blackout 负责，这里只管镜头。
+## anim = false（自检 / 截图）时直接跳过 —— 别让测试等一段看不见的抖。
+func present_wake() -> void:
+	step_started.emit(&"wake")
+	if not anim:
+		step_finished.emit(&"wake")
+		return
+	# ① 先趴下（这一段在黑幕后面，看不见也不要紧）
+	await _look(-4.0, 0.0, 0.0, -12.0, 0.01)
+	await _tick(0.45)
+	# ② 抬头：四组递减的抖动，抖完正好坐正
+	var amps := [1.5, 1.1, 0.7, 0.35]
+	for i in amps.size():
+		var amp: float = float(amps[i])
+		await _look(0.0, 0.0, amp * 0.8, amp, 0.11)
+		await _look(0.0, 0.0, -amp * 0.8, -amp * 0.55, 0.11)
+	await _look(0.0, 0.0, 0.0, 0.0, 0.55)
+	await settle(0.05, 1.5)
+	step_finished.emit(&"wake")
+
+
 func present_round_start(round_index: int, hp_max: int) -> void:
 	step_started.emit(&"board")
 	if _dir != null:

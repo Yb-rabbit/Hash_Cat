@@ -1,0 +1,118 @@
+[gd_resource type="Theme" format=3 uid="uid://bnc262vktujoc"]
+
+; ASCII 走 SystemFont 等宽（Consolas…）保住终端手感；中文由 LXGW Neo XiHei（霞鹜新晰黑）
+; 通过 SF_mono 的 fallbacks 补上 —— 只有缺字才回退，等宽列宽不受影响；
+; allow_system_fallback 留作最后兜底，字体文件丢了也不至于出豆腐块。
+[ext_resource type="FontFile" uid="uid://di53pe5lrko24" path="res://assets/font/LXGWNEOXIHEI.TTF" id="1_cjk"]
+
+[sub_resource type="SystemFont" id="SF_mono"]
+font_names = PackedStringArray("Consolas", "Cascadia Mono", "Menlo", "DejaVu Sans Mono", "monospace")
+allow_system_fallback = true
+fallbacks = Array[Font]([ExtResource("1_cjk")])
+
+[sub_resource type="StyleBoxEmpty" id="SB_empty"]
+
+[sub_resource type="StyleBoxFlat" id="SB_row_hover"]
+content_margin_left = 13.0
+content_margin_top = 9.0
+content_margin_right = 13.0
+content_margin_bottom = 9.0
+bg_color = Color(0.247059, 0.72549, 0.313725, 0.301961)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="SB_row_normal"]
+content_margin_left = 13.0
+content_margin_top = 9.0
+content_margin_right = 13.0
+content_margin_bottom = 9.0
+draw_center = false
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="SB_row_pressed"]
+content_margin_left = 13.0
+content_margin_top = 9.0
+content_margin_right = 13.0
+content_margin_bottom = 9.0
+bg_color = Color(0.247059, 0.72549, 0.313725, 0.45098)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="SB_slider_fill"]
+content_margin_top = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.247059, 0.72549, 0.313725, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="SB_slider_track"]
+content_margin_top = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.129412, 0.14902, 0.176471, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="SB_window"]
+content_margin_left = 26.0
+content_margin_top = 23.0
+content_margin_right = 26.0
+content_margin_bottom = 23.0
+bg_color = Color(0.0509804, 0.0666667, 0.0901961, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.188235, 0.211765, 0.239216, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+shadow_color = Color(0, 0, 0, 0.552941)
+shadow_size = 24
+shadow_offset = Vector2(0, 10)
+
+[resource]
+default_font = SubResource("SF_mono")
+default_font_size = 20
+TermButton/base_type = &"Button"
+TermButton/colors/font_color = Color(0.247059, 0.72549, 0.313725, 1)
+TermButton/colors/font_focus_color = Color(0.494118, 0.905882, 0.529412, 1)
+TermButton/colors/font_hover_color = Color(0.494118, 0.905882, 0.529412, 1)
+TermButton/colors/font_pressed_color = Color(0.494118, 0.905882, 0.529412, 1)
+TermButton/font_sizes/font_size = 21
+TermButton/fonts/font = SubResource("SF_mono")
+TermButton/styles/focus = SubResource("SB_empty")
+TermButton/styles/hover = SubResource("SB_row_hover")
+TermButton/styles/normal = SubResource("SB_row_normal")
+TermButton/styles/pressed = SubResource("SB_row_pressed")
+TermCursor/base_type = &"Label"
+TermCursor/colors/font_color = Color(0.247059, 0.72549, 0.313725, 1)
+TermCursor/font_sizes/font_size = 20
+TermCursor/fonts/font = SubResource("SF_mono")
+TermLog/base_type = &"RichTextLabel"
+TermLog/colors/default_color = Color(0.788235, 0.819608, 0.85098, 1)
+TermLog/font_sizes/normal_font_size = 20
+TermLog/fonts/bold_font = SubResource("SF_mono")
+TermLog/fonts/mono_font = SubResource("SF_mono")
+TermLog/fonts/normal_font = SubResource("SF_mono")
+TermSlider/base_type = &"HSlider"
+TermSlider/styles/grabber_area = SubResource("SB_slider_fill")
+TermSlider/styles/grabber_area_highlight = SubResource("SB_slider_fill")
+TermSlider/styles/slider = SubResource("SB_slider_track")
+TermTitle/base_type = &"Label"
+TermTitle/colors/font_color = Color(0.545098, 0.580392, 0.619608, 1)
+TermTitle/font_sizes/font_size = 17
+TermTitle/fonts/font = SubResource("SF_mono")
+TermWindow/base_type = &"PanelContainer"
+TermWindow/styles/panel = SubResource("SB_window")

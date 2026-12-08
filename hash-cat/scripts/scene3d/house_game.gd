@@ -27,6 +27,9 @@ class_name HouseGame
 @export_group("节拍")
 ## 进门落座后先静多久再开口（秒）—— 先让人看清这间屋子，别一进门就开打。
 @export var entry_quiet := 1.0
+## 进屋第一拍要不要演「断片 → 黑里选模式 → 颤抖醒来」。
+## 关掉 = 直接按经典开打（自检 / 截图 / 调试用）。
+@export var wake_pick := true
 ## 局末停多久再开下一局（秒）。台词自己已经停 ~2.6s，这里只补一个收尾。
 @export var round_pause := 1.2
 ## 一局打完就停在那儿（截图 / 调试）。
@@ -62,9 +65,14 @@ var _turret: HouseTurret = null
 var _board: HouseScoreboard = null
 const ContractScript := preload("res://scripts/scene3d/house_contract.gd")
 const CatActor: Script = preload("res://scripts/scene3d/cat_actor.gd")
+const Settings = preload("res://scripts/settings.gd")
+const GameSession = preload("res://scripts/game_session.gd")
+const RunStats = preload("res://scripts/run_stats.gd")
 var _cat: Node3D = null               ## 对面椅子上那只猫（Idle / Hiss，见 cat_actor.gd）
 var _contract = null                  ## HouseContract（走 preload：class_name 缓存没刷新时也不会编不过）
 var _contract_done := false           ## 签过了（一次性：「再来一场」不再要）
+## 本场统计（一场 = 一次 start_match；结算终端用它画那一屏）。
+var _stats = RunStats.new()
 
 var _busy := false              ## 正在演 / 正在等玩家（true 时不吃新的开枪请求）
 var _armed := false             ## 目标环亮着（点了坦克、还没点环）
@@ -132,6 +140,11 @@ func _ready() -> void:
 	match_flow = MatchFlow.new(Rules.make_rng(_int_arg("--seed=")), null)
 	match_flow.start_match()
 	_bind()
+	# 命令行直接指定模式（截图 / 冒烟 / 自检用）：--mode=classic|endless
+	var forced := _mode_arg()
+	if forced >= 0:
+		_apply_mode(forced)
+		_reset_match()
 	if _hud != null:
 		_hud.call("set_mode", match_flow.rules.rounds < 0)
 	_hide_model_garbage()
@@ -149,6 +162,18 @@ func _bind() -> void:
 		b.round_ended.connect(_on_round_ended)
 	if not b.logged.is_connected(_on_logged):
 		b.logged.connect(_on_logged)
+	if b.has_signal("fired") and not b.fired.is_connected(_on_fired):
+		b.fired.connect(_on_fired)
+	if b.has_signal("item_used") and not b.item_used.is_connected(_on_item_used):
+		b.item_used.connect(_on_item_used)
+
+
+func _on_fired(info: Dictionary) -> void:
+	_stats.note_shot(info)
+
+
+func _on_item_used(side: int, id: String) -> void:
+	_stats.note_item(side, id)
 
 
 func _on_round_ended(result: Dictionary) -> void:
@@ -197,6 +222,11 @@ func _await_entry() -> void:
 		await _entry.entered
 	if gen != _gen:
 		return
+	# ① 一坐下就断片：黑幕压下去 → 黑里选这一桌怎么算 → 颤抖屏幕醒来
+	if not _skip_wake():
+		await _wake_pick_mode(gen)
+		if gen != _gen:
+			return
 	# 落座后先静一秒：看清这间屋子再开口（一进门就开打，看着像秒切）。
 	await _wait(entry_quiet)
 	if gen != _gen:
@@ -204,27 +234,18 @@ func _await_entry() -> void:
 	await _say_wait(&"entry")
 	if gen != _gen:
 		return
-	# 合同：入场后**必须先签**，签完才进第一轮。一次性 —— 「再来一场」不会再要。
-	# 三段：纸摊在桌上 → 点它（镜头低头凑近）→ 在近处签 → 抬回来 → 纸淡出。
+	# 合同：摆出来给人读（这是屋里唯一讲"怎么点"的地方），但**不卡流程** ——
+	# 读并签 / 先不上桌，两条路都直接进第一轮。模式已经在"醒来"那一刻定过了。
 	if _contract != null and not _contract_done and not _has_arg("--skip-contract"):
 		var con_on = _contract.get("enabled")
 		if con_on == null or bool(con_on):
-			print("[3d] 合同：纸摊在桌上（点它才靠近）")
+			print("[3d] 合同：纸摊在桌上（读它，或「先不上桌」）")
 			_contract.call("appear")
 			if _hud != null:
-				_hud.set_blocked(true)      ## 合同没签之前：坦克 / 目标环全部待机
+				_hud.set_blocked(true)      ## 合同摆着时：坦克 / 目标环全部待机
 			if _auto:
 				_auto_sign_contract()
-			await _contract.tapped
-			if gen != _gen:
-				return
-			if _pres != null:
-				_pres.present_contract_look(true)            ## 低头凑近（**不 await**：别让镜头卡住签名）
-			if gen != _gen:
-				return
-			_contract.call("set_near", true)               ## 现在点 = 签名
-			var mode: int = await _contract.signed
-			print("[3d] 合同：签了 mode=%d" % mode)
+			await _wait_contract(gen)
 			if gen != _gen:
 				return
 			_contract_done = true
@@ -232,12 +253,94 @@ func _await_entry() -> void:
 				await _pres.present_contract_look(false)     ## 抬回来
 			await _contract.call("dismiss")                 ## 纸淡出 1 秒
 			if _hud != null:
-				_hud.set_blocked(false)     ## 签完才放行
-			_apply_mode(mode)
-			_reset_match()
-			if gen != _gen:
-				return
+				_hud.set_blocked(false)
 	_begin_round()
+
+
+## 摆"醒来 + 选模式"这一拍：--skip-wake / --auto3d / --mode= 都跳过（截图与自检用）。
+## 无头也一律跳过 —— 那里没人点选项，摆了就把流程卡死。
+func _skip_wake() -> bool:
+	if not wake_pick:
+		return true
+	if DisplayServer.get_name() == "headless":
+		return true
+	return _auto or _has_arg("--skip-wake") or _has_arg("--mode=endless") \
+		or _has_arg("--mode=classic")
+
+
+## 断片：黑幕压到 0.86 → 黑里选这一桌怎么算 → 颤抖着醒来（黑幕拉亮）。
+## 模式**只在这里定**（合同纸上不再选）；无尽要经典通关过才解锁。
+func _wake_pick_mode(gen: int) -> void:
+	if _hud == null:
+		return
+	_hud.set_blocked(true)
+	_hud.set_blackout(0.86, 1.0)
+	await _wait(1.0)
+	if gen != _gen:
+		return
+	var hello := "醒了？"
+	if GameSession.serial > 0:
+		hello = "#%d，醒了？" % GameSession.serial
+	_hud.call("say_text", hello)
+	await _wait(0.6)
+	if gen != _gen:
+		return
+	var locked: Array = []
+	if not _classic_cleared():
+		locked.append(1)          ## 无尽先锁着：通关经典三局才开
+	_hud.call("show_choice", "这一桌，怎么算。",
+		"经典三局：生命 2 / 4 / 6，三局全胜。\n无尽：一条命打到底，输了就什么都没有。",
+		PackedStringArray(["经典 · 三局", "无尽 · 不限局"]), locked)
+	var idx: int = await _hud.choice_picked
+	if gen != _gen:
+		return
+	_hud.call("hide_choice")
+	_apply_mode(idx)
+	_reset_match()
+	if _pres != null:
+		await _pres.present_wake()
+	if gen != _gen:
+		return
+	_hud.set_blackout(0.0, 1.0)
+	await _wait(0.6)
+	if gen != _gen:
+		return
+	_hud.call("say_text", "")
+	_hud.set_blocked(false)
+
+
+## 合同这一段：读完签字 / 点「先不上桌」，两条路都往下走。
+## **不在这里选模式**（mode 恒为 -1 的那个时代已经过去了），所以不看返回值。
+func _wait_contract(gen: int) -> void:
+	if _contract == null:
+		return
+	var done := [false]
+	var on_done := func(_x = null) -> void: done[0] = true
+	if _contract.has_signal("signed"):
+		_contract.connect("signed", on_done, CONNECT_ONE_SHOT)
+	if _contract.has_signal("declined"):
+		_contract.connect("declined", on_done, CONNECT_ONE_SHOT)
+	await _contract.tapped
+	if gen != _gen:
+		return
+	if _pres != null:
+		_pres.present_contract_look(true)     ## 低头凑近（不 await：别让镜头卡住签名）
+	_contract.call("set_near", true)
+	while not done[0] and gen == _gen:
+		await get_tree().process_frame
+
+
+## 命令行模式：--mode=endless / --mode=classic（也认 --endless / --classic）。
+func _mode_arg() -> int:
+	if _has_arg("--mode=endless") or _has_arg("--endless"):
+		return 1
+	if _has_arg("--mode=classic") or _has_arg("--classic"):
+		return 0
+	return -1
+
+
+func _classic_cleared() -> bool:
+	return bool(Settings.classic_cleared)
 
 
 ## 一幕的开局。replay = 这一局是被救回来、重打同一局（局号不动、血量已经归位）。
@@ -267,6 +370,9 @@ func _want_ammo_box(replay: bool) -> bool:
 
 
 func _begin_round(replay := false) -> void:
+	# 被救回来的重打同一局不算新的一局（统计里只记一次）
+	if not replay and match_flow != null:
+		_stats.note_round(match_flow.hp_max())
 	var b := _battle()
 	if b == null:
 		return
@@ -1117,18 +1223,36 @@ func _end_overlay() -> void:
 		_begin_round()
 		return
 	print("[3d] 整场结束：%s" % ("通关" if match_flow.cleared else "判负"))
-	var title := "终局：你赢了" if match_flow.cleared else "哈尽了"
-	var body := "三局全胜。\n对面那只把爪子收了回去。"
-	if not match_flow.cleared:
-		body = "第 %d 局，缆线已经断了。\n再来一场，从第 1 局重新开始。" % match_flow.round_index
+	# 本场统计先封账（此时 Battle 还在，血量是最后一刻的值）
+	var b := _battle()
+	_stats.note_end(match_flow.cleared, not match_flow.cleared,
+		b.hp if b != null else [], b.hp_max if b != null else 0)
+	if match_flow.cleared:
+		Settings.mark_classic_cleared()      ## 通关经典三局 → 无尽从此解锁
+	else:
+		await _play_defeat_scene()           ## ★ 失败场景接在这里（空实现 = 直接进结算）
 	if _hud != null:
-		_hud.show_overlay(title, body, "再来一场")
+		_hud.call("show_terminal_result", _stats_snapshot())
 		_awaiting_overlay = true
 	if _auto and _auto_restarts < 1:
 		_auto_restarts += 1
 		await _wait(0.6)
 		print("[3d] --auto3d：自动点一次「再来一场」（验证按钮那条路）")
 		_on_overlay_pressed()
+
+
+## 失败场景（★ 这一块留给作者自己写：镜头 / 台词 / 黑幕都行）。
+## 现在是空实现 = 不做额外演出，直接进结算终端。
+## 写的时候注意：演完一定要 return，结算终端会紧接着摆出来。
+func _play_defeat_scene() -> void:
+	pass
+
+
+## 结算终端要的全部数字（本场）。入局编号来自开场教程的"报号"。
+func _stats_snapshot() -> Dictionary:
+	var d: Dictionary = _stats.to_dict()
+	d["serial"] = GameSession.serial
+	return d
 
 
 ## 结算幕的按钮：整场归零，从第 1 局重开。**没按钮就不往下走**（不吃乱点）。
@@ -1171,6 +1295,7 @@ func _apply_mode(mode: int) -> void:
 
 ## 一场归零：MatchFlow 重开 + 计分机回到「- / 0 / 0」（灯全黑、铃都不亮）。
 func _reset_match() -> void:
+	_stats.reset()             ## 新的一场：统计从头开始（本场生灭）
 	match_flow.start_match()
 	_bind()
 	# 新的一场：盒子 / 空桌这些「整场一次」的教学演出要重新可用，

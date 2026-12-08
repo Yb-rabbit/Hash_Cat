@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="恶猫转盘"
-run/main_scene="res://scenes/StartMenu.tscn"
+run/main_scene="res://scenes/menu/TerminalBoot.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
 
@@ -30,6 +30,7 @@ window/stretch/aspect="expand"
 [gui]
 
 theme/custom="res://theme/cat_theme.tres"
+theme/custom_font="res://assets/font/LXGWNEOXIHEI.TTF"
 
 [physics]
 

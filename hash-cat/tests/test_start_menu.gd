@@ -41,8 +41,10 @@ func _run() -> void:
 	print("== 恶猫轮盘 开始页自检（StartMenu.tscn 三层）==")
 
 	# ---- 启动场景必须是开始页（工程设置被编辑器覆盖过就会红） ----
+	## 开始页已换成开场终端页 scenes/menu/TerminalBoot.tscn；
+	## 旧 StartMenu.tscn 仍在，本文件其余部分继续自检它（旧流程的正本）。
 	var main_scene := str(ProjectSettings.get_setting("application/run/main_scene"))
-	_check(main_scene == "res://scenes/StartMenu.tscn",
+	_check(main_scene == "res://scenes/menu/TerminalBoot.tscn",
 		"run/main_scene 指向开始页（现在是 %s）" % main_scene)
 
 	var packed := load("res://scenes/StartMenu.tscn") as PackedScene
