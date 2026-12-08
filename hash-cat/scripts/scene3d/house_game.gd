@@ -1539,8 +1539,8 @@ func _reset_match() -> void:
 
 # ---------------------------------------------------------------- 自动（headless 冒烟）
 
-## --auto3d：玩家回合也自动选目标（知道是新鲜就打自己，否则打对面）。
-## 这不是 AI，只为了没人在键盘前时也能把整条流程跑完。
+## --auto3d：玩家回合也自动打 —— 先把道具用掉，再按 AutoPilot 说的目标开炮。
+## 这不是 AI，只为了没人在键盘前时也能把整条流程跑完；决策全在 AutoPilot（可整体换掉）。
 func _auto_player_turn() -> void:
 	var b := _battle()
 	if b == null:
@@ -1548,13 +1548,35 @@ func _auto_player_turn() -> void:
 	await get_tree().create_timer(0.05).timeout
 	if b.state != Rules.State.ACTION_SELECT or b.current != Rules.PLAYER:
 		return
-	var suit := b.current_suit()
-	var target := Rules.Target.SELF if suit == Rules.Suit.FRESH else Rules.Target.ENEMY
+	await _auto_use_items()
+	# 道具可能把局面改了（大红叉弹出这一发 / 断缆 / 回合推进）→ 开炮前重新确认一次
+	if b.state != Rules.State.ACTION_SELECT or b.current != Rules.PLAYER:
+		return
+	var target := AutoPilot.pick_target(b)
 	# 走真路：先「点坦克」把环亮起来，再「点环」开炮（和手点同一套代码）。
 	_on_tank_pressed()
 	await get_tree().create_timer(0.1).timeout
 	if _hud != null and _hud.is_armed():
 		_on_target_pressed(target)
+
+
+## 按 AutoPilot 的计划把手里的道具用掉。
+## **走玩家同一条真路**（_on_card_clicked）：演出 / 日志 / 道具格的变化和手点一模一样，
+## 所以抓图 / 冒烟看到的画面跟真人操作没有区别。
+func _auto_use_items() -> void:
+	var b := _battle()
+	if b == null or _cards == null:
+		return
+	if _dealing or _busy:
+		return      ## 还在演（发牌 / 上一拍没落定）：这一回合先不动道具，别和演出抢
+	for id in AutoPilot.plan_items(b, Rules.PLAYER):
+		if b.state != Rules.State.ACTION_SELECT or b.current != Rules.PLAYER:
+			return
+		var slot := int(_cards.call("slot_of", Rules.PLAYER, id))
+		if slot < 0:
+			continue
+		print("[3d] 代理用道具：%s" % id)
+		await _on_card_clicked(slot, id)
 
 
 # ---------------------------------------------------------------- 小工具
@@ -1666,7 +1688,9 @@ func _int_arg(prefix: String) -> int:
 
 
 
-## 冒烟 / 截图：不等鼠标，自己点两下（走的是同一条路：click_at + tick_look）。
+## 冒烟 / 截图：不等鼠标，自己把合同点掉。
+## 第一下是「凑近」、第二下才是「签名」，所以这里**一直点到 is_signed 为真**（最多 4 下）——
+## 镜头一凑近纸的屏幕坐标就变了，算不中就打视口正中（这时镜头正对着纸，正中必然在纸上）。
 func _auto_sign_contract() -> void:
 	await _wait(0.8)
 	if _contract == null or not bool(_contract.call("is_showing")):
@@ -1680,17 +1704,33 @@ func _auto_sign_contract() -> void:
 	_contract.call("tick_look", sp, 0.2)      ## 走完 0.12 秒确认 → tapped
 	print("[CONTRACT] auto click #1")
 	await _wait(2.2)                             ## 等镜头凑近 + set_near
+	# 之后一直点到真签掉为止（最多 4 下）：镜头一动纸的屏幕坐标就变了，
+	# 算不中就打视口正中 —— 这时候镜头正对着纸，正中必然在纸上。
+	for round_i in 4:
+		if _contract == null or not bool(_contract.call("is_showing")):
+			return
+		if bool(_contract.call("is_signed")):
+			return
+		var p := _paper_screen_point()
+		if not bool(_contract.call("click_at", p)):
+			p = get_viewport().get_visible_rect().size * 0.5
+			if not bool(_contract.call("click_at", p)):
+				return
+		_contract.call("tick_look", p, 0.2)
+		print("[CONTRACT] auto click #%d（%s）" % [round_i + 2, str(p)])
+		await _wait(0.6)
+
+
+## 纸面中心现在的屏幕坐标（相机或纸没了 → 视口正中兜底）。
+func _paper_screen_point() -> Vector2:
+	var mid := get_viewport().get_visible_rect().size * 0.5
 	if _contract == null:
-		return
-	# 镜头已经凑近：**重新算**纸的屏幕坐标（远处那套坐标已经打不中了）
-	var scr2 = _contract.get("_screen")
-	var cam2 := get_viewport().get_camera_3d()
-	var sp2 := sp
-	if scr2 != null and cam2 != null:
-		sp2 = cam2.unproject_position((scr2 as Node3D).global_position)
-	if bool(_contract.call("click_at", sp2)):
-		_contract.call("tick_look", sp2, 0.2)
-		print("[CONTRACT] auto click #2")
+		return mid
+	var scr = _contract.get("_screen")
+	var cam := get_viewport().get_camera_3d()
+	if scr == null or cam == null:
+		return mid
+	return cam.unproject_position((scr as Node3D).global_position)
 
 
 ## 合同的交互：**每帧轮询**，不依赖合同自己那套 _input / _process 钩子

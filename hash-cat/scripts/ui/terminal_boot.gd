@@ -43,6 +43,11 @@ signal mode_chosen(kind: int) ## 选了校验方式（RunRules.Kind：经典模�
 @export var sfx_value: Label
 @export var frame: MarginContainer    ## 「窗体框」= Center：四周留白由 _fit_frame() 算
 
+@export_group("菜单猫")
+## 角落那只猫（scenes/menu/CatWatch.tscn）。没接也不会报错：所有调用都过 has_method。
+## 它只管看鼠标 / 歪头，一个输入都不吃（CatWatch 自己设了 MOUSE_FILTER_IGNORE）。
+@export var cat: Control
+
 # ---- 开场演出：想改节奏只动这几个数 ----
 @export_group("演出参数")
 @export var type_speed := 30.0        ## 每秒打多少个字（BBCode 标签不算）
@@ -102,6 +107,7 @@ const FALLBACK_PATHS := {
 	"music_value": "SettingsLayer/Center/Card/Body/MusicRow/MusicValue",
 	"sfx_value": "SettingsLayer/Center/Card/Body/SfxRow/SfxValue",
 	"frame": "Center",
+	"cat": "Center/Window/CatWatch",
 }
 
 var _boot_text := ""           ## tscn 里 Log 节点上写的完整文案（含 BBCode）
@@ -144,11 +150,32 @@ func _connect_signals() -> void:
 		music_slider.value_changed.connect(set_music)
 	if sfx_slider != null:
 		sfx_slider.value_changed.connect(set_sfx)
+	# 菜单猫：鼠标 / 焦点压在第几行，它自己决定歪不歪头（-1 = 没压任何一行）
+	var rows: Array = [start_button, settings_button, quit_button]
+	for i in rows.size():
+		var b: BaseButton = rows[i]
+		if b == null:
+			continue
+		b.mouse_entered.connect(_cat_hover.bind(i))
+		b.focus_entered.connect(_cat_hover.bind(i))
+		b.mouse_exited.connect(_cat_hover.bind(-1))
 
 func _resolve_refs() -> void:
 	for key in FALLBACK_PATHS:
 		if get(key) == null:
 			set(key, get_node_or_null(FALLBACK_PATHS[key]))
+
+
+## 菜单猫：露面 / 收起来。没接猫的场景（旧版本 / 只跑逻辑的自检）静默跳过。
+func _cat_visible(show_it: bool) -> void:
+	if cat != null and cat.has_method("set_cat_visible"):
+		cat.call("set_cat_visible", show_it)
+
+
+## 菜单猫：鼠标 / 焦点压在第几行（-1 = 没有）。歪头角度由猫自己按 tilt_by_row 定。
+func _cat_hover(row: int) -> void:
+	if cat != null and cat.has_method("set_hover_row"):
+		cat.call("set_hover_row", row)
 
 ## 贴满屏幕：算出「窗体框」MarginContainer 的四边留白。
 ## 上下固定 frame_margin；左右让窗体吃掉整块可用宽度，但最多 max_window_width
@@ -193,6 +220,7 @@ func _prepare_show() -> void:
 	_set_menu_locked(true)
 	_boot_playing = true
 	_menu_shown = false
+	_cat_visible(false)            # 开场打字时猫收着，菜单淡入时才出来（别抢戏）
 
 ## 逐行打字。Log 节点上的文案按 "\n" 切行 —— 想加减行、改字、改配色，
 ## 直接在编辑器里改 Log 的 Text 就行，不用碰这个文件。
@@ -257,12 +285,14 @@ func _reveal_menu(instant := false) -> void:
 			menu.modulate.a = 1.0
 		if cursor != null:
 			cursor.modulate.a = 1.0
+		_cat_visible(true)
 		_start_cursor_blink()
 		if start_button != null:
 			start_button.grab_focus()
 		boot_finished.emit()
 		return
 	await _wait(menu_delay)
+	_cat_visible(true)             # 跟菜单走同一条时间线：菜单淡入时猫才露面
 	var fade := maxf(menu_fade, 0.01)
 	var t := create_tween()
 	t.set_parallel(true)

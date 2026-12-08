@@ -120,6 +120,15 @@ func _run() -> void:
 	_check(menu.game_scene is PackedScene and str((menu.game_scene as PackedScene).resource_path) == GAME_PATH,
 		"game_scene = HOUSE3D.tscn")
 
+	# ---- 菜单猫：纯几何剪影，画在窗体角落，**一个输入都不吃** ----
+	var cat_node: Node = menu.get_node_or_null("Center/Window/CatWatch")
+	_check(cat_node is Control, "窗体里有 CatWatch（菜单猫）")
+	_check(cat_node != null and (cat_node as Control).mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"菜单猫 mouse_filter = IGNORE（绝不挡「开始游戏」）")
+	_check(menu.cat == cat_node, "菜单猫引用 cat 接上了")
+	_check(cat_node != null and not bool(cat_node.call("is_cat_shown")),
+		"开场打字时猫收着（不抢戏）")
+
 	# ---- 「画面：窗口化 / 全屏」没有迁移过来 ----
 	_check(not _has_prop(menu, "fullscreen_button") and not _has_prop(menu, "windowed_button"),
 		"没有 fullscreen / windowed 按钮（画面那一块不迁移）")
@@ -143,14 +152,19 @@ func _run() -> void:
 	_check(faded, "菜单淡入到不透明（a=%.2f）" % (menu_col as Control).modulate.a)
 	_check(rich.visible_characters == -1, "日志最终全文可见")
 	_check(not (start_btn as BaseButton).disabled, "演出结束后按钮解锁")
+	_check(cat_node != null and bool(cat_node.call("is_cat_shown")),
+		"菜单淡入后猫才露面（跟菜单同一条时间线）")
 
 	# ---- 跳过：任意键立刻铺满 ----
 	menu._prepare_show()
 	_check((menu_col as Control).modulate.a == 0.0, "重摆演出：菜单又藏起来了")
+	_check(cat_node != null and not bool(cat_node.call("is_cat_shown")),
+		"重摆演出：猫也跟着收起来")
 	_check((start_btn as BaseButton).disabled, "重摆演出：按钮先锁住（免得跳过那一下顺手点了开始）")
 	menu._unhandled_input(_key(KEY_A))
 	_check(menu._menu_shown and (menu_col as Control).modulate.a >= 0.99, "演出中按键 → 立刻跳过")
 	_check(not (start_btn as BaseButton).disabled, "跳过后按钮立刻可点")
+	_check(cat_node != null and bool(cat_node.call("is_cat_shown")), "跳过演出：猫立刻露面")
 
 	# ---- 布局：贴满屏幕 = 1280×720 各留 40px → 窗体 1200×640 ----
 	await process_frame
@@ -196,6 +210,29 @@ func _run() -> void:
 		_check(hint != null and hint.get_global_rect().position.y >= r_quit.end.y,
 			"提示行藏起来后不占位，Hint 紧跟菜单（y=%.1f / 菜单底 %.1f）" % [
 				hint.get_global_rect().position.y if hint != null else -1.0, r_quit.end.y])
+
+	# ---- 菜单猫：头跟着看 / 三行三个歪头 / 绝不画出窗体 ----
+	var r_cat: Rect2 = cat_node.call("cat_rect")
+	_check(r_cat.size.x > 40.0 and r_cat.size.y > 40.0,
+		"猫真占了块地方（%.0f×%.0f）" % [r_cat.size.x, r_cat.size.y])
+	_check(Rect2(Vector2.ZERO, (window as Control).size).encloses(r_cat),
+		"猫画在窗体内（%s / 窗体 %s）" % [r_cat, (window as Control).size])
+	var lim := float(cat_node.get("head_follow_deg"))
+	var up_deg := float(cat_node.call("head_deg_for_point", r_cat.position + Vector2(20, 30)))
+	var dn_deg := float(cat_node.call("head_deg_for_point",
+		r_cat.position + Vector2(20, r_cat.size.y - 10)))
+	_check(absf(up_deg) <= lim + 0.01 and absf(dn_deg) <= lim + 0.01,
+		"头偏角夹在 ±%.0f° 内（上 %.1f / 下 %.1f）" % [lim, up_deg, dn_deg])
+	_check(absf(up_deg - dn_deg) > 4.0, "鼠标在上 / 在下头朝不同方向（%.1f / %.1f）" % [up_deg, dn_deg])
+	var tilts: Array = []
+	for i in 3:
+		tilts.append(float(cat_node.call("tilt_for_row", i)))
+	_check(tilts[0] != tilts[1] and tilts[1] != tilts[2] and tilts[0] != tilts[2],
+		"三行菜单三个歪头角度（%.0f / %.0f / %.0f）" % [tilts[0], tilts[1], tilts[2]])
+	cat_node.call("set_hover_row", 0)
+	_check(int(cat_node.call("hover_row")) == 0, "鼠标压第 1 行 → 猫知道是第 1 行")
+	cat_node.call("set_hover_row", -1)
+	_check(absf(float(cat_node.call("tilt_for_row", -1))) < 0.01, "离开菜单 → 不歪头")
 
 	# ---- 开始：go_to_game 关着时只走流程，不切场景 ----
 	# 打字速度放慢：专门抓"点开始游戏时整页从头重放"（只比对最终文本抓不到过程）。

@@ -371,6 +371,12 @@ func tick_look(mouse_pos: Vector2, delta: float) -> void:
 func click_at(mouse_pos: Vector2) -> bool:
 	if not visible or _stage == STAGE_DONE:
 		return false
+	# 镜头已经凑近：**点哪都是签**（纸上只剩一行「[ 点击签署 ]」，没有第二条路）。
+	# 所以这里不再要求打中纸面 —— 无头 / 极端分辨率 / 头显下 unproject 偏一点也不会卡住，
+	# 自动代理（--auto3d）也不必指望"这一下刚好打中纸"。
+	if _stage == STAGE_NEAR:
+		_click()
+		return true
 	var uv := screen_uv(mouse_pos)
 	if uv.x < 0.0 and not click_anywhere:
 		return false              ## 点在纸外：不吃，让别的东西去响应

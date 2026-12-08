@@ -402,7 +402,9 @@ project.godot
 audio/default_bus_layout.tres # 音频总线：Master ← Music / SFX（现在还没有音频节点，先把通道留好）
 theme/cat_theme.tres       # SystemFont 中文字体（全局）
 theme/start_menu.tres      # 开始页样式（按钮四态 / 设置浮层面板 / 音量条）
-scenes/StartMenu.tscn      # 开始页（run/main_scene）：三层纯场景节点，外观归美术 / 策划
+scenes/StartMenu.tscn     # 旧版开始页（三层纯场景节点，外观归美术 / 策划；当前不是主场景）
+scenes/menu/TerminalBoot.tscn # **当前 run/main_scene**：开场终端页（打字 + 三行菜单 + 角落的猫）
+scenes/menu/CatWatch.tscn # 菜单猫：纯几何剪影（头身分离，只转头 / 眨眼 / 尾巴摆）
 scenes/Main.tscn           # 2D 对局场景（独立），根节点挂 main.gd
 scenes/Table3D.tscn        # 3D 灰盒场景（独立），根节点挂 diorama.gd
 scenes/Table3DGame.tscn    # 3D 可玩场景 = Table3D + HUD
@@ -430,7 +432,8 @@ scripts/
   scene3d/steam_emitter.gd # 代码生成柔边贴图的蒸汽
   scene3d/plate_stack.gd   # 空盘叠（公开证据）
   scene3d/hotpot_preview.gd # Blender v5 场景预览：环境 / 材质修正 / 自由飞行 / 运镜回放
-  ui/cat_view.gd           # 几何猫 + 5 种表情
+  ui/cat_view.gd           # 几何猫 + 5 种表情（2D 对局用的那只）
+  ui/cat_watch.gd          # 主页角落的猫：纯几何剪影，头绕颈点转 / 跟鼠标看 / 三行三个歪头 / 眨眼
   ui/battle_ui.gd          # 状态条 / 生命格 / 弹药条 / 道具 2×4×2 / 日志 / 使用说明 / 遮罩
   ui/start_menu.gd         # 开始页的连接层：三层切换 / 模式记账 / 设置 → 全屏与两条总线（无视觉代码）
   game3d/effects.gd        # 效果算子表（set_content / mark_seasoned / insert_plate …）
@@ -451,6 +454,9 @@ tests/test_scene3d.gd      # headless 3D 灰盒结构自检
 tests/test_game3d.gd       # headless 3D 玩法自检（P0）
 tests/test_game3d_scene.gd # headless 3D 可玩场景自检（P1）
 tests/test_house3d.gd      # headless HOUSE3D **流程**自检（局号初始化后收走 / 被救回来 / 结算幕 / 弹药盒竖立压扁不破盖 / 教学台词只第一局）
+tests/test_auto_pilot.gd   # headless 代理自检（--auto3d 的决策层：纸巾 / 大红叉 / 信息牌 / 黄油 / 口香糖 的「用」与「不用」）
+scripts/scene3d/auto_pilot.gd # --auto3d 的决策层（纯逻辑：打谁 + 这一回合用哪些道具；可整体换掉）
+自动代理.md                # --auto3d 怎么用 / 它做什么 / 已知限制 / 怎么换掉（四条命令 + 决策表）
 tools/shot_house3d.gd      # HOUSE3D 抓图（等到某一拍再拍：--when=board 局号初始化 / ammo 盒盖翻开 / contract 合同终端 / items 七件道具 / over 整场结算终端）
 shots/2d_mint.png          # 2D 场景截图（本地生成，--shot / --helpopen / --logopen；shots/ 被 gitignore）
 shots/2d_load.png          # 装填演出：分堆亮出（--shotslow --shotdelay 生成）
@@ -469,6 +475,9 @@ shots/p2_nohud.png         # 关掉 2D 层后的验收图（--shot --demo2 --noh
 
 # 开始页自检（69 项：三层结构 / @export 引用 / 点按钮与 Esc / 设置浮层与两条总线 / 画面按钮互斥 / 布局安全区与缩放居中）
 & $env:GODOT_PATH --headless --path . --script res://tests/test_start_menu.gd
+
+# 开场终端页自检（108 项：主场景指向 / 节点与 @export 接线 / 打字与跳过 / 窗体留白与上限 / 三行原地换文案 / 设置卡只动音量 / 菜单猫：不吃点击、跟菜单同一条时间线、三行三个歪头、头角夹紧、不越出窗体）
+& $env:GODOT_PATH --headless --path . --script res://tests/test_terminal_boot.gd
 
 # 2D 场景自检（178 项：圆点枪膛 / 血格重建 / 空格不画 / 按钮伤害数字 / 界面不写操作说明 / 长按 Esc 回主界面（防误触 + 光条进度）/ pill / 日志流水与说明开合 / 局终遮罩 / 演出只读与输入锁 / 停留 3 秒与按键跳过 / 开火四拍 / 道具标识与黄油生命周期、化掉演出 / 开始页选无尽后的入口）
 & $env:GODOT_PATH --headless --path . --script res://tests/test_main_scene.gd
