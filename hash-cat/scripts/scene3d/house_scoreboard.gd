@@ -131,6 +131,15 @@ var _hp := [0, 0]
 var _hp_ready := [false, false]     ## 这一侧的数字有没有被写过（写过的 0 要显示成 "0"，不能当"没有"）
 var _round_label: Label3D = null    ## 正中间那块局号（运行时造，见 _make_round_label）
 var _round_text := ROUND_EMPTY
+## 局号「该不该显示」（待机时只记这个，不上台）。
+var _round_show := false
+## **待机**：整台计分机没上电。
+##
+## 为什么要有：进场那一刻屋里是全黑的，玩家要先看合同、再抬头——计分机在这个
+## 阶段必须是暗的。「-」和「0」要是提前挂上去，玩家还没签字就先看到比分了
+## （见 争议.md 十七）。所以待机期间**所有写入只记真相、不显形**，
+## 等 present_round_start 把镜头探到板子前面时才 wake() 一次性放出来。
+var _standby := true
 var _round_tw: Tween = null
 var _round_rest_scale := Vector3.ONE
 var _turn := -1                     ## 现在轮到哪一侧（-1 = 都不亮）
@@ -155,6 +164,7 @@ func _ready() -> void:
 	# **进场先全黑**：计分板要等玩家签完合同、抬头看它时才启动。
 	# 「-」和「0」都由 present_round_start 在合同之后才写上去。
 	hide_all()
+	standby()
 
 
 ## 全部收掉：局号 + 两块血量数字。进场 / 换场时用。
@@ -167,6 +177,59 @@ func hide_all() -> void:
 			lb.visible = false
 			lb.text = ""
 	_hp = [0, 0]
+
+
+# ---------------------------------------------------------------- 待机 / 上电
+
+## 现在是不是待机（没上电）。
+func in_standby() -> bool:
+	return _standby
+
+
+## 收回暗里：数字 / 局号 / 8 颗灯珠 / 两只铃**全部不显示**。
+## 一场归零、重开时调（见 HouseGame._reset_match）。写入的真相一起清掉 ——
+## 归零就是归零，之后 wake() 从零开始。
+func standby() -> void:
+	_standby = true
+	_round_show = false
+	_hp_ready = [false, false]
+	hide_all()
+	for mi in _lamps:
+		if mi != null:
+			mi.visible = false
+	for bi in _bells:
+		if bi != null:
+			bi.visible = false
+
+
+## 上电：把**已经记下的**真相一次性显形（数字 / 局号 / 灯珠 / 铃）。
+##
+## 已经上电时是空操作 —— 所以它可以被随便调（每局开局、被救回来都调一次）。
+func wake() -> void:
+	if not _standby:
+		return
+	_standby = false
+	for mi in _lamps:
+		if mi != null:
+			mi.visible = true
+	for bi in _bells:
+		if bi != null:
+			bi.visible = true
+	for idx in _labels.size():
+		var lb: Label3D = _labels[idx]
+		if lb == null:
+			continue
+		var ready := bool(_hp_ready[idx]) if idx < _hp_ready.size() else false
+		lb.scale = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
+		lb.text = str(int(_hp[idx])) if ready else ""
+		lb.visible = ready
+		var lit := bool(_label_turn_on[idx]) if idx < _label_turn_on.size() else true
+		lb.modulate = _turn_label_color(lit)
+	if _round_label != null:
+		_round_label.text = _round_text
+		_round_label.scale = _round_rest_scale
+		_round_label.modulate = round_label_color
+		_round_label.visible = _round_show
 
 
 ## 把 glb 里的零件接上。找不到的灯珠直接跳过（宁可少一颗，也不要 nil 崩）。
@@ -464,6 +527,8 @@ func set_hp(side: int, hp: int) -> void:
 	_hp_ready[idx] = true
 	if idx >= _labels.size():
 		return
+	if _standby:
+		return                     ## 没上电：只记真相，wake() 时再显形
 	_kill_label_tw(idx)
 	var lb: Label3D = _labels[idx]
 	lb.scale = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
@@ -492,6 +557,8 @@ func hp_unknown(side: int, hp_after: int, hold := 0.55) -> void:
 	_hp_ready[idx] = true
 	if idx >= _labels.size():
 		return
+	if _standby:
+		return                     ## 没上电：记下真值就行，「?」那一跳等上台再说
 	_kill_label_tw(idx)
 	var lb: Label3D = _labels[idx]
 	var rest: Vector3 = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
@@ -523,6 +590,8 @@ func roll_hp(side: int, to: int, dur := 0.35) -> void:
 	_hp_ready[idx] = true
 	if idx >= _labels.size():
 		return
+	if _standby:
+		return                     ## 没上电：真值已经记下，上台时直接写成 dst
 	var lb: Label3D = _labels[idx]
 	_kill_label_tw(idx)
 	lb.visible = true
@@ -585,6 +654,9 @@ func _make_round_label() -> void:
 ## 写完会重新点亮（上次可能已经被 fade_round 收走了）。
 func set_round(text: String, pop := false) -> void:
 	_round_text = text
+	_round_show = true
+	if _standby:
+		return                     ## 没上电：记下「该显示什么」，wake() 时再亮
 	if _round_label == null:
 		return
 	if _round_tw != null and _round_tw.is_valid():
@@ -600,6 +672,9 @@ func set_round(text: String, pop := false) -> void:
 ## 局号淡出并藏起来 —— 它是「初始化工具」，把两侧血格点亮之后就收走。
 ## 之后 set_round() 会把它重新点亮（下一局 / 被救回来重打）。
 func fade_round(t := -1.0) -> void:
+	_round_show = false
+	if _standby:
+		return
 	if _round_label == null:
 		return
 	if _round_tw != null and _round_tw.is_valid():
@@ -628,7 +703,7 @@ func round_text() -> String:
 
 ## 局号"被砸了一下"：冲大 + 闪白，再落回原尺寸（和 pop_hp 同一个路子）。
 func pop_round() -> void:
-	if _round_label == null:
+	if _standby or _round_label == null:
 		return
 	if _round_tw != null and _round_tw.is_valid():
 		_round_tw.kill()
@@ -650,6 +725,8 @@ func pop_round() -> void:
 ## **只负责动效**，值由 set_hp 写（顺序必须是 set_hp 之后再 pop_hp）。
 ## 玩家被打中时，这个 pop 挂在「计分板特写」那一拍里 —— 数字是在特写上跳的，不是偷偷改的。
 func pop_hp(side: int, amount := 1.8) -> void:
+	if _standby:
+		return
 	var idx := 0 if side == Rules.PLAYER else 1
 	if idx >= _labels.size():
 		return

@@ -155,6 +155,22 @@ func goto_camera(cam: Camera3D, t := -1.0) -> void:
 	await move_to(cam.global_transform, cam.fov, _dur(t))
 
 
+## 已经站在这个姿势上了吗（位置 / 朝向 / fov 都在误差内）。
+##
+## 给 ShotDirector 用：`count → count`（受击掉血之后紧接着装填）、
+## `座位 → 座位`（回座位再回座位）这类「原地重播」以前会白等一整个 blend_time ——
+## 0.7 秒画面一动不动，读起来像卡了一下，还会把「一局切了几次镜头」灌水。
+## 比较的是 `_base`（该站的姿势），不是当前帧的 transform：呼吸 / 震屏 / 点头
+## 都是叠在它上面的偏移层，不该影响「我是不是已经在这儿」的判断。
+func near_pose(xf: Transform3D, to_fov: float, eps_m := 0.02, eps_deg := 1.0) -> bool:
+	if _base.origin.distance_to(xf.origin) > eps_m:
+		return false
+	if absf(_base_fov - to_fov) > 0.5:
+		return false
+	var a := _base.basis.z.normalized().angle_to(xf.basis.z.normalized())
+	return rad_to_deg(a) <= eps_deg
+
+
 ## 从座位偏移出一个姿势：转头 / 抬头 / 探身 / 推近。
 ## 结束后停在那个姿势上，要回去调 goto_seat()。
 func look(fov_delta := 0.0, dolly := 0.0, yaw_deg := 0.0, pitch_deg := 0.0, t := -1.0) -> void:

@@ -95,6 +95,12 @@ signal slot_hovered(slot: int)
 ## 一次发好几张时，每张之间隔多久（秒）。
 @export_range(0.0, 0.4, 0.01) var deal_step := 0.07
 
+@export_group("多出来的牌（道具格已满，抽到也留不住的那几张）")
+## 在桌上停多久再收走（秒）。这中间鼠标指上去镜头会推近一点点（present_item_peek）。
+@export_range(0.0, 8.0, 0.1) var overflow_hold := 2.2
+## 比手牌再往你这边（+z）推多少米 —— 一眼看出「它不在你那排格子里」。
+@export var overflow_forward := 0.06
+
 @export_group("验色（跑流程前先看色块落点用）")
 ## 打开 = 开局先发一手假牌（下面两个数组），和真对局无关。
 @export var debug_deal := false
@@ -113,6 +119,15 @@ var _held := -1                                   ## 正在抬着的那张（_fa
 var _glow: MeshInstance3D = null                  ## 空格候选位的高亮块
 var _glow_slot := -1
 var _done_sent := false
+## 「被用掉的那张牌还在桌上演」的计数（使用态 + 缩没，见 _consume_node）。
+##
+## 为什么要有它：镜头**不能**在牌还在冲大的时候就转头去看计分机 —— 那不是
+## 「它被用掉了」，那是「它闪了一下就没了」。HouseGame 每次用牌之后都会
+## `await _cards.await_used_idle()` 再换镜头（见 争议.md 十七）。
+var _used_playing := 0
+## 多出来、留不住的牌（道具格已满）：只活在这一条数组里，骗不进 _slots / _fan，
+## 所以 pending_count / hand_count / place / _wait_placed 一律看不见它们。
+var _overflow: Array = []
 
 
 func _ready() -> void:
@@ -227,6 +242,10 @@ func clear_all() -> void:
 	clear_hand(SIDE_PLAYER)
 	clear_hand(SIDE_AI)
 	clear_fan()
+	_clear_overflow_now()
+	# 换局：上一局还挂在 tween 上的「使用态」和「多出来的牌」一起清零。
+	# 节点已经被 queue_free，它们的 tween 不会再发 finished —— 计数留着就会永远不归零。
+	_used_playing = 0
 	_done_sent = false
 
 
@@ -261,7 +280,10 @@ func _slot_xf(side: int, i: int) -> Transform3D:
 func spread(ids: Array) -> int:
 	clear_fan()
 	_done_sent = false
-	var n := mini(ids.size(), PER_SIDE)
+	# 只散「桌上还放得下」的张数：已经摆着的 + 中间那堆 ≤ 8 格。
+	# 不夹的话，满格时中间会多出摆不进去的牌 —— pending_count() 永远降不到 0，
+	# _wait_placed 就把这一局卡死（见 争议.md 十七）。
+	var n := mini(ids.size(), maxi(PER_SIDE - hand_count(SIDE_PLAYER), 0))
 	if n <= 0:
 		_done_sent = true
 		return 0
@@ -329,6 +351,35 @@ func clear_fan() -> void:
 	set_process(false)
 
 
+## 往中间那堆**补一张**（局内换弹新发的手牌）。
+##
+## 整堆重排一次（不是只把新的塞到最右边）：间距按张数重新算，读起来才是
+## 「这一手牌多了一张」。已经在那儿的牌只是被挤开一点点，不会跳走。
+func _fan_add(id: String) -> void:
+	if _cards == null:
+		return
+	var node := HouseItems.make_visual(id, _card_size() * card_scale)
+	_fan.append({"id": id, "node": node, "home": _fan_spot()})
+	_done_sent = false                 ## 又多了要搬的牌 → placement_done 得再发一次
+	var widest := _card_size().x
+	for e in _fan:
+		var n: Node3D = e.get("node")
+		if n != null:
+			widest = maxf(widest, HouseItems.footprint_of(n).x)
+	var xfs := fan_transforms(_fan.size(), widest)
+	for i in _fan.size():
+		var e: Dictionary = _fan[i]
+		var n: Node3D = e.get("node")
+		if n == null:
+			continue
+		if not n.is_inside_tree():
+			n.transform = _fit(n, _to_local(xfs[i]))
+			n.name = "Fan_%02d_%s" % [i, str(e.id)]
+			_cards.add_child(n)
+		e["home"] = xfs[i]
+		_tween_to(n, _to_local(xfs[i]), fly_time, deal_step * float(i))
+
+
 ## 猫那几张：从中间飞进它自己那一排（公开信息 —— 玩家看得见它拿到什么）。
 func fly_to_row(side: int, ids: Array) -> void:
 	clear_hand(side)
@@ -348,6 +399,93 @@ func fly_to_row(side: int, ids: Array) -> void:
 		_tween_to(node, _to_local(_slot_xf(side, i)), fly_time, deal_step * float(i))
 
 
+# ---------------------------------------------------------------- 多出来、留不住的牌
+
+## 道具格满了：规则层抽到这几张、又留不住（Loader.draw_items → discarded_ids）。
+##
+## 摆到桌子中间偏右、比手牌更靠你一点 → 停 overflow_hold 秒（鼠标指上去
+## HouseGame 让镜头推近一点点，见 present_item_peek）→ **缩没**。
+##
+## ⚠️ 它们只活在 `_overflow` 里：不进 `_slots`、也不 join `_fan`。
+## 这就是「同步杀掉、别污染道具计算」的实现方式 —— pending_count()（= _wait_placed
+## 的放行条件）、hand_count()、place() 全都看不见它们；只有 item_under() 认它们，
+## 好让底部那行名字 + 推近那一下说得出来「这是哪一张」。
+func show_overflow(ids: Array, hold := -1.0) -> void:
+	_clear_overflow_now()
+	var n := mini(ids.size(), PER_SIDE)
+	if n <= 0 or _cards == null:
+		return
+	var widest := _card_size().x
+	var made: Array = []
+	for i in n:
+		var v := HouseItems.make_visual(str(ids[i]), _card_size() * card_scale)
+		made.append(v)
+		if v != null:
+			widest = maxf(widest, HouseItems.footprint_of(v).x)
+	var xfs := fan_transforms(n, widest)
+	var off := Vector3(_card_size().x * (float(n) * 0.5 + 1.0), 0.0, overflow_forward)
+	for i in n:
+		var node: Node3D = made[i]
+		if node == null:
+			continue
+		var id := str(ids[i])
+		var home: Transform3D = xfs[i]
+		home.origin += off
+		node.transform = _fit(node, _to_local(home))
+		node.name = "Over_%02d_%s" % [i, id]
+		_cards.add_child(node)
+		_overflow.append({"id": id, "node": node, "home": home})
+	print("[cards] 道具格已满：%d 张留不住（%s）" % [
+		_overflow.size(), "、".join(PackedStringArray(ids.slice(0, n))),
+	])
+	# 停一会儿让玩家看清（指上去还能推近看），然后收走。
+	# 他提前动手摆牌（抬起一张）就让路 —— 别把「我在摆牌」卡在别人的演出后面。
+	var left := overflow_hold if hold < 0.0 else hold
+	while left > 0.0 and is_inside_tree() and not _overflow.is_empty():
+		if _held >= 0:
+			break
+		await get_tree().process_frame
+		left -= get_process_delta_time()
+	_dismiss_overflow()
+
+
+## 多出来的牌现在还有几张（调试 / 自检 / 抓图用）。
+func overflow_count() -> int:
+	return _overflow.size()
+
+
+## 屏幕上这一点指着哪一张多出来的牌（-1 = 没有）。
+func overflow_under(screen: Vector2) -> int:
+	for i in range(_overflow.size() - 1, -1, -1):
+		if _hit_node(_overflow[i].node as Node3D, screen):
+			return i
+	return -1
+
+
+## 多出来的牌还在桌上吗（HouseGame 靠轮询这个状态等这一拍演完 ——
+## 和 _wait_placed 同一个路子：查状态、不信一次性信号）。
+func overflow_busy() -> bool:
+	return not _overflow.is_empty()
+
+
+## 收走多出来的那几张：走「缩没」（和桌上所有收牌同一个动作语言）。
+func _dismiss_overflow() -> void:
+	for e in _overflow:
+		var node: Node3D = e.get("node")
+		if node != null and is_instance_valid(node):
+			_shrink_out(node, false)       ## used = false：这不算「使用态还在演」
+	_overflow.clear()
+
+
+## 立刻抹掉多出来的牌（换局 / 清场：不演动画，直接消失）。
+func _clear_overflow_now() -> void:
+	for e in _overflow:
+		var node: Node3D = e.get("node")
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+	_overflow.clear()
+
+
 # ---------------------------------------------------------------- 唯一入口：投影
 
 ## 把某一侧「桌上」同步成 ids —— **3D 层唯一允许改「桌上有什么」的入口**。
@@ -361,6 +499,10 @@ func fly_to_row(side: int, ids: Array) -> void:
 ##             同一个物体"的道具（耳机 / 黄油）：桌上那张冲大 1.45× 的同时，镜头前
 ##             或计分板上又出现一只一片，玩家看到的是"同一个东西一小一大"（原话）。
 ##             它们的使用由演出层单独说（耳机贴脸 / 黄油糊分数），桌上这张安静退场。
+##   &"refill"：**局内换弹**：已经摆好的牌原地不动，只把「新拿到的」补上来 ——
+##             你这边散到桌子中间（还得你自己搬），猫那侧飞进它那排的空位。
+##             以前换弹走 &"deal"/&"fan"，等于把你已经摆好的牌全抓回中间重摆一遍，
+##             读起来就是「用过的东西又冒出来了」（见 争议.md 十七）。
 func sync_hand(side: int, ids: Array, layout: StringName = &"hold") -> void:
 	if _cards == null:
 		return
@@ -370,12 +512,17 @@ func sync_hand(side: int, ids: Array, layout: StringName = &"hold") -> void:
 	if layout == &"deal":
 		fly_to_row(side, ids)
 		return
+	if layout == &"refill":
+		_sync_diff(side, ids, false, side == SIDE_PLAYER)
+		return
 	_sync_diff(side, ids, layout == &"quiet")
 
 
-## diff：把现有（fan + slots）收/补到 ids。新增的原地落到第一个空位，无动画。
-## quiet = true 时收走不演使用态（见 sync_hand 的说明）。
-func _sync_diff(side: int, ids: Array, quiet := false) -> void:
+## diff：把现有（fan + slots）收/补到 ids。
+##   quiet  = true → 收走不演使用态（见 sync_hand 的说明）。
+##   to_fan = true → 补上来的**散到桌子中间**（换弹后的新手牌：你自己搬进格子）；
+##                   false → 直接进第一个空位（猫那排 / 原地补）。
+func _sync_diff(side: int, ids: Array, quiet := false, to_fan := false) -> void:
 	var want := _counts(ids)
 	# 1) 收走多出来的。fan 只属于玩家（还没搬上桌的那几张）。
 	if side == SIDE_PLAYER:
@@ -404,18 +551,44 @@ func _sync_diff(side: int, ids: Array, quiet := false) -> void:
 			want[id] = left - 1
 		else:
 			_consume_node(side, i, quiet)
-	# 3) 补上缺的（原地，不走飞入动画）
-	for id in want.keys():
-		for _k in int(want[id]):
-			_spawn_in_slot(side, str(id))
+	# 3) 补上缺的。**按 ids 的数组顺序**补 —— want 是计数字典，keys() 的顺序不是
+	#    规则层的顺序；以前新牌总落在最左、和 2D 那边的手牌顺序对不上，就是这个。
+	for raw in ids:
+		var id := str(raw)
+		var left := int(want.get(id, 0))
+		if left <= 0:
+			continue
+		want[id] = left - 1
+		if to_fan:
+			_fan_add(id)
+		elif _spawn_in_slot(side, id) == null:
+			# 没有空位（ITEM_CAP = PER_SIDE = 8，正常到不了）——
+			# **绝不能退回来塞进中间那堆**：那样 pending_count() 永远降不到 0，
+			# _wait_placed 会一直等下去（这一局就再也点不动了）。
+			break
 
 
 ## 在某一侧第一个空位造一张（没有空位就不造）。
+##
+## 新牌**从桌子中间飞进格子**（fly_time）：原地凭空长出一张，读起来像卡顿、
+## 也像「它偷偷变多了」—— 换弹后补上来的那几张尤其要看得出「这是新发的」。
 func _spawn_in_slot(side: int, id: String) -> Node3D:
 	for i in PER_SIDE:
-		if _slots[side][i] == null:
-			return _make_card(side, i, id)
+		if _slots[side][i] != null:
+			continue
+		var node := _make_card(side, i, id)
+		if node == null:
+			return null
+		node.transform = _fit(node, _to_local(_fan_spot()))
+		_tween_to(node, _to_local(_slot_xf(side, i)), fly_time)
+		return node
 	return null
+
+
+## 中间那堆「一张牌」该从哪儿起飞（发牌 / 补牌都从这儿出来）。
+func _fan_spot() -> Transform3D:
+	var xfs := fan_transforms(1)
+	return xfs[0] if not xfs.is_empty() else _slot_xf(SIDE_PLAYER, 0)
 
 
 ## 直接把节点收掉（不走使用态）—— 清场 / 玩家还没搬上桌的那种。
@@ -512,6 +685,7 @@ func _consume_node(side: int, slot: int, quiet := false) -> String:
 	_clear_glow()
 	if node == null or not is_instance_valid(node):
 		return id
+	_used_playing += 1
 	if quiet or used_hold <= 0.0:
 		_shrink_out(node)
 		return id
@@ -548,14 +722,22 @@ func _play_used_pose(node: Node3D, face: Node3D) -> void:
 
 
 ## 从桌上收走：向上飘一点 + 缩没。consume() 和「使用态」停留之后都用它。
-func _shrink_out(node: Node3D) -> void:
+## used = true 时占一份「使用态还在演」的计数（见 used_busy），演完自己减掉。
+func _shrink_out(node: Node3D, used := true) -> void:
 	if node == null or not is_instance_valid(node):
 		return
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(node, "scale", Vector3.ONE * 0.02, consume_time) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
 	tw.tween_property(node, "position", node.position + Vector3(0.0, 0.05, 0.0), consume_time)
+	if used:
+		tw.finished.connect(_drop_used)
 	tw.finished.connect(node.queue_free)
+
+
+## 「使用态」演完一张：计数 -1（见 _consume_node）。
+func _drop_used() -> void:
+	_used_playing = maxi(_used_playing - 1, 0)
 
 
 ## 这张现在用不了：左右抖三下 —— 零文字下唯一能给的「不行」。
@@ -752,7 +934,13 @@ func row_at(side: int, screen: Vector2) -> int:
 
 ## 屏幕上这一点指着哪个道具（返回 id，没有 = 空串）。玩家侧和猫那侧都查。
 ## 底部那行「名称 —— 用法」靠它。名字形如 Card_P_03_tissue / Card_A_01_red_cross。
+##
+## **多出来、留不住的那几张也算**：它们马上就要消失，玩家唯一能在消失前看清
+## 「那是什么」的通道就是指着它（底部名字 + present_item_peek 推近一点点）。
 func item_under(screen: Vector2) -> String:
+	var ov := overflow_under(screen)
+	if ov >= 0:
+		return str(_overflow[ov].id)
 	for side in 2:
 		var i := row_at(side, screen)
 		if i < 0:
@@ -926,6 +1114,11 @@ func fan_id_at(i: int) -> String:
 ## 现在抬着的是第几张（-1 = 没抬）。
 func held_index() -> int:
 	return _held
+
+
+## 桌上还有牌在演「被用掉」吗（使用态 + 缩没）。
+func used_busy() -> bool:
+	return _used_playing > 0
 
 ## 标记方块现在是藏着的吗（验「关掉显示」有没有生效）。
 func markers_hidden() -> bool:

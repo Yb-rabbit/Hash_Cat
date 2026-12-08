@@ -181,7 +181,8 @@ func _run() -> void:
 		"归零：教学台词标记也清掉（下一场会重新提示一次）")
 	_check(board.round_text() == HouseScoreboard.ROUND_EMPTY, "归零：中间回到「-」")
 	_check(int(board.hp_of(Rules.PLAYER)) == 0 and int(board.hp_of(Rules.AI)) == 0, "归零：血量写回 0")
-	_check(board.hp_visible(Rules.PLAYER), "归零：0 也显示着（不是隐藏）")
+	_check(not board.hp_visible(Rules.PLAYER), "归零：数字收回暗里（下一场抬头看板才上电）")
+	_check(board.in_standby(), "归零：整台计分机回到待机（签字之前不许亮）")
 	_check(board.lit_count() == 0, "归零：灯全黑")
 
 
@@ -475,6 +476,103 @@ func _run() -> void:
 		"wake_pick 关掉：任何时候都不演（自检 / 抓图那条路）")
 	game.set("wake_pick", wake_was)
 	game.set("_mode_from_boot", false)
+
+	# ---------------- ⑰ 计分机：签字之前必须是暗的（待机 / 上电）
+	# 玩家原话：「还没签合同，比分就先亮着了」。归零那几句现在只**记真相**，
+	# 真正上台是 present_round_start 把镜头探到板子前面那一下（wake）。
+	board.standby()
+	board.set_round("2", false)             ## 待机时写入：只记真相
+	board.set_hp(Rules.PLAYER, 3)
+	board.set_hp(Rules.AI, 1)
+	_check(board.in_standby(), "计分机：归零后回到待机（没上电）")
+	_check(not board.hp_visible(Rules.PLAYER) and not board.hp_visible(Rules.AI),
+		"计分机待机：写入血量也不显形（签字之前看不到比分）")
+	_check(not board.round_visible(), "计分机待机：局号也不显形")
+	_check(board.round_text() == "2" and int(board.hp_of(Rules.PLAYER)) == 3,
+		"计分机待机：真相照记（局号 2 / 血 3）—— 上台时一次放出来")
+	board.wake()
+	_check(board.hp_visible(Rules.PLAYER) and board.hp_visible(Rules.AI),
+		"计分机上电：记下的血量一次显形")
+	_check(board.round_visible() and board.round_text() == "2", "计分机上电：局号一起显形")
+	board.fade_round(0.0)
+	board.standby()
+
+	# ---------------- ⑱ 原地重播不许「白等一次运镜」
+	# count → count（受击掉血之后紧接着装填）、座位 → 座位：以前 ShotDirector 永远
+	# 走一次 0.7 秒的连续移动 —— 画面一动不动，还把「一局切了几次镜头」灌水。
+	var director = g.get_node_or_null("Director")
+	if director != null:
+		var moves0 := int(director.get("moves"))
+		director.call("play", &"count")
+		await _wait_until(func() -> bool: return str(director.call("current_id")) == "", 240)
+		var moves1 := int(director.get("moves"))
+		director.call("play", &"count")
+		await _wait_until(func() -> bool: return str(director.call("current_id")) == "", 240)
+		var moves2 := int(director.get("moves"))
+		_check(moves1 == moves0 + 1, "镜头：第一次探身到计分机 → 记一次移动")
+		_check(moves2 == moves1, "镜头：已经在计分机上再播 count → 不移动、不计次（以前白等 0.7s）")
+		director.call("play", &"player")
+		await _wait_until(func() -> bool: return str(director.call("current_id")) == "", 240)
+
+	# ---------------- ⑲ 用牌：桌上的牌演完，镜头才准动
+	if cv != null:
+		cv.call("clear_all")
+		cv.call("sync_hand", 1, ["gum"], &"hold")
+		await process_frame
+		cv.call("sync_hand", 1, [], &"hold")       # 用掉 → 使用态
+		_check(bool(cv.call("used_busy")), "用牌：桌上一演就置 used_busy（镜头要等它）")
+		var t_used := Time.get_ticks_msec()
+		while bool(cv.call("used_busy")) and Time.get_ticks_msec() - t_used < 3000:
+			await process_frame
+		_check(not bool(cv.call("used_busy")), "用牌：演完 used_busy 归零（等它不会卡死）")
+		cv.call("clear_all")
+
+	# ---------------- ⑳ 局内换弹：旧牌原地不动，新牌散到中间
+	if cv != null:
+		cv.call("clear_all")
+		cv.call("set_hand", 0, ["gum", "tissue"])
+		await process_frame
+		var n0 = cv.call("card_at", 0, 0)
+		var n1 = cv.call("card_at", 0, 1)
+		cv.call("sync_hand", 0, ["gum", "tissue", "gloves"], &"refill")
+		await process_frame
+		_check(int(cv.call("hand_count", 0)) == 2, "换弹：已经摆好的两张还在格子里（没被收走重摆）")
+		_check(cv.call("card_at", 0, 0) == n0 and cv.call("card_at", 0, 1) == n1,
+			"换弹：格子里还是原来那两个节点（不重建、不闪）")
+		_check(int(cv.call("pending_count")) == 1 and str(cv.call("fan_id_at", 0)) == "gloves",
+			"换弹：新拿到的那张散到中间（等你自己搬）")
+
+		# ---------------- ㉑ 道具格满：多出来的牌演完就没，且不进道具计算
+		cv.call("clear_all")
+		var hold_was = cv.get("overflow_hold")
+		cv.set("overflow_hold", 0.20)
+		cv.call("show_overflow", ["butter", "sausage"])
+		await process_frame
+		await process_frame
+		_check(int(cv.call("overflow_count")) == 2, "满格丢弃：多出来的两张摆出来了")
+		_check(bool(cv.call("overflow_busy")), "满格丢弃：这一拍在演（指上去推近看牌就靠它）")
+		_check(int(cv.call("pending_count")) == 0 and int(cv.call("hand_count", 0)) == 0,
+			"满格丢弃：不进道具计算（要摆的张数 / 手里张数都不动 → 不会卡死 _wait_placed）")
+		var t_ov := Time.get_ticks_msec()
+		while bool(cv.call("overflow_busy")) and Time.get_ticks_msec() - t_ov < 3000:
+			await process_frame
+		_check(int(cv.call("overflow_count")) == 0, "满格丢弃：停一会儿之后自己收走")
+		cv.set("overflow_hold", hold_was)
+		cv.call("clear_all")
+
+	# ---------------- ㉒ 口香糖：谁嚼谁点头
+	# 玩家原话：「对面嚼口香糖，怎么我也跟着嚼」。镜头点头 = 你在嚼；它嚼的时候
+	# 只有它自己的头动，我们这边最多轻轻前探一点。
+	if pres != null and rig != null and director != null:
+		pres.call("present_gum", Rules.AI, Callable(), true)
+		for _i in 4:
+			await process_frame
+		_check(not bool(rig.call("nodding")), "口香糖：对面嚼 —— 我们的镜头不点头")
+		await _wait_until(func() -> bool: return str(director.call("current_id")) == "", 240)
+		pres.call("present_gum", Rules.PLAYER, Callable(), true)
+		for _i in 4:
+			await process_frame
+		_check(bool(rig.call("nodding")), "口香糖：你嚼 —— 镜头点头（只有这一侧点）")
 
 	_finish()
 

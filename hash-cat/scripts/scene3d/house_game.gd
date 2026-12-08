@@ -110,8 +110,9 @@ var _auto_restarts := 0         ## --auto3d：结算幕自动点过一次就够�
 var rounds_started := 0         ## 已经开过几局（自检 / 冒烟靠它等「这一局开完了」）
 var _empty_table_seen := false  ## 「这局桌上什么都没有」的运镜：整场只演一次（见 _deal）
 var _ammo_rounds_done := 0      ## 这场已经给几局演过弹药盒（ammo_box_rounds 的账本，换场归零）
-var _lmb_prev := false
-var _focus_item := ""             ## 鼠标现在指着哪个道具（底部那行用）          ## 上一帧左键按着吗（合同点击靠边沿检测）
+var _lmb_prev := false           ## 上一帧左键按着吗（合同点击靠边沿检测）
+var _focus_item := ""             ## 鼠标现在指着哪个道具（底部那行用）
+var _peek_on := false             ## 鼠标正指着「多出来、留不住」的那张牌吗（推近状态）
 var _tick_logged := false        ## 合同轮询第一次跑到时打一行日志
 
 
@@ -465,13 +466,17 @@ func _begin_round(replay := false) -> void:
 	])
 	# 先看盒子，再抬头看计分板（玩家定的顺序）：一条从左扫到右的动线，中间不回头。
 	# present_reload 演完**停在 CamAmmo**，下面 present_round_start 自己接 `count` 机位。
-	if _want_ammo_box(replay):
+	var box := _want_ammo_box(replay)
+	if box:
 		_ammo_rounds_done += 1
 		var info := b.stage_info()      # chamber_index = 0 → 本局的完整配比
 		await _pres.present_reload(int(info.get("total", 0)),
 			int(info.get("fresh", 0)), int(info.get("expired", 0)))
 	if replay:
 		await _say_wait(&"revived")
+		# 被救回来：present_revive 演完**镜头就停在计分机上**（刚演过血量 0→X），
+		# 装填接着在同一个机位上演。这里不用传 from_board —— ShotDirector 认出
+		# 「已经站在这台机位上」就不会再挪一次（以前恒为 false：板子前白站 0.7 秒）。
 		await _play_load()
 		rounds_started += 1
 		_deal()
@@ -499,6 +504,8 @@ func _begin_round(replay := false) -> void:
 ## 装填演出：数量 → 新鲜/过期 → 洗牌黄 → 落位。数字（发数）由 Battle 给。
 ## short = 换弹匣（一局中间那几次），停得短一点。
 ## from_board = 上一拍已经把镜头挪到计分机了（开局初始化），别再播一次 count。
+##   （ShotDirector 现在也会自己认出「已经站在这台机位上」，所以这条只是明说意图，
+##    传不传都不会为了同一个姿势多挪 0.7 秒 —— 见 cam_rig.near_pose / 争议.md 十七）
 ##
 ## 台词的顺序是**先起镜头、再等它到位才开口**：
 ## 以前是先 say 再 present_load，于是「装填。N 发。」整句都是在镜头往计分机滑的路上
@@ -541,6 +548,36 @@ func _update_info() -> void:
 
 # ---------------------------------------------------------------- 幕 3：发牌 / 摆放
 
+## 把两侧「桌上有什么」对齐 Battle.items —— 3D 只投影，不发明。
+##
+##   fresh = true  → 一局的开场：清空重发（猫那排飞进去，你的散在中间等你自己搬）。
+##   fresh = false → 局内换弹：**已经摆好的原地不动**，只把新拿到的补上来
+##                   （你的散到中间让你拿，猫的飞进它那排的空位）。
+##
+## 以前换弹走的是 _deal()（里面先 clear_all()）：你已经摆好的牌会被整批抓回中间
+## 重摆一遍，读起来就是「用过的东西又冒出来了」；而猫那侧的新牌压根没人投影，
+## 要等你下一次点牌才凭空长出来（见 争议.md 十七）。
+func _sync_hands(fresh := true) -> void:
+	var b := _battle()
+	if b == null or _cards == null:
+		return
+	if fresh:
+		_cards.call("clear_all")
+		_cards.call("sync_hand", 1, b.items[Rules.AI], &"deal")
+		_cards.call("sync_hand", 0, b.items[Rules.PLAYER], &"fan")
+		return
+	_cards.call("sync_hand", 1, b.items[Rules.AI], &"refill")
+	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], &"refill")
+
+
+## 一串道具 id → 「手套、耳机」（播报用）。
+func _item_names(ids: Array) -> String:
+	var names := PackedStringArray()
+	for id in ids:
+		names.append(Rules.item_name(str(id)))
+	return "、".join(names)
+
+
 ## 猫那排先飞进去（公开信息），中间散你自己的牌，等玩家一张张搬空。
 func _deal() -> void:
 	_deal_serial += 1                 ## 作废上一次还在跑的 _deal（连发牌只认最后一次）
@@ -550,9 +587,7 @@ func _deal() -> void:
 	if b == null or _cards == null:
 		return
 	var t0 := _clock
-	_cards.call("clear_all")
-	_cards.call("sync_hand", 1, b.items[Rules.AI], &"deal")
-	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], &"fan")
+	_sync_hands(true)
 	var n := int(_cards.call("pending_count"))
 	_dealing = true
 	print("[3d] 发牌：中间 %d 张（你的）/ 猫那排 %d 张" % [n, b.items[Rules.AI].size()])
@@ -602,6 +637,67 @@ func _deal() -> void:
 		return
 	print("[3d] 幕=发牌 用时=%.2fs" % (_clock - t0))
 	_after_placement()
+
+
+## 局内换弹之后的发牌：旧牌不动，新牌补上来，然后**等你把新的摆完**。
+##
+## 和 _deal() 的区别（见 争议.md 十七）：
+##   · 不 clear_all —— 你已经摆好的牌原地不动（不再「用过的东西又冒出来」）
+##   · 不演「空桌」那一拍（那是开局的教学，整场一次）
+##   · 满格被丢弃的牌（b.last_discarded）单独演一拍：摆出来 → 指上去能看清 → 当场没了
+func _deal_refill() -> void:
+	_deal_serial += 1
+	var serial := _deal_serial
+	var gen := _gen
+	var b := _battle()
+	if b == null or _cards == null:
+		return
+	var t0 := _clock
+	_sync_hands(false)
+	var n := int(_cards.call("pending_count"))
+	var dropped: Array = []
+	if b.last_discarded.size() > Rules.PLAYER:
+		dropped = b.last_discarded[Rules.PLAYER]
+	_dealing = true
+	print("[3d] 换弹发牌：中间新增 %d 张 · 满格丢弃 %d 张" % [n, dropped.size()])
+	# 发牌这一拍固定回你的座位（同 _deal：牌还没摆完，镜头不许先跑去宣布轮到谁）。
+	if _pres != null:
+		await _pres.present_handoff(Rules.PLAYER)
+		_pres.present_turn(Rules.PLAYER)
+	_turn_side = Rules.PLAYER
+	if gen != _gen or serial != _deal_serial:
+		return
+	if not dropped.is_empty():
+		# 抽到也留不住的牌：摆出来停一会儿（鼠标指上去镜头推近一点点），然后收走。
+		_cards.call("show_overflow", dropped)
+		if _hud != null:
+			_hud.say_text("道具格满了 —— %s 留不住。" % _item_names(dropped))
+		# 轮询状态等这一拍演完（玩家提前动手摆牌会让它提前收）。
+		while bool(_cards.call("overflow_busy")) and gen == _gen and serial == _deal_serial:
+			await get_tree().process_frame
+		if gen != _gen or serial != _deal_serial:
+			return
+	_cards.set("interactive", true)
+	if _auto:
+		await _wait(0.12)
+		if gen != _gen or serial != _deal_serial:
+			return
+		_cards.call("finish_placement")
+	await _wait_placed(gen, serial)
+	if gen != _gen or serial != _deal_serial:
+		return
+	print("[3d] 幕=换弹发牌 用时=%.2fs" % (_clock - t0))
+	_after_placement()
+
+
+## 等「桌上那张牌」把使用态演完（`HouseCards.used_busy`）。
+##
+## 规矩：**桌上的牌演完，镜头才准动**。以前 sync_hand 之后紧接着就 present_gloves /
+## present_headphones / …（第一句就是 `_dir.play("count")`），于是牌还在冲大的时候
+## 镜头已经转头去看计分机了 —— 玩家根本看不清是哪张被用掉（见 争议.md 十七）。
+func _wait_used() -> void:
+	while _cards != null and is_inside_tree() and bool(_cards.call("used_busy")):
+		await get_tree().process_frame
 
 
 ## 等手牌全上桌。查状态、不信一次性信号 ——
@@ -802,6 +898,9 @@ func _shoot(actor: int, target: int, gen: int) -> Dictionary:
 	# 它把炮口转过来 —— 这一句是「对手回合没有动作」的一半解释，得说出口。
 	# 但要说在**炮口已经指着你**的那一拍之后（先在就喊，字会打在推近的画面上）。
 	await _cut_line(0.6)
+	# 这一枪把弹匣打空了（res.reloaded）：装填紧接着在**同一块计分板**上演，
+	# 所以先别回座位 —— stay_at_board 让「受击 → 掉血 → 装填」读成一个镜头。
+	var reloading := bool(res.get("reloaded", false)) and b.state != Rules.State.ROUND_OVER
 	if _pres != null:
 		await _pres.present_fire(actor, victim, suit, int(b.hp[victim]),
 			func() -> void:
@@ -809,13 +908,17 @@ func _shoot(actor: int, target: int, gen: int) -> Dictionary:
 					_say(&"ai_aim"),
 		func() -> void:
 			# 揭晓完、炮响前：只留「玩家自射空包」（那时没有黑幕，这句说得完）
-			pass)                            ## 空包不说了：炮声和灯已经说明
+			pass,                            ## 空包不说了：炮声和灯已经说明
+		reloading)
 	if gen != _gen:
 		return res
 	# 猫的余味：玩家刚睁眼、血格少了一格，这时候才开口（黑幕挡不着了）
 	if aimed_at_me and suit == Rules.Suit.EXPIRED and int(b.hp[victim]) <= 0:
 		_say(&"hit")               ## 只在致命那一发
-	if bool(res.get("reloaded", false)):
+	if reloading:
+		# 镜头要是已经停在计分机上（你挨实弹 / 它被打死那两支），
+		# `ShotDirector` 会认出「已经在这儿」，那一次 count 变成零成本；
+		# 空包 / 它掉血没死时镜头还在炮口，这里就真的走过去。
 		await _play_load(true)
 	return res
 
@@ -843,7 +946,7 @@ func _after_shot(res: Dictionary) -> void:
 		_round_over()
 		return
 	if bool(res.get("reloaded", false)):
-		_deal()                     # 新弹匣 = 新道具，重新发牌（_deal 自己会接下一幕）
+		_deal_refill()              # 新弹匣 = 新道具：旧牌不动、新牌补上来（自己会接下一幕）
 		return
 	_busy = false
 	if b.current == Rules.PLAYER:
@@ -928,7 +1031,16 @@ func _on_card_clicked(slot: int, id: String) -> void:
 		return
 	print("[3d] 用牌：%s" % id)
 	_hud.call("flash_item", id)   ## 底部亮 1.8 秒：告诉你它生效了
+	# 从这一刻到这一整拍演完，牌都不许再点 —— 以前只有口香糖那几支会置 _busy，
+	# 于是「牌正在冲大 / 镜头已经在路上」的那一秒里还能再点一张。
+	_busy = true
 	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], _consume_layout(id))
+	# **桌上那张先演完，镜头才准动**：使用态 = 冲大 used_scale + 停 used_hold + 缩没。
+	# 不等它的话，下面 present_* 的第一件事就是 `_dir.play("count")` —— 牌还在冲大，
+	# 镜头已经转头去看计分机了，玩家根本看不清是哪张被用掉（见 争议.md 十七）。
+	await _wait_used()
+	if gen != _gen:
+		return
 	# 演什么由「这张牌给了你什么」决定，不是由「它改不改血」决定：
 	#   口香糖 → 改血，数字必须在你看得见的时候涨（present_gum）；
 	#            第 3 局断缆后回不上血，数字改成跳一个「?」再落回原数
@@ -1009,6 +1121,13 @@ func _on_card_clicked(slot: int, id: String) -> void:
 		_sync_hp(false)
 		if gen != _gen:
 			return
+	# 大红叉把最后一发弹掉了 = 弹匣空了：规则层已经重装（res.reloaded），
+	# 但这一支以前**根本没人接** —— 灯排和手牌全停在旧弹匣上（猫那边是接了的）。
+	# 走同一条路：先演装填，再把两侧的新道具投影上来，然后自己接下一幕。
+	if bool(res.get("reloaded", false)):
+		_deal_refill()          ## 起协程、不 await：_busy 一直是 true，直到 _after_placement
+		return
+	_busy = false
 	if b.state == Rules.State.ROUND_OVER:
 		_round_over()
 
@@ -1105,6 +1224,11 @@ func _ai_turn() -> void:
 				# 不再 set_hand 全量重建（那样会闪、会双份、还没有 used 过渡）。
 				if _cards != null:
 					_cards.call("sync_hand", 1, b.items[Rules.AI], _consume_layout(item_id))
+					# **桌上那张先演完，镜头才准动**（和玩家那一侧同一条规矩）：
+					# 否则它嚼口香糖 / 弹大红叉的时候，那张牌还在冲大。
+					await _wait_used()
+					if gen != _gen:
+						return
 				if _cat != null:
 					_cat.call("recoil")          # 咬完缩回（不等它播完）
 				# 回血和玩家同一个演法：低头嚼 → 看计分板 → 数字涨。
@@ -1140,9 +1264,10 @@ func _ai_turn() -> void:
 					await _play_load(true)
 					if gen != _gen:
 						return
-					# 换弹 = 整批重发（从中间飞入）
-					if _cards != null:
-						_cards.call("sync_hand", 1, b.items[Rules.AI], &"deal")
+					# 换弹 = 新道具：**两侧一起**投影，旧牌不动。
+					# 你的新牌散在中间（等你有空再摆），猫的飞进它那排的空位；
+					# 以前只同步猫那侧 → 你的新牌要等下次点牌才凭空长出来。
+					_sync_hands(false)
 				if b.state == Rules.State.ROUND_OVER:
 					break
 				continue
@@ -1150,6 +1275,10 @@ func _ai_turn() -> void:
 		var res := await _shoot(Rules.AI, int(d.get("target", Rules.Target.ENEMY)), gen)
 		if gen != _gen:
 			return
+		# 它把弹匣打空了（装填已经在 _shoot 里演完）：新拿到的那几张要投影上来。
+		# 以前这条路**完全没人管** —— 你的新牌要等下次点牌才凭空长出来（见 争议.md 十七）。
+		if bool(res.get("reloaded", false)):
+			_sync_hands(false)
 		if b.state != Rules.State.ACTION_SELECT or b.current != Rules.AI:
 			break
 	_busy = false
@@ -1378,6 +1507,9 @@ func _reset_match() -> void:
 		_board.set_round(HouseScoreboard.ROUND_EMPTY)
 		_board.set_hp(Rules.PLAYER, 0)
 		_board.set_hp(Rules.AI, 0)
+		# **最后一步收电**：上面四句只「记真相」，把板子重新收回暗里 ——
+		# 新的一场要等玩家再签字、抬头看它时才上电（present_round_start → wake）。
+		_board.standby()
 
 
 # ---------------------------------------------------------------- 自动（headless 冒烟）
@@ -1564,9 +1696,19 @@ func _on_contract_click(pos: Vector2) -> void:
 func _tick_item_focus() -> void:
 	if _hud == null or _cards == null:
 		return
+	var mp := get_viewport().get_mouse_position()
 	var id := ""
-	if _cards.get("interactive") == true:
-		id = str(_cards.call("item_under", get_viewport().get_mouse_position()))
+	# 多出来、留不住的那几张也要能报名字 —— 它们马上就要消失，
+	# 这时候 _cards.interactive 还是 false（换弹后的发牌还没交回给你）。
+	if _cards.get("interactive") == true or int(_cards.call("overflow_count")) > 0:
+		id = str(_cards.call("item_under", mp))
 	if id != _focus_item:
 		_focus_item = id
 		_hud.call("set_item_focus", id)
+	# 指到「多出来、留不住」的那张：镜头推近一点点，让你在它消失前看清是什么。
+	# 只在状态变化时调 —— 每帧都调会把镜头 tween 一直重启（画面会抽）。
+	var peeking := int(_cards.call("overflow_under", mp)) >= 0
+	if peeking != _peek_on:
+		_peek_on = peeking
+		if _pres != null:
+			_pres.present_item_peek(peeking)

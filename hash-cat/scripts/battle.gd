@@ -41,6 +41,10 @@ var knows_current: Array = [false, false]       ## 手套：是否已知当前�
 var known_suit: Array = [-1, -1]                ## 手套结果，-1 未知
 var known_pos: Array = [{}, {}]                 ## 耳机：{chamber 下标: suit} 私知
 var skipped: Array = []                         ## 上一次换人时被黄油跳过的人；main 取走演出
+## 上一次装填「抽到了但留不住」的牌（每侧一串 id）：道具格满了 → Loader 直接丢掉。
+## 规则上它们从来没进过 items，所以 2D 那边什么都不显示；3D 拿它演一拍
+## 「多出来、留不住的牌」（摆出来 → 指上去能看清 → 当场没了）。
+var last_discarded: Array = [[], []]
 
 func _init(p_rng: RandomNumberGenerator = null, p_hp_max := 0) -> void:
 	rng = p_rng if p_rng != null else Rules.make_rng()
@@ -124,9 +128,11 @@ func _load() -> void:
 	# 装填的流水不在这里发：_load() 发生在 Battle.start() 内部，那时 UI 还没接上
 	# logged 信号（首次装填必丢）。交给 main._play_load()，每次装填都会走一遍。
 	var results := Loader.refill(rng, items, item_pool(), draw_min(), draw_max())
+	last_discarded = [[], []]
 	for side in 2:
 		var res: Dictionary = results[side]
 		var added: Array = res.added
+		last_discarded[side] = (res.get("discarded_ids", []) as Array).duplicate()
 		if int(res.discarded) > 0:
 			notice.emit("%s 的道具格已满（%d/%d），%d 张被丢弃。" % [
 				Rules.side_name(side), items[side].size(), Rules.ITEM_CAP, int(res.discarded),

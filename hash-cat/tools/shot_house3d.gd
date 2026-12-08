@@ -9,6 +9,9 @@ extends SceneTree
 ## --when=load   灯排第一颗亮起（看灯珠尺寸 / 颜色）
 ## --when=box_off 装填末尾：**回到座位**、盒子在视野右下角开着盖（默认那条路，不聚焦）
 ## --when=red_cross 大红叉：那一发已退出盒子、灯排正亮出真色（看「少了一发」和「灯上是哪个色」对不对得上）
+## --when=foe_board 你把猫打死那一拍：镜头正停在计分机前、它那一格已经是 0（受击→看板跟更新）
+## --when=refill   局内换弹之后：新牌散在中间、旧牌还在自己那一排（没被打回中间重摆）
+## --when=overflow 道具格满了：多出来、马上就没的那几张摆在桌上（指上去会推近一点点）
 ## --when=entry  刚进屋、黑幕还在渐亮（看屏幕上有没有「醒了？」/「这一桌：经典 · 三局」那一段）
 ## --from=boot   模拟"从开始页进来"（GameSession.mode_picked = true · 经典）—— --when=entry 要配它
 ## --fast=<n>    时间加速（默认 6）：实机抓图不用真等十几秒
@@ -174,6 +177,31 @@ func _moment(node: Node, board) -> bool:
 				return false             ## 已经开口了就不是"刚进屋"那一拍
 			var a := float(hud_e.call("blackout_alpha"))
 			return a > 0.15 and a < 0.9
+		## 猫被打死那一拍：猫那一格已经是 0、而镜头正停在计分机前面。
+		## 此刻能同时看到「受击之后数字跟着更新」和「我还站在板子前」——
+		## 这一拍以前根本不存在（数字是在炮口机位上偷偷改的）。
+		"foe_board":
+			if int(board.call("hp_of", 1)) > 0:
+				return false
+			var dirf = node.get_node_or_null("Director")
+			if dirf == null:
+				return false
+			var shotf = dirf.call("find_shot", &"count")
+			var camc: Camera3D = dirf.call("camera_for", shotf) if shotf != null else null
+			var camn := node.get_viewport().get_camera_3d()
+			if camc == null or camn == null:
+				return false
+			return camn.global_position.distance_to(camc.global_position) < 0.08
+		## 局内换弹之后：**新牌散在中间、旧牌还在自己那一排**（没被打回中间重摆）。
+		"refill":
+			var cvr = node.get_node_or_null("CardsView")
+			if cvr == null:
+				return false
+			return int(cvr.call("pending_count")) > 0 and int(cvr.call("hand_count", 0)) > 0
+		## 道具格满了：多出来、留不住的那几张摆在桌上（马上就没）。
+		"overflow":
+			var cvo = node.get_node_or_null("CardsView")
+			return cvo != null and int(cvo.call("overflow_count")) > 0
 	return false
 
 

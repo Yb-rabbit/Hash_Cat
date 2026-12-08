@@ -99,6 +99,10 @@ func play(id: StringName, blend := -1.0) -> void:
 		elif not _rig.is_current():
 			# 第一次接管（进场交棒）：那一刻两者位姿本来就重合，直接坐上去。
 			_rig.adopt(cam)
+		elif _rig.near_pose(cam.global_transform, cam.fov):
+			# **已经站在这台机位上了**（count → count / 座位 → 座位）：
+			# 不挪、不计次 —— 以前这里要白等一整个 blend_time，画面一动不动。
+			pass
 		else:
 			await _rig.goto_camera(cam, t)
 			moves += 1

@@ -182,6 +182,13 @@ signal step_finished(id: StringName)
 @export var gum_pitch := -8.0
 ## 前探多少米（凑近桌上那包口香糖）。
 @export var gum_dolly := 0.10
+## **对面嚼**的时候：镜头只轻微前探这么多米 / 低这么多度。
+##
+## 对面嚼的时候镜头绝不能像你嚼那样低头凑近 + 点头 —— 那读起来就是「你也在嚼」
+##（玩家原话：「对面嚼口香糖，怎么我也跟着嚼」）。它嚼，只有**它自己的头**动，
+## 你这边的视角只轻轻往前一点，表示「你在看它嚼」。
+@export var gum_foe_dolly := 0.03
+@export var gum_foe_pitch := -2.0
 ## 低头 / 回座位用多久。
 @export var gum_move_t := 0.40
 ## 嚼的时候**上下点多少度**（正数 = 先低头再抬头的点头，只有俯仰一根轴）。
@@ -195,6 +202,18 @@ signal step_finished(id: StringName)
 @export var gum_shake_t := 0.85
 ## 看着计分板停多久 —— 数字就在这一拍涨上去。
 @export var gum_count_hold := 0.9
+
+
+@export_group("看牌（多出来、留不住的那张：鼠标指上去推近一点点）")
+## 指上去时 FOV 收多少（负数 = 推近）。**只推一点点** —— 这是「看清是什么」，
+## 不是特写机位：不换机位、不位移，座位的朝向一动不动。
+@export var peek_fov := -6.0
+## 顺手前探多少米。
+@export var peek_dolly := 0.03
+## 顺手低多少度（负数 = 往下看桌上那张牌）。
+@export var peek_pitch := -3.0
+## 推进 / 退回用多久。
+@export var peek_t := 0.22
 
 
 @export_group("用手套（看当前这一发是真是假）")
@@ -691,6 +710,10 @@ func present_round_start(round_index: int, hp_max: int) -> void:
 	step_started.emit(&"board")
 	if _dir != null:
 		await _dir.play(&"count")
+	# **上电**：镜头已经探到板子前面，玩家正看着它 —— 这时候「-」「0」才有资格出现。
+	# 待机期间（进场 / 违约书摊在桌上）板子必须是暗的，见 HouseScoreboard.standby()。
+	if _board != null:
+		_board.wake()
 	await _tick(load_in)                       # 先看清那块板（这时中间是 "-"）
 	if _board != null:
 		_board.set_round(str(round_index), true)
@@ -717,6 +740,7 @@ func present_revive(hp_max: int, skip_blackout := false) -> void:
 	if _dir != null:
 		await _dir.play(&"count")
 	if _board != null:
+		_board.wake()          ## 保险：任何原因被收回暗里（归零 / 重开），这里补上电
 		_board.set_round(_board.round_text(), true)
 		_board.set_hp(Rules.PLAYER, 0)
 		_board.set_hp(Rules.AI, 0)
@@ -937,8 +961,9 @@ func _seat_point(side: int) -> Vector3:
 ## 口香糖：低头看牌 → 上下嚼几下 → 抬头看计分板 → 数字涨上去（或者跳个「?」）。
 ##
 ## 对齐 2D 那一套「确实动了」的语言，但**只保留一根轴**：
-##   · 镜头俯仰点头（CamRig.nod，gum_bob_deg × gum_bob_cycles）
-##   · 猫自己的头小幅上下摆（cat_actor.chew()）—— 这一下才有主体：猫在嚼，不是镜头在晃
+##   · 镜头俯仰点头（CamRig.nod，gum_bob_deg × gum_bob_cycles）—— 只有**你**嚼才有
+##   · 猫自己的头小幅上下摆（cat_actor.chew()）—— 只有**它**嚼才有
+## 「谁在嚼」必须分清楚：两边都动，读起来就是「你们一起嚼上了」（玩家原话）。
 ## 猫那边走的是**叠加层**（_chew_deg 只往瞄准角度上做加法），所以 AI 用它时
 ## 「use_beat 探完 → recoil 缩回」和「点头」能同时跑，谁也不把谁拉回零点。
 ##
@@ -952,13 +977,20 @@ func present_gum(side: int, on_count: Callable = Callable(), healed := true) -> 
 	print("[3d] %s 嚼口香糖：低头 → 嚼 → 看计分板%s" % [
 		Rules.side_name(side), "" if healed else "（缆线已断，回不上血）",
 	])
-	# 1. 低头：牌在桌上，先看它
-	await _look(0.0, gum_dolly, 0.0, gum_pitch, gum_move_t)
-	# 2. 咀嚼：镜头上下点头（只有俯仰）+ 猫跟着点头。
-	#    频率 = 几下 / 这么久，改任何一个都不用改另一个。
-	if _rig != null and gum_bob_deg > 0.0 and gum_bob_cycles > 0.0 and gum_shake_t > 0.0:
-		_rig.nod(gum_bob_deg, gum_bob_cycles / gum_shake_t, gum_shake_t)
-	if _cat != null and _cat.has_method("chew"):
+	# 1. 低头：牌在桌上，先看它。**谁嚼不一样**：
+	#    你嚼 → 低头凑近（牌就在你面前）；
+	#    它嚼 → 只轻微前探一点点，绝不把你的视角拽到桌上。
+	var mine := side == Rules.PLAYER
+	var dolly := gum_dolly if mine else gum_foe_dolly
+	var pitch := gum_pitch if mine else gum_foe_pitch
+	await _look(0.0, dolly, 0.0, pitch, gum_move_t)
+	# 2. 咀嚼：**各点各的头**。
+	#    镜头点头 = 「你在嚼」（频率 = 几下 / 这么久，改一个不用改另一个）；
+	#    对面嚼的时候镜头一点头，读起来就是「你也跟着嚼了」——所以那一侧只让它自己的头动。
+	if mine:
+		if _rig != null and gum_bob_deg > 0.0 and gum_bob_cycles > 0.0 and gum_shake_t > 0.0:
+			_rig.nod(gum_bob_deg, gum_bob_cycles / gum_shake_t, gum_shake_t)
+	elif _cat != null and _cat.has_method("chew"):
 		_cat.call("chew", gum_shake_t + 0.15)        # 比镜头长一点点，收尾更顺
 	await _tick(gum_shake_t)
 	# 3. 抬头看计分板（你手摆的 count 机位）—— 数字在这一拍才动
@@ -975,6 +1007,20 @@ func present_gum(side: int, on_count: Callable = Callable(), healed := true) -> 
 	# 4. 回座位（连续移动，不切 —— 和 present_fire 收尾一个路子）
 	await _sit(gum_move_t)
 	step_finished.emit(&"gum")
+
+
+## 鼠标指到「多出来、留不住的那张牌」上：镜头**只推近一点点**，让你看清它是什么。
+##
+## 这张牌是规则层判了「道具格已满，抽到也留不住」的那张（HouseCards.show_overflow）：
+## 玩家必须能与「我手上有什么」区分开 —— 所以它会在桌上停一小会儿，指上去给个近看，
+## 然后当场没了。**不换机位、不位移**：座位朝向一动不动，只收 FOV + 一点点前探。
+##
+## on = false 原样退回。可以来回随便调（它只改姿势，不碰座位基准）。
+func present_item_peek(on: bool) -> void:
+	if on:
+		await _look(peek_fov, peek_dolly, 0.0, peek_pitch, peek_t)
+	else:
+		await _look(0.0, 0.0, 0.0, 0.0, peek_t)
 
 
 ## 黄油：糊在**被跳过那一方**的分数上，然后**一直留着**，直到那一次围困真的被消费掉。
@@ -1362,8 +1408,12 @@ func present_hp(side: int, hp: int) -> void:
 ##
 ## on_aim：炮口**已经指着目标**的那一拍回调一次（"别动。"就挂在这儿说，
 ## 不能在开头就喊 —— 那时候镜头还在推近）。
+## stay_at_board：演完**不回座位**，就停在计分机上 —— 给「这一枪把弹匣打空了」用：
+## 紧接着的装填在同一块板子上接着演，受击 + 装填读成**一个**镜头。
+## （装填那边不用传 from_board：`ShotDirector` 会认出「已经站在这台机位上了」，
+## 不会为了同一个姿势再挪 0.7 秒。）
 func present_fire(actor: int, victim: int, suit: int, hp_after: int,
-		on_aim := Callable(), on_reveal := Callable()) -> void:
+		on_aim := Callable(), on_reveal := Callable(), stay_at_board := false) -> void:
 	step_started.emit(&"fire")
 	var live := suit == Rules.Suit.EXPIRED
 	var aimed_at_me := victim == Rules.PLAYER and actor != Rules.PLAYER
@@ -1427,11 +1477,22 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 		await _hold(result_hold)
 	if _turret != null:
 		_turret.rest()          # 按角度慢慢松回零位（不是"啪"地弹回去）
-	await _sit(fire_move_t)
+	# 这一拍演完镜头到底在哪儿：只有「你挨了实弹」（黑幕 → 看板）和
+	# 「它被打死」（探身看板）这两条支路会停在计分机上，其余都还在炮口。
+	var board_end := live and (victim == Rules.PLAYER or hp_after <= 0)
+	var stayed := stay_at_board and board_end
+	# stay_at_board：这一枪之后紧接着是「换弹」，镜头**就留在计分机上**接着演
+	#（灯排清空 → 分堆 → 洗黄 → 落位），座位等装填演完再回。
+	# 以前是「先回座位 → 下一拍再探身过来」：同一块板子凑近两遍，中间白跑一趟，
+	# 而且两段之间那 0.7 秒画面一动不动（见 争议.md 十七）。
+	if not stayed:
+		await _sit(fire_move_t)
 	# 你挨了实弹、镜头刚坐回座位 —— 它哈一声，当嘲讽。
 	# 只在「你真挨了这一发」时哈：空包不哈（没受伤，嘲讽不成立）；
 	# 它自己挨打时也不哈（那一刻它正躺在地上）。你打自己 ⇒ 它照样在看笑话。
-	if live and victim == Rules.PLAYER and _cat != null and _cat.has_method("hiss"):
+	# 留在板子上（换弹那一支）也不哈：那一刻它在画面外，哈了也看不见。
+	if live and victim == Rules.PLAYER and not stayed \
+			and _cat != null and _cat.has_method("hiss"):
 		print("[3d] 坐回来了 → 它哈你一声（嘲讽）")
 		_cat.call("hiss")
 	step_finished.emit(&"fire")
@@ -1454,8 +1515,15 @@ func _player_hit_beat(hp_after: int) -> void:
 
 ## 对面吃到实弹：**灯闪暗片刻**（不黑屏 —— 你看得见，只是那一下屋子暗了）。
 ## 时长 = 玩家那一段黑屏的总长 + foe_extra，也就是「它挨的那一下比你多一秒」。
+##
+## 致命的那一发多一拍：灯亮回来之后**探身去看计分机**，猫那一格当着你的面掉到 0
+##（见 _foe_board_beat）—— 和玩家被打死时「黑幕 → 看板掉一格」对称。
 func _foe_hit_beat(hp_after: int) -> void:
-	_ledger(Rules.AI, hp_after)
+	# 致命那一发（hp_after <= 0）：数字**先不写** —— 等镜头探到计分机前面才掉。
+	# 和玩家挨打同一条规矩：被你看着的那块板子才是数字该动的地方。
+	var fatal := hp_after <= 0
+	if not fatal:
+		_ledger(Rules.AI, hp_after)
 	# 它挨了这一发 → 顺着炮口来向被砸飞。**不 await**：和余震、压灯同时发生，才像被同一下打中。
 	# 把炮口位置递过去：往哪边飞由「炮弹从哪来」决定，不是写死一侧（坦克在它左前 ⇒ 往右后砸）。
 	if _cat != null and _cat.has_method("fall_down"):
@@ -1491,6 +1559,22 @@ func _foe_hit_beat(hp_after: int) -> void:
 		_cat.call("get_up")
 		await _tick(up_t)
 	await _lerp_lights(s0, f0, a0, foe_dim_t)
+	# 它被打死了：**探身到计分机前面**，看着它那一格掉到 0 —— 然后才回座位
+	#（present_fire 收尾的 _sit）。玩家要的是「受击 → 计分板（数字跟着更新）→
+	# 恢复位置 → 换局 / 道具」这一条连贯的线；以前这一笔是在炮口机位上偷偷写的。
+	if fatal:
+		await _foe_board_beat(hp_after)
+
+
+## 对面被打死之后那一拍：探身看板，猫那一格在你眼前掉到 0。
+## 只演「看板 + 落账」，回座位交给 present_fire 的收尾（一个镜头到底）。
+func _foe_board_beat(hp_after: int) -> void:
+	if _dir != null:
+		await _dir.play(&"count")
+	if _board != null:
+		_board.wake()          ## 保险：正常这时早就在台上，已经被调用过就是空操作
+	_ledger(Rules.AI, hp_after)
+	await _tick(count_hold)
 
 
 ## 灯光从**当前值**补间到 (顶灯, 补光, 环境光) —— 乘倍率之前先记住基准，恢复才回得去。

@@ -53,7 +53,8 @@ const STAGE_DONE := 3
 ## 贴图分辨率（A4 比例）。只是清晰度，版面按 460 高自动缩放。
 @export var view_size := Vector2i(640, 920)
 @export var ink_color := Color(0.11, 0.10, 0.09)
-## 印章红：只给底部「点击签署」和签完那一下用。
+## 印章红。**暂时不用**：底部那行「我已知晓」已经改成和正文同一种墨色（见 _build_ui），
+## 留着是为了以后真要在纸上盖一个红章时不用再改接口。
 @export var accent_color := Color(0.55, 0.13, 0.10)
 @export var title_size := 30
 @export var body_size := 15
@@ -61,13 +62,9 @@ const STAGE_DONE := 3
 @export_group("文案（改这里就是改合同）")
 @export_multiline var title_text := "免责书"
 @export_multiline var body_text := "一、本机不含真实枪械与真实电流。\n二、「血格」是演出，一格都不疼。\n三、若中途不适，请合眼深呼吸。\n四、签名即表示你看过下面那遍演示。"
-@export var sign_text := "[ 点击签署 ]"
-## 签完之后纸上留一行什么（空串 = 什么都不留）。
-##
-## ⚠️ 纸上**不再有模式选择、也不再有第二条路**（2026-12-08 清掉）：
-## 模式在开始页（TerminalBoot）定过；当年「先不上桌」和「签署」是两条路，
-## 现在只剩签 —— 签不签走的是同一段流程，那条路是假的（见 争议.md 十六）。
-@export var signed_text := "已签署"
+## 纸最下面那一行。**它是装饰**：和上面正文同一种墨色、同一个字号（见 _build_ui），
+## 不是按钮 —— 纸上本来就没有第二条路，点哪儿都是签（见 争议.md 十六）。
+@export var sign_text := "我已知晓"
 
 @export_group("开关")
 ## 关掉 = 这张纸完全不出现（调试 / 自检 / 截图用）。
@@ -179,7 +176,9 @@ func _build_ui() -> void:
 	_text.add_theme_constant_override("line_separation", int(round(10.0 * k)))   ## 默认行距太挤
 	ui.add_child(_text)
 
-	_hint = _mk_label("Hint", int(round(float(body_size) * k)), accent_color)
+	# 底部那一行是**装饰**，和正文同一种墨色、同一个字号 —— 纸上没有按钮，
+	# 它读起来就是免责书的最后一句（点哪儿都算签，见 _click）。
+	_hint = _mk_label("Hint", int(round(float(body_size) * k)), ink_color)
 	_hint.position = Vector2(28.0 * k, float(view_size.y) - 54.0 * k)
 	ui.add_child(_hint)
 
