@@ -847,6 +847,7 @@ func bell_pulse(side: int) -> void:
 		if old is Tween and (old as Tween).is_valid():
 			(old as Tween).kill()
 	b.scale = base
+	Sfx.play(&"bell")                # 换手：敲一下那一侧的铃
 	var squash := Vector3(base.x * pulse_xz, base.y * pulse_y, base.z * pulse_xz)
 	var over := Vector3(
 		base.x * (1.0 - (pulse_xz - 1.0) * 0.25),

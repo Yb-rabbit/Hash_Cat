@@ -873,7 +873,16 @@ func _entry_blocking() -> bool:
 
 
 ## 一次点击的裁决顺序：中间那堆 → 自己的空格（抬着牌时） → 自己已摆的牌（= 要用它）
-## → 猫那排（生气） → 空白（收摊）。
+## → 猫那排（生气） → 空白（放下手里那张）。
+##
+## **点空白绝不等于「替我摆完」**：这里以前末尾是 finish_placement()，于是抬着牌
+## 点偏一下（最典型的是点到**已经占着牌的那一格**，free_slot_at 返回 -1）就会把
+## 剩下的牌全部自动入位 —— 玩家原话「拿一个，其他的就都被一起点了」。
+##
+## 流程并不需要那个兜底：最后一张进格子时 place() 里 `_fan.is_empty()` 自己会走
+## `_finish()` 发 placement_done，而 _wait_placed() 本来就是轮询 pending_count()。
+## finish_placement() 仍然保留 —— 只给 `--auto3d` 冒烟和 stage_lab 这类「没人点」
+## 的场合用。
 func _click(pos: Vector2) -> void:
 	var i := fan_at(pos)
 	if i >= 0:
@@ -884,6 +893,11 @@ func _click(pos: Vector2) -> void:
 		if slot >= 0:
 			place(slot)
 			return
+		# 抬着牌点到已经有牌的那一格：抖一下告诉你「这格占了」，别当成收摊。
+		var busy := row_at(SIDE_PLAYER, pos)
+		if busy >= 0:
+			shake(busy)
+			return
 	else:
 		var own := row_at(SIDE_PLAYER, pos)
 		if own >= 0:
@@ -893,8 +907,9 @@ func _click(pos: Vector2) -> void:
 	if ai >= 0:
 		cat_annoyed.emit(ai)
 		return
-	if _held >= 0 or not _fan.is_empty():
-		finish_placement()
+	# 点空白 = 只把手里那张放回去。剩下的牌玩家自己一张张搬。
+	if _held >= 0:
+		_drop_held()
 
 
 ## 抬着牌的时候，把「点下去就会落进去的那一格」点亮 —— 零文字下的唯一提示。

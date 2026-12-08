@@ -272,6 +272,20 @@ func _run() -> void:
 		cv.call("sync_hand", 0, ["sausage"], &"hold")
 		_check(int(cv.call("pending_count")) == 1, "道具：玩家用掉一张 → 中间剩 1 张")
 
+		# **点空白不许「替我摆完」**（玩家原话：拿一个，其他的就都被一起点了）。
+		# 以前的 _click 末尾是 finish_placement()，抬着牌点到任何落空的地方
+		# （最典型：点到**已经占着牌的那一格**）就会把剩下的牌全部自动入位。
+		# 现在只放下手里那张，中间那堆的张数必须一点都不变。
+		cv.call("clear_all")
+		cv.call("sync_hand", 0, ["sausage", "gloves", "tissue"], &"fan")
+		var fan_before := int(cv.call("pending_count"))
+		cv.call("pick", 0)
+		await process_frame
+		cv.call("_click", Vector2(-9999.0, -9999.0))     # 什么都不命中的地方
+		_check(int(cv.call("pending_count")) == fan_before and int(cv.call("held_index")) < 0,
+			"道具：点空白只放下手里那张，不替你把剩下的摆上（中间仍是 %d 张）" % fan_before)
+		cv.call("clear_all")
+
 		# 猫用 butter：走和玩家同一份「使用态」代码（先换脸 → 停留 → 缩没）
 		cv.call("clear_all")
 		cv.call("sync_hand", 1, ["butter", "gum"], &"hold")

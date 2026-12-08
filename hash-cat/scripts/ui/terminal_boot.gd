@@ -350,6 +350,8 @@ func _wait(seconds: float) -> void:
 ## 三行按钮按下去：询问态 = 经典 / 无尽 / 返回，平时 = 开始 / 设置 / 退出。
 ## **同一组按钮换文案**（不是另开一排小按钮）：位置 / 尺寸 / 风格一个字都不动。
 func _on_menu_row(row: int) -> void:
+	# 菜单行不配音效：按下已经有按钮自己的动画反馈，再加一声「咔」是多余的。
+	# （D 档精简：同一时刻只让「正在发生的那件事」出声。）
 	if _asking_mode:
 		if row < 2 and Time.get_ticks_msec() - _ask_at < int(ask_grace * 1000.0):
 			return                            # 摊开那一下的余波（双击 / Enter 连发）：不算选择

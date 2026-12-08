@@ -100,6 +100,21 @@ signal step_finished(id: StringName)
 @export var settle_step := 0.10
 ## 装填：落位完停住多久再回主视角（读这一排灯）。
 @export var load_out := 0.8
+
+## ── 音效长度上限（秒）：0 = 播完整文件 ──
+## 你做的几条音效自带长尾（fire 2.66s / shuffle 2.66s / impact 1.33s）。
+## 长尾完整播完会和下一拍撞在一起 —— 几条叠着就是「嗡」的一片，听不出
+## 现在发生的是哪个动作。这里给每个动作一个上限，到点前 60ms 淡出
+## （Sfx.FADE），被切断那一下听不出来。
+## 值是按演出节奏定的，想改直接拖这几个数：
+##   shuffle   洗完只停 yellow_hold（短局 ×0.6 = 1.32s）就落位
+##   fire      「砰」在最开头 0.3s 内，后面全是尾音；紧接着要播 impact
+##   impact    受击那一下的余韵，再长就压住下一拍
+##   receive   复活是慢动作，给足（文件本身只有 1.33s，几乎播完）
+@export var sfx_shuffle_len := 1.3
+@export var sfx_fire_len := 0.9
+@export var sfx_impact_len := 0.6
+@export var sfx_receive_len := 1.2
 ## 空桌：第 1 局没有道具时，拍空桌停多久（要够看清「桌上真的什么都没有」）。
 @export var empty_table_hold := 1.5
 ## 空桌：低头凑近多少（fov 变化，负数 = 推近）。
@@ -745,6 +760,7 @@ func present_revive(hp_max: int, skip_blackout := false) -> void:
 		_board.set_hp(Rules.PLAYER, 0)
 		_board.set_hp(Rules.AI, 0)
 		await _tick(0.3)
+		Sfx.play(&"receive_player", 0.0, 1.0, sfx_receive_len)   # 除颤器上电：血量 0 → X 的那一刻
 		_board.roll_hp(Rules.PLAYER, hp_max)
 		_board.roll_hp(Rules.AI, hp_max)
 		print("[板] 被救回来：局=%s 生命 0→%d" % [_board.round_text(), hp_max])
@@ -850,6 +866,11 @@ func present_load(total: int, fresh: int, expired: int, short := false,
 		_board.lamp_on(i, Rules.Suit.EXPIRED)
 		i += 1
 		await _tick(fill_step)
+	# **整排装好，只响一声**。以前是每颗灯一声（8 声 / 0.4 秒，单声 70ms
+	# 互相压着），连发叠成一片「嚓嚓嚓」，反而听不出「装了几发」——
+	# 「几发」由亮灯的数量说，声音只负责说「装好了」。
+	if i > 0:
+		Sfx.play(&"load_pip")
 	# 分堆亮完停住：看清配比。**这一拍不跳**（_tick 不是 _hold）——
 	# 和开炮前那 3 秒一样，中间的空档是双方一起吃的，谁也不能点掉。
 	await _tick(pile_hold * (0.55 if short else 1.0))
@@ -915,6 +936,7 @@ func present_empty_table(t := -1.0) -> void:
 
 ## 洗牌音效：交给播放器自己放完，不占演出时间（音效多长都不影响黄灯那 2 秒）。
 func play_shuffle() -> void:
+	Sfx.play(&"shuffle", 0.0, 1.0, sfx_shuffle_len)
 	if _shuffle == null:
 		return
 	if _shuffle.stream == null:
@@ -987,6 +1009,8 @@ func present_gum(side: int, on_count: Callable = Callable(), healed := true) -> 
 	# 2. 咀嚼：**各点各的头**。
 	#    镜头点头 = 「你在嚼」（频率 = 几下 / 这么久，改一个不用改另一个）；
 	#    对面嚼的时候镜头一点头，读起来就是「你也跟着嚼了」——所以那一侧只让它自己的头动。
+	#    （这里原来还有一声 impact：道具使用借受击音。精简后去掉 —— 嚼的反馈全在
+	#     镜头点头 / 猫的头 / 计分板数字上，再配一声「被打了一下」反而误导。）
 	if mine:
 		if _rig != null and gum_bob_deg > 0.0 and gum_bob_cycles > 0.0 and gum_shake_t > 0.0:
 			_rig.nod(gum_bob_deg, gum_bob_cycles / gum_shake_t, gum_shake_t)
@@ -1041,7 +1065,7 @@ func present_butter(skipped: int) -> void:
 	if _dir != null and _dir.has_shot(&"count"):
 		await _dir.play(&"count")
 	await _tick(butter_in)
-	# ② 糊上去
+	# ② 糊上去。**不配音**：黄油是「糊上去」不是「打中」，用受击音会读成挨了一下。
 	var node := place_butter(skipped)
 	if node != null:
 		node.scale = node.scale * 0.15
@@ -1439,6 +1463,11 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 	await _tick(reveal_hold)
 	_cue(on_reveal)                    ## 灯亮完、炮还没响的那一拍
 	# ③ 开炮：实弹才有火光 + 后坐；空包只有机件松一下（2D 那边也是"空的"）。
+	# 声音：**只有实弹才响**。空包以前是「同一门炮降调 + 压 8dB」，可空包本来
+	# 就是「没打出去」，给它配一声「砰」等于骗玩家 —— 它的反馈全在机件动作
+	# 和紧接着那一下闪环上。
+	if live:
+		Sfx.play(&"fire", 0.0, 1.0, sfx_fire_len)
 	if _turret != null:
 		if live:
 			_flash(true)
@@ -1458,6 +1487,8 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 		_hud.flash_hit(Rules.ring_of(victim))
 	if _rig != null:
 		_rig.shake_impact()
+	if live:
+		Sfx.play(&"impact", 0.0, 1.0, sfx_impact_len)   # 命中：只有实弹才算「打到了」
 	await _tick(hit_t)
 	if _board != null and lamp >= 0:
 		_board.lamp_off(lamp)

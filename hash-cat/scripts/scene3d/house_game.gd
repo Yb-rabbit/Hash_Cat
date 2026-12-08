@@ -467,6 +467,7 @@ func _begin_round(replay := false) -> void:
 	# 「再来一场」走的是 _on_overlay_pressed，也在这里汇合。
 	if _cat != null and _cat.has_method("stand_up"):
 		_cat.call("stand_up")
+		Sfx.play(&"receive_foe", 0.0, 1.0, 1.5)   # 对面复活：每局开场它自己从躺姿爬起来（2.66s 的长尾拖到清场，截 1.5s）
 	if _cards != null:
 		_cards.call("clear_all")
 	if _board != null:

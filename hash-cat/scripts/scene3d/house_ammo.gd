@@ -249,6 +249,7 @@ func eject_round(expired: bool) -> void:
 		return
 	var r: MeshInstance3D = _rounds[_popped]
 	_popped += 1
+	Sfx.play(&"eject")               # 大红叉：盖子开一条缝 → 弹出一发
 	r.material_override = _live_mat if expired else _blank_mat
 	print("[ammo] 大红叉：弹出第 %d 颗（%s），盒子里还剩 %d" % [
 		_popped, "过期" if expired else "新鲜", maxi(_loaded - _popped, 0),
