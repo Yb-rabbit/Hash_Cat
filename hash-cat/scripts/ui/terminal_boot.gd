@@ -167,9 +167,10 @@ func _resolve_refs() -> void:
 
 
 ## 菜单猫：露面 / 收起来。没接猫的场景（旧版本 / 只跑逻辑的自检）静默跳过。
-func _cat_visible(show_it: bool) -> void:
+## instant = true：忽略淡入时长立刻到位（跳过演出时用：那时菜单已经能点了）。
+func _cat_visible(show_it: bool, instant: bool = false) -> void:
 	if cat != null and cat.has_method("set_cat_visible"):
-		cat.call("set_cat_visible", show_it)
+		cat.call("set_cat_visible", show_it, instant)
 
 
 ## 菜单猫：鼠标 / 焦点压在第几行（-1 = 没有）。歪头角度由猫自己按 tilt_by_row 定。
@@ -285,13 +286,16 @@ func _reveal_menu(instant := false) -> void:
 			menu.modulate.a = 1.0
 		if cursor != null:
 			cursor.modulate.a = 1.0
-		_cat_visible(true)
+		_cat_visible(true, true)
 		_start_cursor_blink()
 		if start_button != null:
 			start_button.grab_focus()
 		boot_finished.emit()
 		return
 	await _wait(menu_delay)
+	# 猫的淡入跟菜单**同一个时长**：两条线同时起、同时到，不会一个先亮一个后亮
+	if cat != null and "fade_in_time" in cat:
+		cat.set("fade_in_time", maxf(menu_fade, 0.01))
 	_cat_visible(true)             # 跟菜单走同一条时间线：菜单淡入时猫才露面
 	var fade := maxf(menu_fade, 0.01)
 	var t := create_tween()
@@ -468,16 +472,24 @@ func _leave() -> void:
 ## 逐帧重写纯文本（不走 visible_characters）：每步只有一次 text 赋值，开销可忽略。
 func _scramble_out() -> void:
 	if log_label == null or scramble_time <= 0.0:
+		_cat_visible(false)
 		return
 	var src := log_label.get_parsed_text()
 	var glyphs := "▓▒░#$%&/\\|<>_+*~"
 	var step := maxf(scramble_step, 0.01)
 	var steps := maxi(int(ceil(scramble_time / step)), 1)
+	# 整页的淡出交给一条 Tween（引擎逐帧插值）= 真的连续变暗，不再是 "13 级台阶"；
+	# 乱码照旧按 scramble_step 重写（那才是省性能的地方），两件事分头跑、同时结束。
+	var fade_tween: Tween = null
+	if frame != null:
+		fade_tween = create_tween()
+		fade_tween.tween_property(frame, "modulate:a", 0.0, maxf(float(steps) * step, 0.01))
+	# 猫自己先淡出去（比整页快一点：像先溜走，不是跟着页面一起被拖暗）
+	_cat_visible(false)
 	for i in steps + 1:
 		if not is_inside_tree():
 			return
 		var k := clampf(float(i) / float(steps), 0.0, 1.0)
-		var a := clampf(1.0 - k, 0.0, 1.0)
 		# 逐字："这一格已经乱了没有"按 k 概率决定 —— 一开始只花掉几个字，
 		# 越到后面越整片乱，最后整页都被吃掉（换行一律保留，版面不跳）。
 		var out := ""
@@ -489,10 +501,12 @@ func _scramble_out() -> void:
 				out += glyphs[randi() % glyphs.length()]
 		log_label.visible_characters = -1
 		log_label.text = out
-		if frame != null:
-			frame.modulate.a = a
 		if i < steps:
 			await _wait(step)
+	if fade_tween != null and fade_tween.is_valid():
+		fade_tween.kill()
+	if frame != null:
+		frame.modulate.a = 0.0
 	if log_label != null:
 		log_label.text = ""
 

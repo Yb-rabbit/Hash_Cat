@@ -233,6 +233,82 @@ func _run() -> void:
 	_check(int(cat_node.call("hover_row")) == 0, "鼠标压第 1 行 → 猫知道是第 1 行")
 	cat_node.call("set_hover_row", -1)
 	_check(absf(float(cat_node.call("tilt_for_row", -1))) < 0.01, "离开菜单 → 不歪头")
+	# ---- 菜单猫的玩法：一只猫 + 毛线球（看鼠标 / 扔球 / 追 / 扑 / 舔毛 / 绝不出界） ----
+	_check(float((cat_node.get("body_color") as Color).s) > 0.35,
+		"猫是彩色的毛色（饱和度 %.2f：别退回深灰剪影）" % float((cat_node.get("body_color") as Color).s))
+	var yaw_l := float(cat_node.call("head_yaw_for_point", r_cat.position + Vector2(8, r_cat.size.y * 0.5)))
+	var yaw_r := float(cat_node.call("head_yaw_for_point", r_cat.position + Vector2(r_cat.size.x - 8, r_cat.size.y * 0.5)))
+	_check(yaw_l < yaw_r - 4.0, "鼠标在左 / 在右 → 头往左 / 往右转（%.1f / %.1f）" % [yaw_l, yaw_r])
+	_check(not bool(cat_node.get("balls_enabled")),
+		"毛线球默认关着（菜单别搞太杂：点空白处不该掉出球来）")
+	_check(int(cat_node.call("ball_count")) == 0, "一开始地上没有球")
+	cat_node.set("balls_enabled", true)      # 下面专测球的玩法：先打开开关
+	cat_node.set("groom_chance", 0.0)        # 这几段只验「追 → 蹲 → 扑」，别让舔毛吃掉窗口
+	cat_node.call("throw_ball", r_cat.position + Vector2(r_cat.size.x * 0.22, r_cat.size.y * 0.82))
+	_check(int(cat_node.call("ball_count")) == 1, "点窗体空白处 → 扔出一颗毛线球")
+	var ball_p: Vector2 = cat_node.call("ball_pos", 0)
+	_check(r_cat.has_point(ball_p), "球落在猫的活动区里（%s）" % ball_p)
+	_check(String(cat_node.call("cat_state")) == "chase",
+		"球一落地它就追过去（现在 %s）" % cat_node.call("cat_state"))
+	var pos_before: Vector2 = cat_node.call("cat_pos")
+	for _i in 40:
+		cat_node.call("tick", 0.05)
+	var pos_now: Vector2 = cat_node.call("cat_pos")
+	_check(absf(pos_now.x - pos_before.x) > 30.0,
+		"它真的朝球挪了（x %.1f → %.1f，球在 %.1f）" % [pos_before.x, pos_now.x, ball_p.x])
+	var in_pounce := false
+	for _i in 90:      # 看 4.5 秒：拍完球会先玩 1.2s、回 IDLE 停 0.35s，然后才再扑
+		cat_node.call("tick", 0.05)
+		if String(cat_node.call("cat_state")) == "pounce":
+			in_pounce = true
+	_check(in_pounce, "走到球跟前会蹲一下扑上去")
+	var pos_after: Vector2 = cat_node.call("cat_pos")
+	_check(r_cat.has_point(pos_after), "追 / 扑全程没跑出活动区（%s）" % pos_after)
+	for _i in 5:
+		cat_node.call("throw_ball", r_cat.get_center())
+	_check(int(cat_node.call("ball_count")) == int(cat_node.get("ball_max")),
+		"球最多 %d 颗，多的旧的先走" % int(cat_node.get("ball_max")))
+	cat_node.set("groom_chance", 1.0)
+	cat_node.call("set_state_now", "play")
+	for _i in 30:
+		cat_node.call("tick", 0.05)
+	_check(String(cat_node.call("cat_state")) == "groom",
+		"玩完会低头舔毛（现在 %s）" % cat_node.call("cat_state"))
+	cat_node.set("groom_chance", 0.35)
+	# ---- 收起 / 露面：淡出淡入，不是瞬切 ----
+	cat_node.set("fade_out_time", 0.20)   # 演出那条线会把它压成 menu_fade=0.01（为了跑得快），
+	cat_node.set("fade_in_time", 0.30)    # 这里按正常时长验「淡得连续」
+	cat_node.call("set_cat_visible", false)
+	_check(float(cat_node.call("alpha_now")) > 0.9, "刚收起时还没躲掉（淡出是渐变的，不是一帧消失）")
+	var mid_out := -1.0
+	for _i in 40:
+		cat_node.call("tick", 0.02)
+		var a_out := float(cat_node.call("alpha_now"))
+		if a_out > 0.05 and a_out < 0.95:
+			mid_out = a_out
+	_check(mid_out > 0.0, "淡出是连续的（抓到中间值 a=%.2f）" % mid_out)
+	for _i in 20:
+		cat_node.call("tick", 0.02)
+	_check(absf(float(cat_node.call("alpha_now"))) < 0.001, "淡出淡到全透明")
+	_check(int(cat_node.call("ball_count")) == 0, "淡完之后球才收走（画面里不会「跳」一下没）")
+	cat_node.call("set_cat_visible", true)
+	_check(float(cat_node.call("alpha_now")) < 0.05, "再露面是重新淡进来（不是一闪就全亮）")
+	var mid_in := -1.0
+	for _i in 40:
+		cat_node.call("tick", 0.02)
+		var a_in := float(cat_node.call("alpha_now"))
+		if a_in > 0.05 and a_in < 0.95:
+			mid_in = a_in
+	_check(mid_in > 0.0, "淡入也是连续的（抓到中间值 a=%.2f）" % mid_in)
+	# ---- 眨眼：0 → 1 → 0，有「眯下去」的中间态（原来只有睁 / 闭两个值）----
+	cat_node.set("_blink_next", 0.0)
+	var mid_blink := -1.0
+	for _i in 30:
+		cat_node.call("tick", 0.01)
+		var b_k := float(cat_node.call("blink_now"))
+		if b_k > 0.1 and b_k < 0.9:
+			mid_blink = b_k
+	_check(mid_blink > 0.0, "眨眼有中间态（抓到 %.2f，不是硬睁硬闭）" % mid_blink)
 
 	# ---- 开始：go_to_game 关着时只走流程，不切场景 ----
 	# 打字速度放慢：专门抓"点开始游戏时整页从头重放"（只比对最终文本抓不到过程）。
