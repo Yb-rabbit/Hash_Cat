@@ -80,6 +80,7 @@ func _run() -> void:
 
 	# 教学第三句：点了车之后猫才答（第一局）
 	game._on_tank_pressed()
+	_check(game._armed, "摆完牌点坦克：环亮起来（门只在开场演出期间关着）")
 	await _wait_until(func() -> bool: return bool(hud.once_said(&"pick_target")), 240)
 	_check(hud.once_said(&"pick_target"), "开局教学：点车之后说了「已调整至最蓬松状态……」")
 	game._on_target_canceled()
@@ -146,6 +147,17 @@ func _run() -> void:
 	_check(not flow.over and not flow.revived, "赢下第 1 局：进下一局")
 	flow.next_round()
 	game._begin_round()
+	# ---------------- ㉓ 开场那一幕还没演完：点坦克不许亮环
+	# 以前 _begin_round 从头到尾没置 _busy，而 Battle 一建好就是 ACTION_SELECT /
+	# current = PLAYER ——「弹药盒 → 看板 → 装填灯排」这十几秒里点坦克能直接把环
+	# 点亮、在拿到道具之前就开炮（还会和 _begin_round 自己的 _deal 撞成双发牌）。
+	# 注意：这里故意**不 await** _begin_round，就是为了抓住它刚起步的那一刻。
+	_check(flow.battle.state == Rules.State.ACTION_SELECT,
+		"开场时规则层已经「可选行动」（这正是以前漏门的原因）")
+	_check(game._busy, "开场演出期间 _busy = true（这一整幕是演出，不是你的回合）")
+	game._on_tank_pressed()
+	_check(not game._armed and not bool(hud.get("_armed")),
+		"开场演出期间点坦克：不亮环、不接这一下")
 	_check(await _wait_started(3), "第 2 局开完")
 	_check(board.round_text() == "2" and flow.hp_max() == 4, "第 2 局：局号 2 / 上限 4")
 
@@ -167,6 +179,14 @@ func _run() -> void:
 	_check(body != null and not body.text.contains(" : "), "结算幕不写比分")
 	_check(body != null and body.text.contains("实弹"), "结算幕带本场统计（实弹/空包那几行）")
 	_check(btn != null and btn.text == "再来一场", "按钮是「再来一场」")
+	# 正文是**逐行打字**出来的：抓图工具（--when=over）必须等它打完才按快门，
+	# 否则拍到的只有标题 + 头一两行。这里把这条契约钉住 —— 先「还在打」，再「打完了」。
+	# 等法用真实时间（Time.get_ticks_msec）而不是帧数：headless 的帧率不可指望。
+	_check(not hud.overlay_typing_done(), "结算正文先打一半（不是一瞬间铺满）")
+	var type_t0 := Time.get_ticks_msec()
+	while not hud.overlay_typing_done() and Time.get_ticks_msec() - type_t0 < 6000:
+		await process_frame
+	_check(hud.overlay_typing_done(), "结算正文会逐行打完（抓图等这一条）")
 
 	# 点按钮 → 整场归零，从第 1 局重开
 	hud.overlay_pressed.emit()
@@ -573,6 +593,37 @@ func _run() -> void:
 		for _i in 4:
 			await process_frame
 		_check(bool(rig.call("nodding")), "口香糖：你嚼 —— 镜头点头（只有这一侧点）")
+
+	# ---------------- ㉔ 台词：洗牌袋轮转（不是恒取第一条）
+	# 2026-12-05 有人把 random_lines 改成 false 求稳定，结果每句永远只有第一句 ——
+	# 玩家原话「怎么现在都是默认第一条」。这里钉住「会轮、且不连着重复」。
+	var pool3 := ["甲", "乙", "丙"]
+	hud.set("_bag", {})
+	hud.set("_last_pick", {})
+	hud.set("random_lines", true)
+	var seen := {}
+	var prev := ""
+	var dup := 0
+	for i in 6:
+		var picked: String = str(hud.call("_pick_line", &"__自检__", pool3))
+		if picked == prev:
+			dup += 1
+		seen[picked] = true
+		prev = picked
+	_check(seen.size() == 3, "台词：洗牌袋连抽 6 次，三条都说过（不是只有第一条）")
+	_check(dup == 0, "台词：不连着说同一句（换袋那一刻也不重复）")
+	hud.set("random_lines", false)
+	_check(str(hud.call("_pick_line", &"__自检__", pool3)) == "甲",
+		"台词：random_lines=false 时恒取第一条（抓图 / 复现用）")
+	# 真池子（your_turn 三条）走一遍 say()：屏幕上那句真的会变
+	hud.set("_bag", {})
+	hud.set("_last_pick", {})
+	hud.set("random_lines", true)
+	var said := {}
+	for i in 3:
+		hud.call("say", &"your_turn")
+		said[str(hud.get("_line_full"))] = true
+	_check(said.size() == 3, "台词：真台词表（your_turn）也轮着来")
 
 	_finish()
 

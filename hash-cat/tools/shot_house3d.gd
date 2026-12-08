@@ -13,9 +13,14 @@ extends SceneTree
 ## --when=refill   局内换弹之后：新牌散在中间、旧牌还在自己那一排（没被打回中间重摆）
 ## --when=overflow 道具格满了：多出来、马上就没的那几张摆在桌上（指上去会推近一点点）
 ## --when=entry  刚进屋、黑幕还在渐亮（看屏幕上有没有「醒了？」/「这一桌：经典 · 三局」那一段）
+## --when=over   **整场结束那一屏**：结算终端（标题 + 每局血量 / 实弹空包 / 谁挨多少 / 道具 / 用时）。
+##               配 --auto3d 自动打到终局；这一条会顺手把 `auto_restart` 关掉
+##               （不然它 0.6 秒就自己点掉「再来一场」），并**等正文逐行打完**才拍。
+##               一整场要跑好几分钟，把 --fast 加大（例如 --fast=12）。
 ## --from=boot   模拟"从开始页进来"（GameSession.mode_picked = true · 经典）—— --when=entry 要配它
 ## --fast=<n>    时间加速（默认 6）：实机抓图不用真等十几秒
 ## --auto3d      让 HouseGame 自己往下演（不点鼠标也能到装填 / 开炮）
+## --lines=first 台词恒取每个池子的第一条（**抓图建议加**：不然每次跑出来的字幕都不一样）
 ##
 ## ⚠️ 不要加 --headless：headless 是假渲染，抓出来是黑图。
 
@@ -69,10 +74,17 @@ func _run(node: Node) -> void:
 			(rig0 as Camera3D).make_current()
 			if rig0.has_method("goto_seat"):
 				rig0.call("goto_seat", 0.0)      ## 0 秒 = 立刻坐正，不拍运镜
+	# --when=over：整场要打到结算终端。**必须先把「自动点再来一场」关掉** ——
+	# 默认那一下只停 0.6 秒，等我们按快门的时候幕已经没了。
+	# （关的是 HouseGame 的 auto_restart：--auto3d 还在，它照旧自己打牌。）
+	if _when == "over":
+		node.set("auto_restart", false)
 	# 「刚进屋」那一拍本身只有 2.5 秒（eye_open）：跟着加速就抓不稳，固定 1×。
 	Engine.time_scale = 1.0 if _when == "entry" else maxf(_fast, 1.0)    # 抓图不用真等十几秒
 	var board := node.get_node_or_null("Scoreboard")
-	var ok := await _wait_until(func() -> bool: return _moment(node, board), 6000)
+	# 帧预算：一整场（over）要跑好几分钟，单独放宽；别的一拍都是几秒内的事。
+	var budget := 60000 if _when == "over" else 6000
+	var ok := await _wait_until(func() -> bool: return _moment(node, board), budget)
 	Engine.time_scale = 1.0
 	if not ok:
 		push_error("[shot] 等到 %s 都没出现" % _when)
@@ -177,6 +189,14 @@ func _moment(node: Node, board) -> bool:
 				return false             ## 已经开口了就不是"刚进屋"那一拍
 			var a := float(hud_e.call("blackout_alpha"))
 			return a > 0.15 and a < 0.9
+		## 整场结束那一屏 = 结算终端。**要等正文打完**：`show_terminal_result()` 是逐行打字，
+		## 刚摆出来那一刻屏上只有标题和第一行，拍早了等于拍了个空屏。
+		## 遮罩上的字 / 按钮全在，标题是「通关 / 判负 / 终局」（有报号时带 "#N ·"）。
+		"over":
+			var hud_o := node.get_node_or_null("Hud")
+			if hud_o == null or not bool(hud_o.call("overlay_visible")):
+				return false
+			return bool(hud_o.call("overlay_typing_done"))
 		## 猫被打死那一拍：猫那一格已经是 0、而镜头正停在计分机前面。
 		## 此刻能同时看到「受击之后数字跟着更新」和「我还站在板子前」——
 		## 这一拍以前根本不存在（数字是在炮口机位上偷偷改的）。

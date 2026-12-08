@@ -60,6 +60,14 @@ class_name HouseGame
 ## 重打同一局（被救回来）永远不重演；局内换弹匣永远不演（那条路走 _play_load）。
 @export var ammo_box_rounds := 1
 
+@export_group("结算幕（看 / 抓图）")
+## `--auto3d` 打完整场、结算终端摆出来之后，要不要**自动点一次「再来一场」**
+## （原来那 0.6 秒一下的主要用途是验证按钮那条路还通）。
+## 关掉 = 结算幕就一直挂着：想盯着看多久都行、自己点按钮；
+## `tools/shot_house3d.gd --when=over` 也是先把它关掉才拍得到完整正文。
+## 命令行 `--no-auto-restart` 同样能关（不用改场景、不用动这个变量）。
+@export var auto_restart := true
+
 var match_flow: MatchFlow = null
 ## 模式是不是已经在开始页（TerminalBoot）问过了。
 ## 是 → 进屋整个「醒来」演出跳过（`wants_wake()`）：不压黑、不提醒「这一桌：…」、不横摇。
@@ -143,6 +151,9 @@ func _ready() -> void:
 		_hud.targeting_canceled.connect(_on_target_canceled)
 		_hud.overlay_pressed.connect(_on_overlay_pressed)
 		_hud.contract_click.connect(_on_contract_click)      ## 合同期间的点击由 HUD 转发（GUI 一定收得到）
+		# 抓图 / 复现某一句：台词恒取每个池子的第一条（见 HouseHud._pick_line）。
+		if _has_arg("--lines=first"):
+			_hud.random_lines = false
 	if _cards != null:
 		if _cards.has_signal("card_placed"):
 			_cards.connect("card_placed", _on_card_placed)
@@ -434,6 +445,16 @@ func _want_ammo_box(replay: bool) -> bool:
 
 
 func _begin_round(replay := false) -> void:
+	# 这一整幕是**演出**，不是你的回合：从进场到牌摆完，点坦克一律不接。
+	# 以前这里没有任何门 —— 而 Battle 一建好就是 ACTION_SELECT / current = PLAYER
+	#（见 battle.gd:_begin_turn），于是「弹药盒 → 探身看计分板 → 装填灯排」这十几秒里
+	# 点坦克能直接把目标环点亮、在你拿到道具之前就开炮；更糟的是那一炮自己会走完
+	# _after_shot（可能再 _deal 一次 / 直接 _round_over），而 _begin_round 这个协程
+	# 还在 await 自己的演出，回来又 _deal() 一次 → 双发牌 / 幕次错位。
+	# 释放点是现成的：_after_placement() 把 _dealing 与 _busy 一起复位；
+	# 换局 _advance_round() / 结算按钮也会复位，不会把人焊在"忙"里。
+	_busy = true
+	_set_idle(false)          ## 环收掉 + 炮口归位 + 牌不可点（也顺手 set_tank_hint(false)）
 	# 被救回来的重打同一局不算新的一局（统计里只记一次）
 	if not replay and match_flow != null:
 		_stats.note_round(match_flow.hp_max())
@@ -1426,7 +1447,11 @@ func _end_overlay() -> void:
 	if _hud != null:
 		_hud.call("show_terminal_result", _stats_snapshot())
 		_awaiting_overlay = true
-	if _auto and _auto_restarts < 1:
+	if (_auto and not auto_restart) or _has_arg("--no-auto-restart"):
+		# 留着不点：结算幕挂在屏幕上等人看 / 等抓图（--when=over）。
+		# 这时候只有那颗「再来一场」吃点击（_awaiting_overlay 期间别的输入一概不接）。
+		print("[3d] 结算幕挂着不自动点（auto_restart=false / --no-auto-restart）")
+	elif _auto and _auto_restarts < 1:
 		_auto_restarts += 1
 		await _wait(0.6)
 		print("[3d] --auto3d：自动点一次「再来一场」（验证按钮那条路）")

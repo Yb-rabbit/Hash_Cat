@@ -408,13 +408,17 @@ const SAY_KEYS_ENDLESS := [
 	&"no_items",
 ]
 
-## 关掉 = 永远取池里第一条（测试 / 复现某句话时用）。
-@export var random_lines := false   ## 默认不随机：一台词一句，别循环
+## 关掉 = 永远取池里第一条（测试 / 复现某句话 / 抓图时用；命令行 `--lines=first`）。
+## 开着 = 洗牌袋轮转（见 _pick_line）。2026-12-05 曾被改成 false 求稳定，
+## 结果一台词永远只有第一句 —— 玩家原话「怎么现在都是默认第一条」。
+@export var random_lines := true
 
 var _say_keys: Array = SAY_KEYS_CLASSIC
 var _once_said := {}            ## key → true：这场已经说过了
 var _round_once := {}           ## key → true：这一局已经说过了（换局清空）
 var _cur_key: StringName = &""  ## 屏幕上这句是哪个 key
+var _bag := {}                  ## key → Array[int]：洗牌袋（这一轮还没说过的下标）
+var _last_pick := {}            ## key → 上一次抽到的下标（新袋子第一条要避开它）
 
 
 ## 切模式（house_game 在开局 / 换模式时调）。
@@ -422,20 +426,54 @@ func set_mode(endless: bool) -> void:
 	_say_keys = SAY_KEYS_ENDLESS if endless else SAY_KEYS_CLASSIC
 
 
-## 按台词表的键说一句。池里**随机抽一条**；不在放行名单 = 静默跳过。
+## 按台词表的键说一句。池里**抽一条**；不在放行名单 = 静默跳过。
 func say(key: StringName, args := []) -> void:
 	if not _say_keys.has(key) or not LINES.has(key):
 		return
 	var pool: Array = LINES[key]
 	if pool.is_empty():
 		return
-	var text := str(pool[0])
-	if random_lines and pool.size() > 1:
-		text = str(pool[randi() % pool.size()])
-	if not args.is_empty():
+	var text := _pick_line(key, pool)
+	# 只有带 % 占位符的句子才格式化：以后给池子加短句（没有占位符）不会炸。
+	if not args.is_empty() and text.contains("%"):
 		text = text % args
 	_cur_key = key
 	say_text(text)
+
+
+## 池里抽一条 —— **洗牌袋**，不是每次 randi()。
+##
+## 为什么不用「每次纯随机」：`your_turn` / `ai_aim` / `hit` / `blank` 都只有三条，
+## 纯随机会连着说同一句，听起来是「它卡住了」，不是「它在换着说」。
+## 洗牌袋：一轮把池子走完才重洗，且**新袋子的第一条避开刚说过的那条** ——
+## 既有随机感，又能保证「每条都听得到」。
+##
+## random_lines = false 或池子只有一条 → 恒取第一条（测试 / 抓图可复现）。
+func _pick_line(key: StringName, pool: Array) -> String:
+	if not random_lines or pool.size() <= 1:
+		return str(pool[0])
+	var bag: Array = _bag.get(key, [])
+	if bag.is_empty():
+		bag = []
+		for i in pool.size():
+			bag.append(i)
+		## Fisher-Yates（和 loader.gd 同一套写法，不引新随机源）
+		for i in range(bag.size() - 1, 0, -1):
+			var j := randi() % (i + 1)
+			var t = bag[i]
+			bag[i] = bag[j]
+			bag[j] = t
+		## 新袋子第一条不许是刚说过的那条（不然换袋那一刻就是一次重复）
+		var last: int = int(_last_pick.get(key, -1))
+		if bag.size() > 1 and int(bag[0]) == last:
+			var k := 1 + randi() % (bag.size() - 1)
+			var t2 = bag[0]
+			bag[0] = bag[k]
+			bag[k] = t2
+		_bag[key] = bag
+	var idx: int = int(bag.pop_front())
+	_last_pick[key] = idx
+	return str(pool[idx])
 
 
 ## 整场一次。
@@ -1019,6 +1057,18 @@ func hide_overlay() -> void:
 
 func overlay_visible() -> bool:
 	return _overlay_on
+
+
+## 结算正文**打完了**吗（逐行打字动画结束）。
+## 抓图 / 冒烟用：`show_terminal_result` 刚摆出来那一刻只有标题，
+## 拍早了等于拍了个空屏 —— 等这个变 true 再按快门。
+## `visible_characters = -1` 是「全部可见」（有别的路径会把遮罩正文整段铺开）；
+## 正常打完是 == text.length()。
+func overlay_typing_done() -> bool:
+	if _overlay_body == null:
+		return false
+	var shown := _overlay_body.visible_characters
+	return shown < 0 or shown >= _overlay_body.text.length()
 
 
 func _on_overlay_button() -> void:
