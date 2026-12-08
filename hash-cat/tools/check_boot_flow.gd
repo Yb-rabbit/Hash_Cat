@@ -1,19 +1,61 @@
 extends SceneTree
-## 一次性冒烟（不属于游戏逻辑）：开始页 → 教程 → 屋子，这条新链路真的接得上吗。
+## 一次性冒烟（不属于游戏逻辑）：开始页 → 教程（真的演完）→ 屋子，这条链路接得上吗。
 ##   & $env:GODOT_PATH --headless --path . --script res://tools/check_boot_flow.gd
-## 退出码 0 = 三段都通。
+## 退出码 0 = 全通。
+##
+## 重点两件事：
+##   ① 开始页点「开始游戏」第一次进的是教程（不是屋子）
+##   ② 教程结尾停在纯黑 → 屋子从黑里淡入（GameSession.from_tutorial 一次性标记，读完就清）
 
 const Settings = preload("res://scripts/settings.gd")
+const GameSession = preload("res://scripts/game_session.gd")
 const BOOT := "res://scenes/menu/TerminalBoot.tscn"
+## 结论同时写进这个文件：重定向到管道时 stdout 是带缓冲的，被中途杀掉就什么也看不到。
+const REPORT := "res://shots/flow_report.txt"
+
+var _lines: PackedStringArray = PackedStringArray()
 
 
 func _initialize() -> void:
+	_log("BEGIN check_boot_flow")
 	_run()
+	# 看门狗：任何一步卡住都不许让进程赖着（headless 冒烟最怕这个）
+	_watchdog()
+
+
+func _watchdog() -> void:
+	await create_timer(150.0).timeout
+	_log("看门狗：150s 还没结束，强制退出")
+	_report(false)
+	quit(2)
+
+
+## 既打印又立刻落盘（每步都写一次）：stdio 重定向是带缓冲的，进程被中途杀掉就什么都不剩。
+func _log(line: String) -> void:
+	_lines.append(line)
+	print(line)
+	var f := FileAccess.open(REPORT, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string("\n".join(_lines) + "\n")
+	f.close()
+
+
+func _report(ok: bool) -> void:
+	var f := FileAccess.open(REPORT, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string("\n".join(_lines) + "\n" + ("OK" if ok else "FAIL") + "\n")
+	f.close()
 
 
 func _run() -> void:
+	# ⚠️ 必须先 ensure_loaded 再改：ensure_loaded 会拿磁盘上的值覆盖静态变量
+	#（玩家已经看过教程时 tutorial_seen = true，先设 false 会被它冲掉 → 开始页直接进屋）。
+	Settings.ensure_loaded()
 	var seen_before := Settings.tutorial_seen
-	Settings.tutorial_seen = false            ## 假装第一次来
+	Settings.tutorial_seen = false            ## 假装第一次来（只动内存，不落盘）
+	_log("② 开始页之前：tutorial_seen 已置 false")
 
 	# ① 开始页：点「开始游戏」→ 应该先进教程
 	var boot = (load(BOOT) as PackedScene).instantiate()
@@ -21,27 +63,56 @@ func _run() -> void:
 	get_root().add_child(boot)
 	await process_frame
 	boot.start_game()
+	_log("① 已经点了开始游戏，等场景…")
 	var ok1 := await _wait_scene("TutorialShow", 12.0)
-	print("[flow] ① 开始页 → %s" % _scene_name())
+	_log("① 开始页 → %s" % _scene_name())
 
-	# ② 教程：跳过 → 应该进屋子
+	# ② 教程：加速演完（替玩家点按钮），看它自己切进屋
 	var page = current_scene
-	if page != null and page.has_method("skip"):
-		page.skip()
-	var ok2 := await _wait_scene("HOUSE3D", 60.0)
-	print("[flow] ② 教程 → %s" % _scene_name())
+	if page != null and page.has_method("is_picking"):
+		page.fast = true                 ## 所有等待只等一帧
+		page.type_speed = 600.0
+		page.persist_progress = false    ## 别把 tutorial_seen 写进玩家真实的 settings.cfg
+	else:
+		page = null
+		_log("② 教程页没拿到（current_scene = %s）" % _scene_name())
+	var guard := 0
+	while guard < 4000 and page != null and not page.is_done():
+		await process_frame
+		guard += 1
+		if page.is_picking() and page.choice_count() > 0:
+			page.click_choice(0)
+	_log("②a 教程演完=%s（点了 %d 帧）" % [str(page != null and page.is_done()), guard])
+	var ok2 := await _wait_scene("HOUSE3D", 90.0)
+	_log("② 教程（演完）→ %s" % _scene_name())
 
-	# ③ 屋子里：Game 在、Battle 有、模式是经典
+	# ③ 屋子：黑里睁眼 = 黑幕还压着（从 1.0 往 0 淡入 2.5s）
 	var house := current_scene
-	var game = house.get_node_or_null("Game") if house != null else null
-	var ok3 := game != null and game.get("match_flow") != null
-	print("[flow] ③ 屋子：Game=%s · 模式=%s" % [
+	var hud = null
+	var game = null
+	if house != null:
+		hud = house.get_node_or_null("Hud")
+		game = house.get_node_or_null("Game")
+	var alpha := -1.0
+	if hud != null and hud.has_method("blackout_alpha"):
+		alpha = float(hud.call("blackout_alpha"))
+	var ok3 := alpha > 0.25
+	_log("③ 进屋黑幕 = %.2f（>0.25 = 真的从纯黑淡入）" % alpha)
+
+	var ok4 := not GameSession.from_tutorial
+	_log("④ from_tutorial 已被屋子读掉 = %s" % str(ok4))
+
+	var flow = game.get("match_flow") if game != null else null
+	var ok5: bool = flow != null
+	_log("⑤ 屋子：Game=%s · 模式=%s" % [
 		str(game != null),
-		"经典" if ok3 and int(game.get("match_flow").rules.rounds) > 0 else "无尽/未知"])
+		"经典" if ok5 and int(flow.rules.rounds) > 0 else "无尽/未知"])
 
 	Settings.tutorial_seen = seen_before
-	print("[flow] %s" % ("三段全通" if (ok1 and ok2 and ok3) else "有断点"))
-	quit(0 if (ok1 and ok2 and ok3) else 1)
+	var all_ok := ok1 and ok2 and ok3 and ok4 and ok5
+	_log("结论：%s" % ("全通" if all_ok else "有断点"))
+	_report(all_ok)
+	quit(0 if all_ok else 1)
 
 
 func _scene_name() -> String:

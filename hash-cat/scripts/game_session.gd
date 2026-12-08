@@ -11,3 +11,7 @@ static var mode: int = RunRules.Kind.CLASSIC
 ## 纯装饰 + 记号：教程铭牌、3D 醒来那句「#N」、结算终端都用它，**不参与任何规则**。
 static var serial: int = 0
 
+## 刚看完开场教程（2D 轮盘仪）进来：教程那头停在纯黑，3D 这边要从黑里淡入「睁眼」。
+## 一次性标记：house_game 进门那一拍读到就清掉，之后「再来一场」不再走这条路。
+static var from_tutorial: bool = false
+

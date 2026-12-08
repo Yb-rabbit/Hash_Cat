@@ -1,14 +1,10 @@
 [gd_resource type="Theme" format=3 uid="uid://bnc262vktujoc"]
 
-; ASCII 走 SystemFont 等宽（Consolas…）保住终端手感；中文由 LXGW Neo XiHei（霞鹜新晰黑）
-; 通过 SF_mono 的 fallbacks 补上 —— 只有缺字才回退，等宽列宽不受影响；
-; allow_system_fallback 留作最后兜底，字体文件丢了也不至于出豆腐块。
 [ext_resource type="FontFile" uid="uid://di53pe5lrko24" path="res://assets/font/LXGWNEOXIHEI.TTF" id="1_cjk"]
 
 [sub_resource type="SystemFont" id="SF_mono"]
-font_names = PackedStringArray("Consolas", "Cascadia Mono", "Menlo", "DejaVu Sans Mono", "monospace")
-allow_system_fallback = true
 fallbacks = Array[Font]([ExtResource("1_cjk")])
+font_names = PackedStringArray("Consolas", "Cascadia Mono", "Menlo", "DejaVu Sans Mono", "monospace")
 
 [sub_resource type="StyleBoxEmpty" id="SB_empty"]
 

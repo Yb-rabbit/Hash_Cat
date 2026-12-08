@@ -10,10 +10,11 @@ config_version=5
 
 [application]
 
-config/name="恶猫转盘"
+config/name="HASH_哈希"
+config/description="miao"
 run/main_scene="res://scenes/menu/TerminalBoot.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
-config/icon="res://icon.svg"
+config/icon="uid://c3b8sosannkda"
 
 [audio]
 

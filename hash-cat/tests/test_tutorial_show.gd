@@ -7,10 +7,11 @@ extends SceneTree
 ##   ① 场景能加载、@export 引线都接上
 ##   ② BEATS 里每个 op 都在解释器白名单里（写错 op 会红，不会被静默跳过）
 ##   ③ 整段演出能在 headless 里跑完，**只发一次 finished**
-##   ④ 跑完的血账 = 你 1 / 猫 2（你只在最后那一发被做局掉 1 点）
+##   ④ 跑完的血账 = 你 1 / 猫 2（你只在最后那一发被做局掉 1 点）→ 那时你只剩一条命
 ##   ⑤ 报号拿到了 #N 并写进 GameSession.serial
 ##   ⑥ skip() 只发 skipped，不再发 finished
-##   ⑦ 收尾目标场景存在
+##   ⑦ 结尾的 dissolve：世界塌干净（world 0 / void 1），最后两句话打在黑底上而不是机箱里
+##   ⑧ 收尾目标场景存在
 
 const Settings = preload("res://scripts/settings.gd")
 const GameSession = preload("res://scripts/game_session.gd")
@@ -78,6 +79,8 @@ func _run() -> void:
 	_check(page.hp_player is HBoxContainer and page.hp_cat is HBoxContainer,
 		"两边血格接上了")
 	_check(page.flash is ColorRect, "闪屏接上了")
+	_check(page.void_bg is ColorRect, "黑底 void_bg 接上了")
+	_check(page.solo_text is RichTextLabel, "独白框 solo_text 接上了")
 	_check(page.machine != null and page.plate != null, "机箱 / 铭牌接上了")
 
 	# ---- ② BEATS 表合法 ----
@@ -89,7 +92,7 @@ func _run() -> void:
 			unknown.append(op)
 	_check(unknown.is_empty(), "BEATS 里的 op 全在白名单里（未知：%s）" % str(unknown))
 	_check(page.beats_size() >= 12, "BEATS 至少 12 拍（现在 %d）" % page.beats_size())
-	for need in ["say", "roll", "load", "peek", "fire", "aim", "round", "end"]:
+	for need in ["say", "roll", "load", "peek", "fire", "aim", "round", "dissolve", "end"]:
 		_check(ops.has(need), "BEATS 用到了 op：%s" % need)
 
 	# ---- ③④⑤ 整段跑完 ----
@@ -116,6 +119,23 @@ func _run() -> void:
 	_check(page.turn_now() == 1, "被做局那一发之后，回合已经换给猫（%d）" % page.turn_now())
 	_check(str(page.debug_state().get("round", "")) == "第 2 局",
 		"局号翻到第 2 局（round_lab 路径接对了：%s）" % str(page.debug_state().get("round", "")))
+
+	# ---- ⑦ 结尾：世界塌掉、只剩字 ----
+	var st: Dictionary = page.debug_state()
+	_check(page.is_solo(), "结尾走过了 dissolve（_solo = true）")
+	_check(page.last_life_flashed(), "只剩一条命的那一下演过（HpLast 闪红）")
+	_check(absf(float(st.get("world", 1.0))) <= 0.001,
+		"机箱塌干净了（world = %.2f / 期望 0）" % float(st.get("world", 1.0)))
+	_check(absf(float(st.get("void", 0.0)) - 1.0) <= 0.001,
+		"黑底压到底（void = %.2f / 期望 1）" % float(st.get("void", 0.0)))
+	var solo: String = str(st.get("solo", ""))
+	var panel: String = str(st.get("say", ""))
+	_check(solo.find("小猫咪") >= 0, "最后一句打在黑底上（solo = 「%s」）" % solo)
+	# 独白是逐句替换的（和机箱面板一个规矩），所以这里验"面板停在那一枪之前那句"
+	_check(panel.find("最后一条") >= 0, "机箱面板停在那一枪之前那句（say = 「%s」）" % panel)
+	_check(panel.find("小猫咪") < 0, "机箱面板里没有留下最后那句")
+	_check(not GameSession.from_tutorial,
+		"go_to_game 关着时不留 from_tutorial 标记（不污染别的入口）")
 
 	# ---- 布局：机箱撑满（1280×720 下留 48/40 的边）----
 	await process_frame

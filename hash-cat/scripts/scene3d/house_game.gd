@@ -32,6 +32,9 @@ class_name HouseGame
 @export var wake_pick := true
 ## 局末停多久再开下一局（秒）。台词自己已经停 ~2.6s，这里只补一个收尾。
 @export var round_pause := 1.2
+## 刚看完开场教程进来时，画面从纯黑淡入要多久（秒）—— 2D 那头停在纯黑，这里是"睁眼"。
+## 只在 GameSession.from_tutorial 为真时生效，其它入口（自检 / --auto3d / 再来一场）完全不受影响。
+@export var eye_open := 2.5
 ## 一局打完就停在那儿（截图 / 调试）。
 @export var stop_after_round := false
 
@@ -149,6 +152,10 @@ func _ready() -> void:
 		_hud.call("set_mode", match_flow.rules.rounds < 0)
 	_hide_model_garbage()
 	_spawn_cat()
+	# 刚看完开场教程：那头结尾停在纯黑，先把黑幕按满，别让这间屋子"啪"地亮起来。
+	# 真正的淡入在 _await_entry 开头（读完就把标记清掉，一次性）。
+	if GameSession.from_tutorial and _hud != null:
+		_hud.set_blackout(1.0, 0.0)
 	_await_entry()
 
 
@@ -212,6 +219,11 @@ func _hide_model_garbage() -> void:
 ## 等进门演完（门口桌上必须是空的，发牌一律在这之后）。
 func _await_entry() -> void:
 	var gen := _gen
+	# 刚看完教程：从纯黑里慢慢睁眼（黑接黑，不闪白）。标记一次性，读完就清。
+	if GameSession.from_tutorial:
+		GameSession.from_tutorial = false
+		if _hud != null:
+			_hud.set_blackout(0.0, eye_open)
 	if _entry_will_play():
 		# **先挂钩再开播**：--auto3d 的 play_intro() 是同步开跑的，接晚了就错过 intro_started。
 		if _entry.has_signal("intro_started") \

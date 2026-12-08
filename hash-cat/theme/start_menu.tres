@@ -1,9 +1,5 @@
 [gd_resource type="Theme" format=3 uid="uid://bgr4p6we2bnqn"]
 
-; 旧开始页 / 设置浮层主题（StartMenu / MainPage / ModePage / Pill / SettingsWindow）。
-; 本主题只管颜色和样式；中文和 cat_theme 一样走 LXGW Neo XiHei，
-; 这里显式写死，免得哪天工程默认主题换了这边跟着变。
-
 [ext_resource type="FontFile" uid="uid://di53pe5lrko24" path="res://assets/font/LXGWNEOXIHEI.TTF" id="1_cjk"]
 
 [sub_resource type="StyleBoxFlat" id="SB_focus"]

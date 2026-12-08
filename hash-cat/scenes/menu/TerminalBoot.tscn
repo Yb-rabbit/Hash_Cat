@@ -27,6 +27,8 @@ sfx_slider = NodePath("SettingsLayer/Center/Card/Body/SfxRow/SfxSlider")
 music_value = NodePath("SettingsLayer/Center/Card/Body/MusicRow/MusicValue")
 sfx_value = NodePath("SettingsLayer/Center/Card/Body/SfxRow/SfxValue")
 frame = NodePath("Center")
+type_speed = 20.0
+line_pause = 0.6
 game_scene = ExtResource("3_game")
 
 [node name="Background" type="ColorRect" parent="." unique_id=1559549032]
@@ -98,8 +100,10 @@ bbcode_enabled = true
 text = "[color=#3fb950]$[/color] mount /dev/hashcat
   [color=#8b949e]载入薄荷数据…[/color]        [color=#7ee787]OK[/color]
   [color=#8b949e]校准坦克角度…[/color]        [color=#7ee787]OK[/color]
-  [color=#8b949e]连接对面那只…[/color]        [color=#7ee787]OK[/color]
-[color=#f85149]READY[/color]  哈希 · 你赢不过我你信不信"
+  [color=#8b949e]连接对面那只…[/color]        [color=#7ee787]OK[/color]        
+  [color=#8b949e]噢那个那个你…[/color]        [color=#7ee787]OK[/color]
+  [color=#FFFF00]READY[/color]  哈希：你赢不过我你信不信 
+  [color=#f85149]WAITING...[/color]"
 fit_content = true
 scroll_active = false
 

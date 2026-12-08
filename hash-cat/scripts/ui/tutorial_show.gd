@@ -7,7 +7,8 @@ extends Control
 ##
 ## 结构：BEATS 表 + 一个很小的解释器（op 白名单见 OP 常量）。
 ## 想改文案/加拍：只动 BEATS；想改节奏：动 @export 参数。
-## 收尾是**被做局**：猫说「这条是空的」，玩家自己扣扳机 → 实弹 → 黑场 → 切 HOUSE3D。
+## 收尾是**被做局**：猫说「这条是空的」，玩家自己扣扳机 → 实弹 → **世界随那一枪塌掉** →
+## 黑底上只剩猫的两句话 → 切 HOUSE3D（那边从纯黑里淡入 2.5s，像睁眼）。
 ##
 ## 本文件不认识 Battle / MatchFlow / 道具 —— 就这一桌两发子弹，自己算。
 
@@ -46,6 +47,8 @@ const T_SELF := 1
 @export var hp_player: HBoxContainer
 @export var hp_cat: HBoxContainer
 @export var flash: ColorRect
+@export var void_bg: ColorRect            ## 黑底：dissolve 时红 → 黑，垫在独白文字下面
+@export var solo_text: RichTextLabel      ## 世界塌掉之后唯一还在的东西：台词
 
 # ---------------------------------------------------------------- 演出参数
 @export_group("演出参数")
@@ -85,6 +88,8 @@ const FALLBACK_PATHS := {
 	"hp_player": "Center/Machine/Body/Screen/ScreenBox/Seats/PSeat/PBox/PBar",
 	"hp_cat": "Center/Machine/Body/Screen/ScreenBox/Seats/CSeat/CBox/CBar",
 	"flash": "Flash",
+	"void_bg": "Void",
+	"solo_text": "Solo/SoloText",
 }
 
 # ---------------------------------------------------------------- 状态
@@ -100,6 +105,7 @@ var _gen := 0                    ## 代际号：skip / 重开时 +1，旧协程�
 var _picking := false            ## 正在等玩家点按钮（这时点空白不算推进）
 var _pick := -1
 var _typing := false
+var _type_lab: RichTextLabel = null   ## 正在打字的那个框（机箱面板 / 黑底独白）
 var _type_target := 0.0
 var _type_pos := 0.0
 var _holding := false
@@ -111,9 +117,16 @@ var _flash_a := 0.0
 var _flash_color := Color(1, 1, 1)
 var _leaving := false
 var _done := false
+## 世界塌掉之后：say 一律投到 solo_text（黑底独白），机箱不再出现。
+var _solo := false
+## 只剩一条命：那一格血变红并闪三下（见 _blink_last_hp / _refresh_hp）。
+var _last_life := false
+var _blink_left := 0.0
+var _blink_t := 0.0
+var _blink_on := true
 
 ## op 白名单：BEATS 里出现别的字就是写错了（测试会抓）。
-const OP := ["say", "roll", "load", "peek", "fire", "aim", "round", "end"]
+const OP := ["say", "roll", "load", "peek", "fire", "aim", "round", "dissolve", "end"]
 
 ## 演出脚本。改这里就是改教程；每一拍能用的 op 见 OP。
 ##   text = 正文；small = 背面那行小灰字
@@ -121,35 +134,37 @@ const OP := ["say", "roll", "load", "peek", "fire", "aim", "round", "end"]
 ##   fire.who / fire.target / fire.suit = 猫演示的那一枪
 ##   aim.only = "self"（只亮自己的环）/ "both"（两个环都亮）；aim.gun = 先点枪再点环
 const BEATS := [
-	{"op": "say", "text": "坐下。规矩我只说一遍。"},
+	{"op": "say", "text": "坐下，先选一个数，规矩我只说一遍"},
 	{"op": "roll"},
-	{"op": "say", "text": "两条薄荷。一条新鲜，一条过期。",
-		"small": "数量公开，顺序不告诉你。"},
+	{"op": "say", "text": "两条薄荷：一条新鲜，一条过期",
+		"small": "数量公开，顺序你猜"},
 	{"op": "load", "suit": [FRESH, EXPIRED], "lab": "本桌 2 发"},
 	{"op": "say", "text": "押一条。押中了，这条归你。"},
 	{"op": "peek"},
-	{"op": "say", "text": "看好。空的留给自己，实弹推给对方。"},
+	{"op": "say", "text": "看好。新鲜的留给自己，过期的推给对方。"},
 	{"op": "fire", "who": CAT, "target": CAT, "suit": FRESH},
 	{"op": "say", "text": "咔哒。空的 —— 还是我。",
-		"small": "空包打自己 = 白赚一回。"},
+		"small": "打自己为空 = 白赚一回。"},
 	{"op": "fire", "who": CAT, "target": CAT, "suit": EXPIRED},
-	{"op": "say", "text": "实弹打自己，掉一分，换人。",
+	{"op": "say", "text": "吃到过期的，掉一分，换人。",
 		"small": "打你，也一样。"},
 	{"op": "say", "text": "该你了。"},
 	{"op": "load", "suit": [FRESH, EXPIRED], "lab": "本桌 2 发"},
 	{"op": "aim", "only": "self"},
-	{"op": "say", "text": "对。空的就往自己身上打。"},
-	{"op": "say", "text": "剩下这条是实弹。打谁都是打。"},
+	{"op": "say", "text": "对。新鲜的就得这样大口大口撕咬……"},
+	{"op": "say", "text": "剩下这条是变味了。打谁都是打。"},
 	{"op": "aim", "only": "both"},
-	{"op": "say", "text": "打对面，不管空不空，回合都归我。"},
+	{"op": "say", "text": "打对面，不管什么味道，回合都归我。"},
 	{"op": "round", "index": 2, "hp": 2},
 	{"op": "say", "text": "够了。新的一局 —— 血也是新的。"},
 	{"op": "load", "suit": [EXPIRED, FRESH], "lab": "本桌 2 发"},
-	{"op": "say", "text": "最后一条，我告诉你：这条是空的。"},
+	# 撒谎这句：整句一个字一个字抖着打出来（机器不抖，只有字抖）。
+	{"op": "say", "text": "最后一条，我告诉你：这条是空的。", "shake": true},
 	{"op": "aim", "only": "self", "gun": true},
-	{"op": "say", "text": "我什么时候说过实话。",
-		"small": "这一发，算你的入会费。"},
-	{"op": "say", "text": "进去。桌上那张纸，签了才算数。"},
+	# 世界跟着这一枪塌掉：机箱淡出、红漫上来压成黑，之后台面上一个字都不留。
+	{"op": "dissolve"},
+	{"op": "say", "text": "我什么时候说过实话？", "small": "这一发，我记下了", "shake": true},
+	{"op": "say", "text": "我难道真的是一只很坏的小猫咪吗……"},
 	{"op": "end"},
 ]
 
@@ -178,14 +193,22 @@ func _process(delta: float) -> void:
 	# 打字机：自己走，不依赖 Tween，这样"点击立刻打完"永远能打断。
 	if _typing:
 		_type_pos += delta * maxf(type_speed, 0.0)
-		if say_text != null:
-			say_text.visible_characters = int(_type_pos)
+		if _type_lab != null:
+			_type_lab.visible_characters = int(_type_pos)
 		if _type_pos >= _type_target:
 			_finish_typing()
 	if _holding:
 		_hold_left -= delta
 		if _hold_left <= 0.0:
 			_holding = false
+	# 最后一条命：那一格红 / 琥珀交替闪（0.12s 一次）
+	if _blink_left > 0.0:
+		_blink_left = maxf(0.0, _blink_left - delta)
+		_blink_t += delta
+		if _blink_t >= 0.12 or _blink_left <= 0.0:
+			_blink_t = 0.0
+			_blink_on = not _blink_on if _blink_left > 0.0 else true
+			_refresh_hp()
 	# 抖屏 / 闪屏：都是指数衰减
 	# 注意：machine 的位置是 MarginContainer 排出来的，只能"基准 + 偏移"，不能自己归零。
 	if _shake > 0.0:
@@ -251,16 +274,19 @@ func _say_text(bb: String) -> void:
 	say_text.text = bb
 
 
-func _type(bb: String) -> void:
-	_say_text(bb)
-	if say_text == null:
+## 打字机。lab = 打到哪个框（null = 机箱面板里那个；世界塌掉之后走 solo_text）。
+func _type(bb: String, lab: RichTextLabel = null) -> void:
+	var target: RichTextLabel = lab if lab != null else say_text
+	if target == null:
 		return
+	target.text = bb
+	_type_lab = target
 	if fast or type_speed <= 0.0:
-		say_text.visible_characters = -1
+		target.visible_characters = -1
 		return
-	_type_target = float(say_text.get_parsed_text().length())
+	_type_target = float(target.get_parsed_text().length())
 	_type_pos = 0.0
-	say_text.visible_characters = 0
+	target.visible_characters = 0
 	_typing = true
 	# 等它打完（_process 里推进；点击会提前 finish）
 	var gen := _gen
@@ -270,8 +296,8 @@ func _type(bb: String) -> void:
 
 func _finish_typing() -> void:
 	_typing = false
-	if say_text != null:
-		say_text.visible_characters = -1
+	if _type_lab != null:
+		_type_lab.visible_characters = -1
 
 
 func _hold(sec: float) -> void:
@@ -328,13 +354,15 @@ func _run(list: Array, gen: int) -> void:
 			"fire": await _op_fire(beat, gen)
 			"aim": await _op_aim(beat, gen)
 			"round": await _op_round(beat, gen)
+			"dissolve": await _op_dissolve(gen)
 			"end": await _op_end(gen)
 
 
 # ---------------------------------------------------------------- 各种 op
 
 func _op_say(beat: Dictionary, gen: int) -> void:
-	await _say_line(str(beat.get("text", "")), str(beat.get("small", "")))
+	await _say_line(str(beat.get("text", "")), str(beat.get("small", "")),
+		bool(beat.get("shake", false)))
 	if gen != _gen:
 		return
 
@@ -366,7 +394,7 @@ func _op_roll(gen: int) -> void:
 	if serial_label != null:
 		serial_label.text = "#%d" % n
 	_clear_choices()
-	await _say_line("#%d。校验通过。" % n)
+	await _say_line("#%d 校验通过。" % n)
 
 
 func _op_load(beat: Dictionary, gen: int) -> void:
@@ -418,16 +446,16 @@ func _op_aim(beat: Dictionary, gen: int) -> void:
 	var only := str(beat.get("only", "both"))
 	if bool(beat.get("gun", false)):
 		_clear_choices()
-		var gun := _make_chip("扣下扳机", Vector2(200, 58))
+		var gun := _make_chip("摸摸把手", Vector2(200, 58))
 		gun.pressed.connect(_pick_value.bind(1))
 		await _wait_pick(gen)
 		if gen != _gen:
 			return
 	_clear_choices()
-	var self_btn := _make_chip("打自己", Vector2(150, 62))
+	var self_btn := _make_chip("给自己", Vector2(150, 62))
 	self_btn.pressed.connect(_pick_value.bind(T_SELF))
 	if only == "both":
-		var foe_btn := _make_chip("打对面", Vector2(150, 62))
+		var foe_btn := _make_chip("给对面", Vector2(150, 62))
 		foe_btn.pressed.connect(_pick_value.bind(T_ENEMY))
 	var tgt: int = await _wait_pick(gen)
 	if gen != _gen:
@@ -450,8 +478,42 @@ func _op_round(beat: Dictionary, gen: int) -> void:
 	if ammo_lab != null:
 		ammo_lab.text = "—"
 	_show_round(idx)
+	_last_life = false                ## 新的一局：血条重新算，"最后一条命"是上一局的事
+	_blink_left = 0.0
+	_blink_on = true
 	_refresh_hp()
 	_set_seat(PLAYER)
+	await _hold(0.45)
+	if gen != _gen:
+		return
+
+
+## 世界跟着玩家那一枪塌掉：机箱整体淡出，红色从血里漫上来再压成纯黑。
+## 之后 say 一律投到 solo_text（黑底独白），台面上一个字都不留 —— 只有猫还在说话。
+## 逐帧手写补间（和本文件其它地方一致，不用 Tween）；fast 模式一帧到底。
+func _op_dissolve(gen: int) -> void:
+	_solo = true
+	_flash(Color(1, 0.25, 0.15), 0.55)          ## 那一枪的红：最上层盖一下，0.2s 内退掉
+	var red := Color(0.62, 0.09, 0.05)
+	var black := Color(0.02, 0.016, 0.012)
+	var dur := 0.7
+	var t := 0.0
+	while gen == _gen and is_inside_tree():
+		var k := 1.0 if fast else clampf(t / dur, 0.0, 1.0)
+		if machine != null:
+			machine.modulate.a = 1.0 - k
+		if void_bg != null:
+			void_bg.modulate.a = k
+			void_bg.color = red.lerp(black, k * k)      ## 先血色，后塌成黑
+		if fast or k >= 1.0:
+			break
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	if machine != null:
+		machine.modulate.a = 0.0
+	if void_bg != null:
+		void_bg.modulate.a = 1.0
+		void_bg.color = black
 	await _hold(0.45)
 	if gen != _gen:
 		return
@@ -463,20 +525,39 @@ func _op_end(gen: int) -> void:
 	_leaving = true
 	_gen += 1                 ## 让还在跑的协程闭嘴
 	_done = true
-	# 收尾：抖屏 / 闪屏 / 位移都归零，别把"正在抖"的样子带进下一个场景
+	# 收尾：抖屏 / 位移归零，别把"正在抖"的样子带进下一个场景
 	_shake = 0.0
-	_flash_a = 0.0
 	if machine != null and _shaking:
 		_shaking = false
 		machine.position = _shake_base
-	if flash != null:
-		flash.color = Color(_flash_color.r, _flash_color.g, _flash_color.b, 0.0)
 	_clear_choices()
 	if persist_progress:
 		Settings.mark_tutorial_seen()
 	finished.emit()
-	await _hold(0.4)
+	if _solo:
+		# 黑底上最后一句自己退场：退完是纯黑，3D 从那片黑里淡入（黑接黑，不闪白）。
+		await _fade_solo_out()
+	else:
+		# 老收尾（没走 dissolve 的兜底路径）：闪屏归零，留 0.4s 再切。
+		_flash_a = 0.0
+		if flash != null:
+			flash.color = Color(_flash_color.r, _flash_color.g, _flash_color.b, 0.0)
+		await _hold(0.4)
 	_goto_game()
+
+
+## 黑底上最后一句自己退场（0.6s）—— 结尾停在纯黑，交给 3D 的"睁眼"。
+func _fade_solo_out() -> void:
+	var dur := 0.0 if fast else 0.6
+	var t := 0.0
+	while t < dur and is_inside_tree():
+		await get_tree().process_frame
+		t += get_process_delta_time()
+		if solo_text != null:
+			solo_text.modulate.a = clampf(1.0 - t / dur, 0.0, 1.0)
+	if solo_text != null:
+		solo_text.modulate.a = 0.0
+	await _hold(0.25)
 
 
 # ---------------------------------------------------------------- 开这一枪
@@ -500,6 +581,8 @@ func _resolve_shot(who: int, target: int, suit: int, gen: int) -> void:
 		_hp[victim] = maxi(0, int(_hp[victim]) - Rules.DAMAGE)
 		_flash(Color(1, 0.25, 0.15), 0.8)
 		_shake = 1.0
+		if victim == PLAYER and int(_hp[victim]) <= 1:
+			_blink_last_hp()      ## 只剩一条命：演给人看，别让"1"变成一个没人注意的数字
 	else:
 		_flash(Color(1, 0.95, 0.85), 0.22)
 	_spend_dot(suit)
@@ -514,13 +597,21 @@ func _resolve_shot(who: int, target: int, suit: int, gen: int) -> void:
 
 # ---------------------------------------------------------------- 台词 / 按钮
 
-func _say_line(text: String, small := "") -> void:
+## 一句台词。shake = 逐字形抖着打出来（RichTextLabel 的 [shake]，和打字机兼容）。
+## 世界塌掉之后（_solo）自动改投 solo_text —— BEATS 里不用逐条写 solo。
+func _say_line(text: String, small := "", shake := false) -> void:
 	var body := text
 	if not small.is_empty():
 		if not body.is_empty():
 			body += "\n"
 		body += "[color=#8a744e]%s[/color]" % small
-	await _type(body)
+	if shake:
+		body = "[shake rate=14.0 level=7.0]%s[/shake]" % body
+	if _solo:
+		## 黑底独白：居中（机箱里是左对齐，黑底上居中才像"飘在黑里的声音"）
+		await _type("[center]%s[/center]" % body, solo_text)
+	else:
+		await _type(body)
 	await _hold(line_hold)
 
 
@@ -603,10 +694,24 @@ func _build_hp() -> void:
 
 func _refresh_hp() -> void:
 	for pair in [["p", PLAYER], ["c", CAT]]:
+		var side := int(pair[1])
 		var cells: Array = _hp_cells.get(str(pair[0]), [])
-		var hp: int = int(_hp[int(pair[1])])
+		var hp: int = int(_hp[side])
 		for i in cells.size():
-			(cells[i] as Panel).theme_type_variation = &"Hp" if i < hp else &"HpOff"
+			var v: StringName = &"Hp" if i < hp else &"HpOff"
+			# 你只剩一条命：那一格是红的（闪烁期间红 / 琥珀交替，闪完就一直是红）
+			if i < hp and side == PLAYER and _last_life and i == hp - 1:
+				v = &"HpLast" if (_blink_left <= 0.0 or _blink_on) else &"Hp"
+			(cells[i] as Panel).theme_type_variation = v
+
+
+## 最后一条命：那一格变红并闪三下（0.7s）。计时在 _process 里走，这里只起个头。
+func _blink_last_hp() -> void:
+	_last_life = true
+	_blink_left = 0.7
+	_blink_t = 0.0
+	_blink_on = true
+	_refresh_hp()
 
 
 func _build_dots(n: int) -> void:
@@ -668,6 +773,9 @@ func skip() -> void:
 func _goto_game() -> void:
 	if not go_to_game:
 		return
+	if _solo:
+		## 这头停在纯黑：让 3D 从黑里淡入（GameSession 一个一次性标记，见 house_game._await_entry）
+		GameSession.from_tutorial = true
 	var scene: PackedScene = game_scene
 	if scene == null:
 		scene = load(FALLBACK_SCENE) as PackedScene
@@ -717,6 +825,16 @@ func is_picking() -> bool:
 	return _picking
 
 
+## 世界已经塌掉了（之后的台词都打在黑底上）。
+func is_solo() -> bool:
+	return _solo
+
+
+## 玩家只剩一条命的那一下演过没有（HpLast 闪红）。
+func last_life_flashed() -> bool:
+	return _last_life
+
+
 ## 当前那一组按钮有几个（测试用来判断"现在在等玩家点什么"）。
 func choice_count() -> int:
 	return choices.get_child_count() if choices != null else 0
@@ -743,7 +861,8 @@ func debug_state() -> Dictionary:
 		"index": _ci,
 		"round": round_lab.text if round_lab != null else "",
 		"say": say_text.get_parsed_text() if say_text != null else "",
+		"solo": solo_text.get_parsed_text() if solo_text != null else "",
+		"void": void_bg.modulate.a if void_bg != null else 0.0,       ## 黑底不透明度（1 = 世界没了）
+		"world": machine.modulate.a if machine != null else 1.0,      ## 机箱不透明度（0 = 塌干净了）
+		"last_life": _last_life,
 	}
-
-
-
