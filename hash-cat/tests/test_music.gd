@@ -98,6 +98,41 @@ func _run() -> void:
 		await create_timer(Music.DUCK_OUT + 0.2).timeout
 		_check(not Music.is_ducked(), "unduck() 之后回满（%.1f dB）" % Music.duck_db_now())
 
+		# ---- 分区压低：focus（专注）+ hurt（受伤）同时存在时取最深 ----
+		# 这一组守的是分层 duck 的**契约**：收一层不能把另一层一起放开。
+		# 没有它，「开炮过程中挨了一发实弹」会让黑幕结束后音乐直接回满 ——
+		# 也就是开炮剩下那半段（最该专注的地方）反而没有压低。
+		Music.duck_layer(&"focus", Music.FOCUS_DB, 0.05)
+		await create_timer(0.3).timeout
+		_check(absf(Music.duck_db_now() - Music.FOCUS_DB) < 0.6,
+			"duck_layer(focus) 压到 %.1f dB（目标 %.1f）" % [Music.duck_db_now(), Music.FOCUS_DB])
+
+		Music.duck()
+		await create_timer(Music.DUCK_IN + 0.2).timeout
+		_check(Music.duck_db_now() < Music.FOCUS_DB - 2.0,
+			"两层叠加取最深：%.1f dB（focus %.1f / hurt %.1f）" % [
+				Music.duck_db_now(), Music.FOCUS_DB, Music.DUCK_DB])
+
+		Music.unduck()
+		await create_timer(Music.DUCK_OUT + 0.2).timeout
+		_check(absf(Music.duck_db_now() - Music.FOCUS_DB) < 0.6,
+			"只收 hurt 层 → 回到 focus 那一档（%.1f dB，**不是 0**）" % Music.duck_db_now())
+
+		Music.unduck_layer(&"focus", 0.0, 0.1)
+		await create_timer(0.4).timeout
+		_check(not Music.is_ducked(),
+			"focus 也收掉 → 回满（%.1f dB）" % Music.duck_db_now())
+
+		# ---- clear_duck：换局兜底 ----
+		# 上一局被代际号掐断的演出不会做声音收尾，这里必须能一键清干净。
+		Music.duck_layer(&"focus", Music.FOCUS_DB_FOE, 0.05)
+		Music.duck()
+		await create_timer(Music.DUCK_IN + 0.2).timeout
+		Music.clear_duck()
+		await create_timer(Music.FOCUS_OUT + 0.2).timeout
+		_check(not Music.is_ducked(),
+			"clear_duck() 清掉所有层（%.1f dB）" % Music.duck_db_now())
+
 		# ---- stop ----
 		Music.stop(0.0)
 		_check(Music.current() == &"", "stop() 之后 current() 为空")

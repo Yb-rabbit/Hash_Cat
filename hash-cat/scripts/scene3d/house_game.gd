@@ -535,6 +535,11 @@ func _begin_round(replay := false) -> void:
 	# 释放点是现成的：_after_placement() 把 _dealing 与 _busy 一起复位；
 	# 换局 _advance_round() / 结算按钮也会复位，不会把人焊在"忙"里。
 	_busy = true
+	# 换局兜底：上一局的演出可能被代际号掐断（`if gen != _gen: return` 那些出口
+	# 一律不做声音收尾），留下的压低层会跟着新一局跑 —— 一次换局就能让主曲闷一整局。
+	# 顺带修掉 _await_entry 的老账：house_intro 缺席时它压 -12dB 兜底，压完没人收，
+	# 现在每局开场都会清干净（有 house_intro 时这行是空操作）。
+	Music.clear_duck()
 	_set_idle(false)          ## 环收掉 + 炮口归位 + 牌不可点（也顺手 set_tank_hint(false)）
 	# 被救回来的重打同一局不算新的一局（统计里只记一次）
 	if not replay and match_flow != null:
@@ -1222,6 +1227,11 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	# 从这一刻到这一整拍演完，牌都不许再点 —— 以前只有口香糖那几支会置 _busy，
 	# 于是「牌正在冲大 / 镜头已经在路上」的那一秒里还能再点一张。
 	_busy = true
+	# ★ 专注压低：用道具这一整段把 BGM 让开 5dB（「轮到我了」）。
+	#   收尾在下面的两处真出口（换弹转发牌 / 这一拍末尾）；中途那些
+	#   `if gen != _gen: return` 全是换局，交给 _begin_round 的 clear_duck() 收 ——
+	#   逐点补 unduck 迟早漏一个。
+	Music.duck_layer(&"focus", Music.FOCUS_DB, Music.FOCUS_IN)
 	# 把**点的那一格**传下去：同 id 多张时，规则层 erase() 删数组第一个、视觉层按计数
 	# 抵到最右那张 —— 不传 slot 就是「点左边、右边消失」（见 _sync_diff 第 0 步）。
 	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], _consume_layout(id), slot)
@@ -1315,8 +1325,11 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	# 但这一支以前**根本没人接** —— 灯排和手牌全停在旧弹匣上（猫那边是接了的）。
 	# 走同一条路：先演装填，再把两侧的新道具投影上来，然后自己接下一幕。
 	if bool(res.get("reloaded", false)):
+		# 换弹 = 用牌这一拍已经演完了，压低到此为止（后面是装填，不是「用道具」）。
+		Music.unduck_layer(&"focus", 0.0, Music.FOCUS_OUT)
 		_deal_refill()          ## 起协程、不 await：_busy 一直是 true，直到 _after_placement
 		return
+	Music.unduck_layer(&"focus", 0.0, Music.FOCUS_OUT)
 	_busy = false
 	if b.state == Rules.State.ROUND_OVER:
 		_round_over()
@@ -1413,6 +1426,10 @@ func _ai_turn() -> void:
 					await beat.finished
 			var used := b.use_item(item_id)
 			if bool(used.get("ok", true)):
+				# ★ 专注压低：猫用道具这一整段让开 3dB（比玩家浅一档 —— 它没有镜头推进，
+				#   压深了只会像音乐无故变小）。收尾在下面 break / continue 前；
+				#   中途 `if gen != _gen: return` 是换局，交给 _begin_round 的 clear_duck()。
+				Music.duck_layer(&"focus", Music.FOCUS_DB_FOE, Music.FOCUS_IN)
 				# 猫用掉一张：走和玩家**同一条路**（收走那一张 + 使用态动画），
 				# 不再 set_hand 全量重建（那样会闪、会双份、还没有 used 过渡）。
 				if _cards != null:
@@ -1462,7 +1479,9 @@ func _ai_turn() -> void:
 					# 以前只同步猫那侧 → 你的新牌要等下次点牌才凭空长出来。
 					_sync_hands(false)
 				if b.state == Rules.State.ROUND_OVER:
+					Music.unduck_layer(&"focus", 0.0, Music.FOCUS_OUT)
 					break
+				Music.unduck_layer(&"focus", 0.0, Music.FOCUS_OUT)
 				continue
 			# 用不出来就往下当它选择开枪（别在循环里卡死）
 		var res := await _shoot(Rules.AI, int(d.get("target", Rules.Target.ENEMY)), gen)

@@ -93,7 +93,6 @@ body_text = "一、免责声明
 左侧有计分板，确保你不被清零。右侧的坦克是你唯一的反制手段……
 留意红色。对面那家伙管它叫过期薄荷，想办法让对面吃个饱吧。额啊——
 温馨提醒：	珍爱生命，远离赌博。"
-sign_text = "我已知晓"
 
 [node name="Lights" type="Node3D" parent="." unique_id=1845236608]
 
@@ -231,6 +230,7 @@ outline_size = 18
 [node name="Turret" type="Node3D" parent="." unique_id=963947921]
 script = ExtResource("5_tur")
 body_scale = 1.3
+recoil = 0.06
 
 [node name="MuzzleFlash" type="OmniLight3D" parent="." unique_id=74508881]
 visible = false

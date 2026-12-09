@@ -1518,6 +1518,16 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 		on_aim := Callable(), on_reveal := Callable(), stay_at_board := false,
 		revivable := true) -> void:
 	step_started.emit(&"fire")
+	# ★ 专注压低：从「炮塔开始转」到「镜头坐回来」这一段把 BGM 让开。
+	#   自己在打 = -5（FOCUS_DB）；猫在打 = -3（FOCUS_DB_FOE）—— 它没有自己的
+	#   镜头推进，压到 -5 只会像音乐无故变小。
+	#   **和下面揭晓那一拍的 `Music.duck()`（-9，hurt 层）是两层**：
+	#   你挨实弹时取更深的 -9；黑幕末尾只收 hurt 层 → 回到 -5 继续压到这一枪演完，
+	#   而不是直接回满（单层 duck 做不到这件事，见 music.gd:_layers）。
+	#   收尾在函数最后一行附近，和 step_finished 成对。
+	Music.duck_layer(&"focus",
+		Music.FOCUS_DB if actor == Rules.PLAYER else Music.FOCUS_DB_FOE,
+		Music.FOCUS_IN)
 	var live := suit == Rules.Suit.EXPIRED
 	var aimed_at_me := victim == Rules.PLAYER and actor != Rules.PLAYER
 	var lamp := -1
@@ -1614,6 +1624,9 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 		# 声音挂在**这条支路**而不是 cat_actor.hiss() 里 —— 「开局爬起来重整旗鼓」
 		# 那一处也走 hiss()，但那时镜头在计分板上、紧接着是装填的 8 颗 load_pip。
 		Sfx.play(&"receive_foe", 0.0, 1.0)
+	# 这一枪演完（镜头已经坐回来 / 或者停在计分机上），专注压低收回。
+	# 放在 step_finished 之前：下面是「这一拍结束」的信号，声音该跟着这一拍一起走。
+	Music.unduck_layer(&"focus", 0.0, Music.FOCUS_OUT)
 	step_finished.emit(&"fire")
 
 

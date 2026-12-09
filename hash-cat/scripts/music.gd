@@ -36,6 +36,19 @@ const DUCK_DB := -9.0
 const DUCK_IN := 0.25
 ## 拉回来用多久（秒）。
 const DUCK_OUT := 0.9
+
+## 「专注」：**自己**动手（用道具 / 开炮）时把 BGM 让开多少 dB。
+## 比受伤那档（-9）浅一半 —— 听感是「注意力收拢」，不能被读成「出事了」。
+const FOCUS_DB := -5.0
+## 「专注」：**猫**动手时让开多少。
+## 比玩家浅一档：它的动作没有镜头推进（多数是原地灯排故障 / 低头嚼），
+## 压到 -5 只会像「音乐无故变小」，-3 才刚好是「让开一点、你看着」。
+const FOCUS_DB_FOE := -3.0
+## 让开用多久（秒）：跟手。慢了就不像专注，像换曲。
+const FOCUS_IN := 0.15
+## 收回来用多久（秒）：比 DUCK_OUT（0.9）干脆一点。
+const FOCUS_OUT := 0.5
+
 ## 淡出到这个电平就当作「没声了」，直接 stop（dB）。−60dB 人耳已经听不见。
 const SILENT_DB := -60.0
 ## 引擎允许的最低音量（再低会 clamp 报错）。
@@ -52,7 +65,14 @@ var _idx := 0
 ## 当前曲名。**幂等的关键**：同名还在响就什么都不做（跨场景 / 每回合调用都安全）。
 var _cur := &""
 ## duck 叠加上去的偏移（0 = 不压）。和 `_fade_db` 相加后送到播放器。
+## **它不是一个独立的数，而是各层里最深的那一个**（见 _duck_target）——
+## 分区压低的机制全靠这一条：层只是「要求」，实际值只有一份。
 var _duck_db := 0.0
+## 分区压低：层名 → 这一层此刻要压多少 dB。
+## 为什么要分层而不是一个数：「开炮过程」（-5）和「挨实弹」（-9）会同时存在。
+## 单层的话，受伤那层收回时会把开炮那层一起放开 —— 表现就是
+## 「挨了一下之后，剩下半段开炮演出音乐是满的」，也就是最该专注的地方反而没了。
+var _layers := {}
 var _fade_tween: Tween
 var _duck_tween: Tween
 var _cache := {}          ## 名字 → AudioStream（**只存查到的**，查不到不写；见 _stream）
@@ -118,16 +138,42 @@ static func stop(fade := FADE) -> void:
 ##   db     = 压低多少（负数；默认 DUCK_DB）
 ##   hold_s > 0 → **保持这么久后自己拉回**（不用外面再调 unduck）
 ##   hold_s = 0 → 一直压着，等外面的 unduck()
+##
+## 这一条固定在 `&"hurt"` 层上 —— 和「专注」那层（duck_layer）互不干扰。
 static func duck(db := DUCK_DB, hold_s := 0.0) -> void:
 	var m := _ensure()
 	if m != null:
-		m._duck(db, hold_s)
+		m._duck_layer(&"hurt", db, DUCK_IN, hold_s)
 
 ## 拉回原音量。delay > 0 = 等这么久再开始拉（给「跟着某个音效收尾」用）。
+## 只收 `&"hurt"` 这一层：别的层（专注）还在压的话，音乐回到那一档、不是回满。
 static func unduck(delay := 0.0) -> void:
 	var m := _ensure()
 	if m != null:
-		m._unduck(delay)
+		m._unduck_layer(&"hurt", delay, DUCK_OUT)
+
+## 压一层（层名 = 谁在压）。同一层重复调用 = 改这一层的目标值，不会叠成两倍。
+##
+## 多层同时存在时取**最深**的那个 —— 所以「开炮过程中又挨了一发实弹」会先到 -9，
+## 受伤那层收回后回到专注那一档（-5），而不是直接回满。
+static func duck_layer(key: StringName, db: float, fade := DUCK_IN) -> void:
+	var m := _ensure()
+	if m != null:
+		m._duck_layer(key, db, fade)
+
+## 收一层。别的层还在压就只回到那一层（这就是分层和单层的区别）。
+static func unduck_layer(key: StringName, delay := 0.0, fade := DUCK_OUT) -> void:
+	var m := _ensure()
+	if m != null:
+		m._unduck_layer(key, delay, fade)
+
+## 一键收回所有层（换局 / 停曲）。
+## 上一局被代际号掐断的演出（`if gen != _gen: return`）不会留下残余压低 ——
+## 没有它，一次换局就能让整首主曲闷在 -5。
+static func clear_duck() -> void:
+	var m := _ensure()
+	if m != null:
+		m._clear_duck()
 
 ## 这个名字在工程里存不存在（第 8 首那种「有就用、没有就降级」的分支靠它）。
 static func has(name: StringName) -> bool:
@@ -181,6 +227,7 @@ static func teardown() -> void:
 	_inst._players.clear()
 	_inst._fade_db.clear()
 	_inst._cache.clear()
+	_inst._layers.clear()
 	_inst.free()
 	_inst = null
 
@@ -275,6 +322,9 @@ func _stop(fade: float) -> void:
 	_stopped_at = _now()
 	_cur = &""
 	_pending = &""          ## 还没补播的请求也一并取消（"停"比"等一下要放的那首"优先）
+	# 停曲 = 压低没有意义了。层必须清干净：结算前停 1 秒再接下一首，
+	# 要是把上一局那档 -5 带过去，结算曲一上来就是闷的（而且再没人会去收它）。
+	_clear_duck()
 	if _fade_tween != null and _fade_tween.is_valid():
 		_fade_tween.kill()
 		_fade_tween = null
@@ -311,22 +361,57 @@ func _kill_all() -> void:
 			p.stream = null
 	_apply_volumes()
 
-func _duck(db: float, hold_s: float) -> void:
-	if _duck_tween != null and _duck_tween.is_valid():
-		_duck_tween.kill()
-	_duck_tween = create_tween()
-	_duck_tween.tween_method(_set_duck, _duck_db, db, DUCK_IN)
-	if hold_s > 0.0:
-		_duck_tween.tween_interval(hold_s)
-		_duck_tween.tween_method(_set_duck, db, 0.0, DUCK_OUT)
+## 压一层。`hold_s > 0` → 保持这么久后**只收这一层**（不用外面再调 unduck_layer）。
+func _duck_layer(key: StringName, db: float, fade: float, hold_s := 0.0) -> void:
+	_layers[key] = db
+	_retarget_duck(fade)
+	if hold_s > 0.0 and is_inside_tree():
+		# 到期只收「还是这个值」的那一层：期间外面又 duck_layer 改了它，
+		# 说明那是一次新的压低，旧的计时器不准把新的收掉。
+		var held: float = db
+		get_tree().create_timer(hold_s).timeout.connect(func() -> void:
+			if _layers.has(key) and is_equal_approx(float(_layers[key]), held):
+				_unduck_layer(key, 0.0, DUCK_OUT))
 
-func _unduck(delay: float) -> void:
+## 收一层。别的层还在 → 只回到那一层（这是分层和单层的全部区别）。
+func _unduck_layer(key: StringName, delay: float, fade: float) -> void:
+	_layers.erase(key)
+	_retarget_duck(fade, delay)
+
+## 所有层一起收回（换局 / 停曲）。
+func _clear_duck() -> void:
+	if _layers.is_empty() and is_zero_approx(_duck_db):
+		return
+	_layers.clear()
+	_retarget_duck(FOCUS_OUT)
+
+## 此刻该压到多少：所有层里**最深**的那一个（没有层 = 0 = 不压）。
+func _duck_target() -> float:
+	var t := 0.0
+	for v in _layers.values():
+		t = minf(t, float(v))
+	return t
+
+## 把实际压低值重新指向 `_duck_target()`。
+##   fade  = 走多少秒（0 会立刻到位）
+##   delay > 0 = 等这么久再走；**那时会重算一次目标** —— 等待期间层可能又变了，
+##               拿一个过时的目标去拉，就会拉到错误的一档（原来的单层实现没这个问题，
+##               分层之后必须重算）。
+func _retarget_duck(fade: float, delay := 0.0) -> void:
 	if _duck_tween != null and _duck_tween.is_valid():
 		_duck_tween.kill()
-	_duck_tween = create_tween()
+		_duck_tween = null
 	if delay > 0.0:
-		_duck_tween.tween_interval(delay)
-	_duck_tween.tween_method(_set_duck, _duck_db, 0.0, DUCK_OUT)
+		if not is_inside_tree():
+			return
+		get_tree().create_timer(delay).timeout.connect(func() -> void:
+			_retarget_duck(fade))
+		return
+	var target := _duck_target()
+	if is_equal_approx(target, _duck_db):
+		return
+	_duck_tween = create_tween()
+	_duck_tween.tween_method(_set_duck, _duck_db, target, maxf(fade, 0.001))
 
 func _set_fade(v: float, i: int) -> void:
 	_fade_db[i] = v

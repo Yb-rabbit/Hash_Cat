@@ -76,6 +76,7 @@ theme_type_variation = &"Screen"
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 12
+alignment = 1
 
 [node name="Seats" type="HBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox" unique_id=345292528]
 layout_mode = 2
@@ -139,7 +140,6 @@ theme_override_constants/separation = 6
 
 [node name="Spacer" type="Control" parent="Center/Machine/Body/Screen/ScreenBox" unique_id=917835533]
 layout_mode = 2
-size_flags_vertical = 3
 mouse_filter = 2
 
 [node name="Chambers" type="HBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox" unique_id=403053702]
