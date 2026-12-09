@@ -264,7 +264,7 @@ func _make_card(side: int, i: int, id: String) -> Node3D:
 	var node := HouseItems.make_visual(id, _marker_size(side, i) * card_scale)
 	if node == null:
 		return null
-	node.transform = _fit(node, _to_local(_slot_xf(side, i)))
+	node.transform = _fit(node, _to_local(_card_xf(side, i, id)))
 	node.name = "Card_%s_%02d_%s" % ["P" if side == SIDE_PLAYER else "A", i, id]
 	_cards.add_child(node)
 	_slots[side][i] = node
@@ -283,6 +283,23 @@ func _slot_xf(side: int, i: int) -> Transform3D:
 	var p: Vector3 = pts[i] + Vector3(0.0, lift, 0.0)
 	var yaw: float = HouseSlots.CARD_YAW_DEG
 	yaw += HouseSlotYaw.yaw_of(i) if side == SIDE_PLAYER else HouseSlotYaw.yaw_of_far(i)
+	return Transform3D(Basis(Vector3.UP, deg_to_rad(yaw)), p)
+
+
+## 某一侧第 i 格**放上某件 id 的道具**时的世界变换 —— 造牌 / 飞进格子都走它。
+##
+## 和 `_slot_xf()` 只差一件事：随手角先夹进这件东西自己的上限（HouseSlotYaw.YAW_CAP_DEG）。
+## 长件（大红叉 0.131×0.267、耳机、手套）按 ±14° 摆会压到邻格上，所以它们几乎摆正；
+## 小件（纸巾 / 口香糖 / 黄油 / 火腿肠）照旧随手摆 —— 「死板」那件事还是靠它们解决的。
+##
+## 为什么不让 `_slot_xf()` 自己带 id：它还被悬停发光框用（那一格是空的，没有 id 可算）。
+func _card_xf(side: int, i: int, id: String) -> Transform3D:
+	var pts: Array = HouseSlots.NEAR if side == SIDE_PLAYER else HouseSlots.FAR
+	if i < 0 or i >= pts.size():
+		return Transform3D.IDENTITY
+	var p: Vector3 = pts[i] + Vector3(0.0, lift, 0.0)
+	var yaw: float = HouseSlots.CARD_YAW_DEG
+	yaw += HouseSlotYaw.yaw_for(id, i, side == SIDE_AI)
 	return Transform3D(Basis(Vector3.UP, deg_to_rad(yaw)), p)
 
 
@@ -410,7 +427,7 @@ func fly_to_row(side: int, ids: Array) -> void:
 		node.name = "Card_%s_%02d_%s" % ["P" if side == SIDE_PLAYER else "A", i, id]
 		_cards.add_child(node)
 		_slots[side][i] = node
-		_tween_to(node, _to_local(_slot_xf(side, i)), fly_time, deal_step * float(i))
+		_tween_to(node, _to_local(_card_xf(side, i, id)), fly_time, deal_step * float(i))
 
 
 # ---------------------------------------------------------------- 多出来、留不住的牌
@@ -605,7 +622,7 @@ func _spawn_in_slot(side: int, id: String) -> Node3D:
 		if node == null:
 			return null
 		node.transform = _fit(node, _to_local(_fan_spot()))
-		_tween_to(node, _to_local(_slot_xf(side, i)), fly_time)
+		_tween_to(node, _to_local(_card_xf(side, i, id)), fly_time)
 		return node
 	return null
 
@@ -668,7 +685,7 @@ func place(slot: int) -> void:
 	set_process(false)
 	if node != null and is_instance_valid(node):
 		node.name = "Card_P_%02d_%s" % [slot, id]
-		_tween_to(node, _to_local(_slot_xf(SIDE_PLAYER, slot)), fly_time)
+		_tween_to(node, _to_local(_card_xf(SIDE_PLAYER, slot, id)), fly_time)
 	card_placed.emit(slot, id)
 	if _fan.is_empty():
 		_finish()

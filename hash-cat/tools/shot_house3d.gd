@@ -12,6 +12,9 @@ extends SceneTree
 ## --when=foe_board 你把猫打死那一拍：镜头正停在计分机前、它那一格已经是 0（受击→看板跟更新）
 ## --when=refill   局内换弹之后：新牌散在中间、旧牌还在自己那一排（没被打回中间重摆）
 ## --when=overflow 道具格满了：多出来、马上就没的那几张摆在桌上（指上去会推近一点点）
+## --when=items  道具那两排：自己架一台临时机位俯看（配 --debug-items 或单独用都行）。
+##               两侧各摆 7 件 → 看「正面朝谁、长件有没有压到邻格」。
+##               **不等游戏流程**：等镜头坐到位时牌已经被真的发牌洗过一遍了。
 ## --when=entry  刚进屋、黑幕还在渐亮（看屏幕上有没有「醒了？」/「这一桌：经典 · 三局」那一段）
 ## --when=over   **整场结束那一屏**：结算终端（标题 + 实弹空包 / 谁挨多少 / 道具 / 用时）。
 ##               配 --auto3d 自动打到终局；这一条会顺手把 `auto_restart` 关掉
@@ -30,6 +33,7 @@ const GameSession = preload("res://scripts/game_session.gd")
 
 var _out := "res://shots/house3d.png"
 var _when := "board"
+var _view := "near"     ## --view=near / far：--when=items 从谁那一侧拍（far = 猫的视角）
 var _fast := 6.0
 var _from_boot := false
 var _esc := -1.0        ## --esc=<0~1>：把「长按 Esc」的提示点亮到这个进度再拍（核对提示位置用）
@@ -49,6 +53,8 @@ func _initialize() -> void:
 			_from_boot = true
 		elif s.begins_with("--esc="):
 			_esc = float(s.substr(6))
+		elif s.begins_with("--view="):
+			_view = s.substr(7)
 		elif s == "--twice":
 			_twice = true
 	# 从开始页进来：模式是玩家在 TerminalBoot 那三个按钮上选的 → 屋里「醒来」整段不演。
@@ -86,6 +92,10 @@ func _run(node: Node) -> void:
 	var con := node.get_node_or_null("Props/Contract")
 	if con != null and _when != "contract" and _when != "contract_zoom":
 		con.set("enabled", false)        # 截图不等玩家签字
+	# --when=items：不看流程，直接摆两排 + 自己架机位拍。
+	if _when == "items":
+		await _shoot_items(node)
+		return
 	# --when=entry：关掉进场（不等玩家点门），直接坐到位上 —— 要拍的就是"落座那一刻屏上有没有字"。
 	if _when == "entry":
 		var en := node.get_node_or_null("Entry")
@@ -122,6 +132,11 @@ func _run(node: Node) -> void:
 	for i in 3:                             # 让这一拍真的画出来
 		await process_frame
 	await RenderingServer.frame_post_draw
+	await _save()
+
+
+## 拍完存盘 + 退出（`--when=items` 那条支路也用它）。
+func _save() -> void:
 	var img := root.get_texture().get_image()
 	if img == null or img.is_empty():
 		push_error("[shot] 抓不到画面（是不是带了 --headless？）")
@@ -134,6 +149,42 @@ func _run(node: Node) -> void:
 	var err := img.save_png(abs_path)
 	print("[shot] %s → %s" % [abs_path, "ok" if err == OK else str(err)])
 	quit(0 if err == OK else 1)
+
+
+## `--when=items`：两侧各摆 7 件，自己架一台俯视机位拍。
+##
+## 为什么不走游戏流程：镜头要等入场运镜（约 5.9s）才坐到位，那时 HouseGame 已经
+## 真的发过牌、把桌子洗过一遍了 —— 拍到的是「发牌」不是「摆好的两排」。
+## 这里直接把两排摆满（set_hand 是瞬时的，不走 tween），再压住时间，免得流程插进来。
+func _shoot_items(node: Node) -> void:
+	var cv := node.get_node_or_null("CardsView")
+	if cv == null:
+		push_error("[shot] 没有 CardsView 节点")
+		quit(1)
+		return
+	Engine.time_scale = 0.01         ## 冻住演出：set_hand 是瞬时的，不需要时间走
+	var ids := ["tissue", "gum", "butter", "gloves", "red_cross", "sausage", "headphones"]
+	cv.call("set_hand", 0, ids)
+	cv.call("set_hand", 1, ids)
+	var cam := Camera3D.new()
+	cam.name = "ShotCam"
+	cam.fov = 46.0
+	node.add_child(cam)
+	# 近侧 = 你自己低头看那两排；远侧 = 模拟猫探身看它自己那排（--view=far）。
+	# 远侧机位不能真放到椅背上：猫就坐在 z=-1.12，放到那儿会穿进它身体里，
+	# 所以用「探身到桌沿」的高度，正好是它伸手能拿到的距离。
+	if _view == "far":
+		cam.global_position = Vector3(0.0, 1.30, -0.80)
+		cam.look_at(Vector3(0.0, 0.751, -0.30), Vector3.UP)
+	else:
+		cam.global_position = Vector3(0.0, 1.62, 1.10)
+		cam.look_at(Vector3(0.0, 0.751, 0.0), Vector3.UP)
+	cam.make_current()
+	for i in 4:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	Engine.time_scale = 1.0
+	await _save()
 
 
 ## 「那一拍」到了吗。

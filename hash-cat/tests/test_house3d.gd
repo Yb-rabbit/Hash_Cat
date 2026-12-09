@@ -15,6 +15,10 @@ var fails := 0
 var checks := 0
 var _g = null
 
+## 道具 / 卡位那两张数据表（下面「道具朝向」一段直接查它们，不抄数字）。
+const HouseItemsRef := preload("res://scripts/scene3d/house_items.gd")
+const SlotYawRef := preload("res://scripts/scene3d/house_slot_yaw.gd")
+
 
 func _initialize() -> void:
 	_run()
@@ -933,8 +937,55 @@ func _run() -> void:
 		_check(ymax <= 20.0, "朝向幅度温和（最大 %.1f° ≤ 20°，不至于压到邻格）" % ymax)
 		var xf_far: Transform3D = cards_view.call("_slot_xf", 1, 3)
 		var yf := rad_to_deg(atan2(-xf_far.basis.x.z, xf_far.basis.x.x))
-		_check(absf(yf - float(yaws[3]) - 3.0) < 0.01,
-			"对手那侧再偏 3°（它坐在对面，手是反的：%.1f° vs 玩家侧 %.1f°）" % [yf, float(yaws[3])])
+		# 对面那排 = 随手角 + 3°（手是反的）+ **180°（转过来朝它自己）**。
+		# 180° 是这一轮加的：模型正面是 +Z（assets/items/README），
+		# 两侧用同一个基 = 猫一直看着**自己道具的背面** —— 那不是「它的东西」。
+		var want_far: float = float(yaws[3]) + 3.0 + float(SlotYawRef.FAR_FACE_DEG)
+		var d_far := fposmod(yf - want_far + 180.0, 360.0) - 180.0
+		_check(absf(d_far) < 0.01,
+			"对手那侧偏 3° 且转 %.0f° 朝它自己（%.1f° vs 玩家侧 %.1f°）"
+				% [float(SlotYawRef.FAR_FACE_DEG), yf, float(yaws[3])])
+		# 正面到底朝哪：直接看基的 +Z（模型正面）在世界里指向哪一边。
+		var near_card: Transform3D = cards_view.call("_card_xf", 0, 0, "gum")
+		var far_card: Transform3D = cards_view.call("_card_xf", 1, 0, "gum")
+		_check(near_card.basis.z.z > 0.9,
+			"你这排的正面朝你（+Z：%.2f）" % near_card.basis.z.z)
+		_check(far_card.basis.z.z < -0.9,
+			"对面那排的正面朝它（−Z：%.2f），它低头就能认、伸手就能拿" % far_card.basis.z.z)
+		# 逐件夹角：长件不能被「随手摆」甩到邻格上（玩家原话「主要是拒绝牌很怪异」）。
+		# 判据是一条不等式 —— 转完之后的 x 投影宽 w·cosθ + d·sinθ ≤ 槽距 0.135 m。
+		# 尺寸从 glb 里量（HouseItems.footprint_of），不在这里抄数字。
+		var worst_w := 0.0
+		var worst_id := ""
+		var over := 0
+		for raw_id in Rules.ITEM_POOL:
+			var id := str(raw_id)
+			var probe: Node3D = HouseItemsRef.make_visual(id, Vector3(0.064, 0.002, 0.089))
+			if probe == null:
+				continue
+			var fp := HouseItemsRef.footprint_of(probe)
+			for side in 2:
+				for slot in 8:
+					var xf_c: Transform3D = cards_view.call("_card_xf", side, slot, id)
+					var th := deg_to_rad(rad_to_deg(atan2(-xf_c.basis.x.z, xf_c.basis.x.x)))
+					var w: float = absf(fp.x * cos(th)) + absf(fp.y * sin(th))
+					worst_w = maxf(worst_w, w)
+					if w > 0.137:
+						over += 1
+					if w >= worst_w - 0.0001:
+						worst_id = id
+			probe.free()
+		_check(over == 0,
+			"长件夹角：7 件 × 2 侧 × 8 格没有一件伸出槽距（最宽 %.3f m = %s，槽距 0.135）"
+				% [worst_w, worst_id])
+		# 夹角的代价说清楚：大红叉被夹到 0°，它就该是**摆正的**（它躺平有 0.267 长）。
+		var rc_cap: float = float(SlotYawRef.YAW_CAP_DEG.get("red_cross", -1.0))
+		_check(rc_cap >= 0.0 and rc_cap <= 3.0,
+			"大红叉的随手角上限 = %.0f°（它一块 0.131×0.267 的板，转不动）" % rc_cap)
+		# 而且它是**把手朝主人**摆的（基准 180°）：伸手就能提起来，不用越过牌面去捞。
+		var rc_base: float = float(SlotYawRef.YAW_BASE_DEG.get("red_cross", 0.0))
+		_check(absf(rc_base) > 90.0,
+			"大红叉的把手朝主人（基准 %.0f°）：那块牌子是「拿着的」不是「贴着的」" % rc_base)
 
 	# ---------------- 猫那盏追光：猫头终于落在光里
 	# 顶灯在 (0,2.355,0) 半角 37°，猫头顶 y≈1.27 时锥半径只剩 0.825 m，
@@ -954,6 +1005,56 @@ func _run() -> void:
 			_check(cs.light_energy > 0.01, "追光能量非零（%.2f）" % cs.light_energy)
 			_check(cs.spot_range < 3.0,
 				"追光射程收着（%.2f m），不会把后面的墙一起打亮" % cs.spot_range)
+			# ---- 响应层：开炮频闪 / 命中亮到 5 / 击飞压暗 / 起身闪回来 ----
+			# anim 关掉 → 每条都瞬完，不指望 tween（headless 的时间不可靠），和上面
+			# 「过期弹灯光冲击」那一段同一个套路。
+			var light_anim_was: bool = pres_light.anim
+			pres_light.anim = false
+			pres_light.call("cat_restore_now")
+			var base_now := float(pres_light.call("cat_energy_now"))
+			_check(absf(cs.light_energy - base_now) < 0.001,
+				"追光归位：灯值 == 三层合成出来的 %.2f" % base_now)
+			pres_light.call("_cat_pulse", 2.2, 0.02, 0.14)
+			_check(cs.light_energy > base_now + 0.01,
+				"开炮频闪：炮一响这盏灯也亮（%.2f → %.2f）" % [base_now, cs.light_energy])
+			pres_light.call("cat_restore_now")
+			_check(absf(cs.light_energy - base_now) < 0.001,
+				"开炮频闪：收干净回到 %.2f" % base_now)
+			var hit_e := float(pres_light.get("cat_hit_energy"))
+			pres_light.call("_cat_hit_flash", true)
+			_check(absf(cs.light_energy - hit_e) < 0.001,
+				"被命中：亮到 %.1f（玩家实测「亮到 5 就够用」）" % hit_e)
+			_check(bool(pres_light.get("_cat_armed")),
+				"被命中：亮着挂着 —— 黑幕里看不见，攒到睁眼那一拍才落")
+			pres_light.call("_cat_flash_release")
+			_check(not bool(pres_light.get("_cat_armed")) and absf(cs.light_energy - base_now) < 0.001,
+				"被命中：睁眼那一拍线性落回 %.2f" % base_now)
+			pres_light.call("_cat_down")
+			var dim_want: float = base_now * float(pres_light.get("cat_down_dim"))
+			_check(absf(cs.light_energy - dim_want) < 0.001,
+				"被击飞：灯压到 %.2f（基准的 %.0f%% = 暗一倍）"
+					% [dim_want, float(pres_light.get("cat_down_dim")) * 100.0])
+			pres_light.call("_cat_strobe", -1.0)
+			_check(absf(cs.light_energy - base_now) < 0.001,
+				"起身频闪：闪完必然回到 %.2f（不是停在亮或暗上）" % base_now)
+			# 「坐稳之前必然亮回来」= 频闪总时长 < getup_time 的一半。
+			# 用**场景里那只猫**的 getup_time 算，别信脚本默认值。
+			var cat_node: Node = g.get_node_or_null("Cat")
+			var up_t := 1.75
+			if cat_node != null and cat_node.get("getup_time") != null:
+				up_t = float(cat_node.get("getup_time"))
+			var strobe_t := float(pres_light.call("cat_strobe_time"))
+			_check(strobe_t < up_t * 0.5,
+				"起身频闪只占 %.2fs，远短于起身 %.2fs（坐稳前一定亮回来）" % [strobe_t, up_t])
+			# 基准变了，响应层跟着走：夜灯 preset 下压暗应该作用在 1.8 上，不是写死的 2.0。
+			pres_light.call("set_light_blend", 1.0)
+			var base_night := float(pres_light.call("cat_energy_now"))
+			pres_light.call("_cat_down")
+			_check(absf(cs.light_energy - base_night * float(pres_light.get("cat_down_dim"))) < 0.001,
+				"夜灯基准下压暗作用在 %.2f 上（响应层吃的是比例，不是写死的数）" % base_night)
+			pres_light.call("set_light_blend", 0.0)
+			pres_light.call("cat_restore_now")
+			pres_light.anim = light_anim_was
 
 	_finish()
 

@@ -235,6 +235,43 @@ signal step_finished(id: StringName)
 ## 暗下去 / 亮回来用多久（秒）。0 = 硬切（别用）。
 @export_range(0.0, 1.0, 0.01) var foe_dim_t := 0.16
 
+@export_group("猫追光的响应（开炮频闪 / 命中提亮 / 被击飞时压暗）")
+## 开炮那一瞬把猫追光**乘**多少（1.0 = 不闪）。
+##
+## 为什么这盏灯也要闪：炮口那盏 Omni（MuzzleFlash）只在炮口点亮一丁点，
+## 而猫那盏是**唯一一盏照在「那一刻的主角」脸上的灯** —— 炮一响它闪一下，
+## 读起来最像相机闪光灯，也最先把「开枪了」送进眼里。
+@export_range(1.0, 4.0, 0.05) var cat_fire_flash := 2.2
+## 频闪冲上去用多久（秒）。0.02 才是「闪」；0.10 往上就变成「渐亮」，没有冲击感。
+@export_range(0.0, 0.30, 0.01) var cat_fire_flash_in := 0.02
+## 落回来用多久（秒）。
+@export_range(0.01, 1.0, 0.01) var cat_fire_flash_out := 0.14
+## 空包也闪，但只「机件松了一下」：和实弹的 2.2 拉开距离 ——
+## 要是两者一样狠，玩家就只能靠音效分真假，那这盏灯就没在说事。
+@export_range(1.0, 4.0, 0.05) var cat_blank_flash := 1.25
+## 被命中：这盏灯亮到这个**绝对值**（玩家实测「亮到 5 就够用」），再**线性**落回基准。
+## 场景里基准是 2.0（`cat_energy_default/night`），所以 5.0 ≈ 2.5 倍。
+##
+## 用绝对值不用倍数：5.0 是玩家在编辑器里试出来的手感数字，乘出来的数会随昼夜变，
+## 那个「够用」就不成立了。
+@export_range(0.0, 20.0, 0.1) var cat_hit_energy := 5.0
+## 命中提亮落回用多久（秒）。**线性**（TRANS_LINEAR）——「一下亮起来、慢慢褪掉」，
+## 不是「意犹未尽地拖着」。0 = 立刻落回。
+@export_range(0.0, 2.0, 0.01) var cat_hit_out := 0.55
+## 对面被击飞 / 躺在地上：灯压到基准的多少倍。0.5 = **暗一倍**（玩家原话），0 = 全灭。
+##
+## 为什么该压：它已经不在椅子上了，还按常态朝那张空椅子打光，等于告诉玩家「它还坐着」。
+@export_range(0.0, 1.0, 0.01) var cat_down_dim := 0.5
+## 压暗 / 闪回去用多久（秒）。0 = 硬切（别用）。
+@export_range(0.0, 1.0, 0.01) var cat_down_fade := 0.10
+## 它爬起来时频闪几下。
+@export_range(0, 6, 1) var cat_up_strobes := 3
+## 每一侧（亮 / 暗）多久（秒）。总时长 = 这个 × 2 × 次数 ——
+## **必须远小于 getup_time（1.75s）**，那才做得到「坐稳之前必然亮回来」（见 cat_strobe_time）。
+@export_range(0.03, 0.40, 0.01) var cat_up_strobe_t := 0.09
+## 频闪「亮」的那一侧乘多少（1.6 = 比常态亮 60%）。
+@export_range(1.0, 3.0, 0.05) var cat_up_strobe_gain := 1.6
+
 ## 对面挨打：**短暂慢动作**（世界慢半拍）。关掉 = 只靠镜头余震。
 @export var foe_slowmo := true
 @export_range(0.1, 1.0, 0.05) var foe_slowmo_scale := 0.45
@@ -450,6 +487,17 @@ var _butter_melts := 0                   ## "化掉"被叫过几次（测试用�
 var _skip := false
 var _holding := false
 var _light_blend := 0.0
+## ── 猫追光的响应层（三层合成，见 cat_energy_now）──
+## 「该有的亮度」：只由 `_apply_light_blend` 写（昼 / 夜两条基准之间插值）。
+var _cat_base := 2.0
+## 乘法层：开炮频闪 / 被击飞压暗 / 起身频闪。1.0 = 不干预。
+var _cat_mul := 1.0
+## 绝对值层：命中提亮（cat_hit_energy），线性衰减到 0。
+var _cat_peak := 0.0
+## 提亮是不是挂着等睁眼（玩家挨打那一路：黑幕 2.40s 里看不见，攒到睁眼才落）。
+var _cat_armed := false
+var _cat_tw: Tween = null
+var _cat_peak_tw: Tween = null
 var _blend_cam_saved := Transform3D.IDENTITY   ## 门外机位接管前的位姿（过渡完原样还回去）
 var _blend_cam_fov := 0.0
 
@@ -733,15 +781,19 @@ func _blend_to_night(target: float, t: float) -> void:
 
 ## 按比例铺开灯光：0 = default 预设（Preview 那个亮度），1 = night 预设。
 ##
-## 猫那盏追光**只跟这一条 blend 走，不参加 `_lerp_lights` / 命中提亮**：
+## 猫那盏追光**只跟这一条 blend 走基准，不参加 `_lerp_lights` / `foe_dim`**：
 ## 它是给「对面那只」打的追光，屋里整体暗下来的时候更该把它留在身上
 ## （对面挨打那一拍屋子暗到 25%，如果连它也压，最该看清的倒地反而看不见了）。
+##
+## 但「响应」是另一回事：开炮频闪 / 命中提亮 / 被击飞时压暗全部叠在**它自己**头上
+##（`_cat_mul`、`_cat_peak`，见 cat_energy_now）—— 屋子那套亮暗一律不碰它，
+## 它自己的闪灯也不去碰屋子，两边各管各的，才不会互相抹掉。
 func _apply_light_blend(v: float) -> void:
 	_light_blend = clampf(v, 0.0, 1.0)
 	if _spot != null:
 		_spot.light_energy = lerpf(room_energy_default, room_energy_night, _light_blend)
-	if _cat_spot != null:
-		_cat_spot.light_energy = lerpf(cat_energy_default, cat_energy_night, _light_blend)
+	_cat_base = lerpf(cat_energy_default, cat_energy_night, _light_blend)
+	_apply_cat()
 	if _ambient_env != null:
 		_ambient_env.ambient_light_energy = lerpf(ambient_default, ambient_night, _light_blend)
 
@@ -800,6 +852,9 @@ func present_round_start(round_index: int, hp_max: int) -> void:
 	step_started.emit(&"board")
 	## 新一局：上一条命留下的灯光冲击欠账一律作废（黑幕里被打断 / 换局也不许带过来）。
 	_kill_hit_flash()
+	## 猫那盏也归位：上一局它可能是「被打死 → 灯一直压着」结束的
+	##（见 _foe_hit_beat 的致命支路），而这一局开场 cat.stand_up() 会把它扶起来。
+	cat_restore_now()
 	if _dir != null:
 		await _dir.play(&"count")
 	# **上电**：镜头已经探到板子前面，玩家正看着它 —— 这时候「-」「0」才有资格出现。
@@ -902,6 +957,9 @@ func _blackout_beat(defib := false) -> void:
 	## 全黑那 2.40s 里灯一直亮着（看不见），就是为了攒到这一拍。
 	if _hit_flash_armed:
 		_hit_flash_down()
+	# 猫那盏同理，同一拍才落（它在黑幕里一直亮着 = 攒到睁眼那一下）。
+	if _cat_armed:
+		_cat_flash_release()
 	await _tick(maxf(0.35, black_out))
 	if _rig != null:
 		_rig.shake_wake()             ## 归位之后再抖一下
@@ -1619,6 +1677,10 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 	if live and aimed_at_me:
 		_hit_flash_up()
 	Sfx.play(fire_sound(live), sfx_bang_db if live else sfx_click_db, 1.0)
+	# 炮一响，照对面那只的灯也闪一下：实弹狠（×2.2）、空包轻（×1.25）。
+	# 和火光 / 后坐同帧起跑，所以读起来是「这一下把屋子震了一下」而不是「灯坏了」。
+	_cat_pulse(cat_fire_flash if live else cat_blank_flash,
+		cat_fire_flash_in, cat_fire_flash_out)
 	if _turret != null:
 		if live:
 			_flash(true)
@@ -1712,6 +1774,10 @@ static func wants_blackout_sound(live: bool, victim: int, hp_after: int, revivab
 ## 玩家吃到过期弹的专属四段：黑屏 → 醒来（抖）→ 计分板特写 → **数字在这时才改**。
 func _player_hit_beat(hp_after: int, defib := false) -> void:
 	print("[3d] 被撞了一下 → 黑幕（hp=%d → defib=%s）" % [hp_after, str(defib)])
+	# 你被打中：照对面那只的灯亮到 cat_hit_energy 并**挂着**。
+	# 黑幕 2.40s 里什么都看不见，所以这一下不许当场衰减 —— 攒到睁眼那一拍
+	# 由 `_blackout_beat` 的 `_cat_flash_release()` 线性落回，和 `_hit_flash_down` 同时。
+	_cat_hit_flash(true)
 	# 炮响之后：**镜头被撞歪 + 变焦**，停在那儿，黑幕紧跟着压上来。
 	if _rig != null:
 		_rig.impact()
@@ -1740,6 +1806,12 @@ func _foe_hit_beat(hp_after: int) -> void:
 	if _cat != null and _cat.has_method("fall_down"):
 		var from := _turret.muzzle_position() if _turret != null else Vector3.INF
 		_cat.call("fall_down", -1.0, from)
+	# 它挨了这一发：照它的那盏灯（唯一一盏）**先亮到 cat_hit_energy，再线性落回**；
+	# 同时按「被击飞」压到 cat_down_dim（0.5 = 暗一倍）—— 人都飞离椅子了，
+	# 还按常态朝那张空椅子打光，等于告诉玩家「它还坐着」。
+	# 两层走 max() 合成（见 cat_energy_now）：落地那一下正好是「闪亮收尾、只剩压暗」。
+	_cat_hit_flash()
+	_cat_down()
 	# 一快一慢的对比：对面是「先一下脆的 + 慢半拍的低频余震 + 落地那一下慢镜」。
 	if _rig != null:
 		# 命中那一瞬就抖（和玩家挨打同一套 16Hz 短促）—— 少了这一下，命中读作"这屋子在晃"
@@ -1766,9 +1838,15 @@ func _foe_hit_beat(hp_after: int) -> void:
 	if hp_after > 0 and _cat != null and _cat.has_method("get_up"):
 		up_t = clampf(float(_cat.get("getup_time")), 0.1, hold * 0.6)
 	await _tick(maxf(hold - up_t, 0.0))
+	# 爬起来的同时频闪几下，**收在该有的亮度**上 —— 不是靠参数凑，是算出来的：
+	# `_cat_strobe` 按 up_t 夹次数（参数被调大也越不过「坐稳」），并返回真正占掉的时间，
+	# 这里用 getup_time 减掉它，剩下的就是「坐着不动」的那一段。
+	# 致命那一发（hp ≤ 0）没有 up_t：它就躺着 → 灯也一直压着，
+	# 下一局开场（present_round_start 的 cat_restore_now）才归位。
 	if up_t > 0.0:
 		_cat.call("get_up")
-		await _tick(up_t)
+		var flashed: float = await _cat_strobe(up_t)
+		await _tick(maxf(up_t - flashed, 0.0))
 	await _lerp_lights(s0, f0, a0, foe_dim_t)
 	# 它被打死了：**探身到计分机前面**，看着它那一格掉到 0 —— 然后才回座位
 	#（present_fire 收尾的 _sit）。玩家要的是「受击 → 计分板（数字跟着更新）→
@@ -1884,6 +1962,166 @@ func _kill_hit_flash() -> void:
 	_hit_flash_delta = Vector3.ZERO
 
 
+# ---------------------------------------------------------------- 猫追光的响应层
+#
+# 这盏灯（Lights/CatSpot）是唯一一盏只照「对面那只」的灯，所以它也是唯一一个
+# 能替那只猫**表态**的东西：炮响 → 闪；挨了 → 亮；被打飞 → 暗；爬起来 → 闪回来。
+#
+# 三层合成，一个出口：
+#     亮度 = max(该有的亮度 × 乘法层, 提亮的绝对值)
+#
+# 为什么乘 + 取大，而不是像 `_hit_flash_*` 那样用 delta 记账：
+#   · 这盏灯的基准随时会被 `_apply_light_blend` 改（入场往夜里走、外部 set_light_blend），
+#     用比例存下来就永远是「相对该有的亮度」；
+#   · 而「命中亮到 5」是玩家在编辑器里试出来的**绝对值**，只能当上限叠在上面 ——
+#     黑幕里基准被改也不该让那一闪变弱。
+# 两层互不覆盖：闪灯再狠也不会把屋子压暗，屋子再暗也不会把闪灯吃掉。
+
+## 此刻这盏灯该是多少（给自检和调试直接读）。
+func cat_energy_now() -> float:
+	return maxf(_cat_base * _cat_mul, _cat_peak)
+
+
+## 把三层算进灯里。**唯一**写 `_cat_spot.light_energy` 的地方。
+func _apply_cat() -> void:
+	if _cat_spot != null:
+		_cat_spot.light_energy = cat_energy_now()
+
+
+## 频闪一下：乘到 gain，tin 秒冲到顶、tout 秒落回 1.0。
+##
+## anim = false（自检 / 截图）时**停在顶上**、由 cat_restore_now() 收干净 ——
+## 和 `_hit_flash_up` 同一个约定（不能因为「没动画」就把这一下吞掉，
+## 那会让自检和实机看到两个不同的结果）。
+func _cat_pulse(gain: float, tin: float, tout: float) -> void:
+	if _cat_spot == null or gain <= 1.0:
+		return
+	_cat_kill_tween()
+	if not anim or tin <= 0.0:
+		_cat_mul = maxf(gain, 1.0)
+		_apply_cat()
+		return
+	_cat_tw = create_tween()
+	_cat_tw.tween_method(_set_cat_mul, 1.0, gain, tin)
+	_cat_tw.tween_method(_set_cat_mul, gain, 1.0, tout)
+
+
+## 被命中：亮到 cat_hit_energy（绝对值），然后**线性**落回。
+##
+## hold = true（玩家挨打那一路）：亮着**不落**，等 `_blackout_beat` 睁眼那一拍才落 ——
+## 黑幕 2.40s 里观众什么都看不见，一进来就衰减等于白闪。
+## 对面挨打那一路（hold = false）：当场就衰减，因为你看得见它被打飞。
+func _cat_hit_flash(hold := false) -> void:
+	if _cat_spot == null or cat_hit_energy <= 0.0:
+		return
+	_cat_kill_peak()
+	_cat_peak = cat_hit_energy
+	_cat_armed = hold
+	_apply_cat()
+	if not hold:
+		_cat_flash_release()
+
+
+## 提亮落回（线性，cat_hit_out 秒）。黑幕睁眼那一拍和 `_hit_flash_down` 同时调。
+func _cat_flash_release() -> void:
+	_cat_armed = false
+	if _cat_peak <= 0.0:
+		return
+	if not anim or cat_hit_out <= 0.0:
+		_cat_peak = 0.0
+		_apply_cat()
+		return
+	_cat_peak_tw = create_tween()
+	_cat_peak_tw.tween_method(_set_cat_peak, _cat_peak, 0.0, cat_hit_out) \
+		.set_trans(Tween.TRANS_LINEAR)
+
+
+## 对面被击飞 / 躺在地上：压到基准的 cat_down_dim（0.5 = 暗一倍）。
+## 也顺手把「等睁眼」那面旗放下来 —— 它都飞了，提亮没有挂着的理由。
+func _cat_down() -> void:
+	_cat_armed = false
+	_cat_to_mul(cat_down_dim, cat_down_fade)
+
+
+## 它开始爬起来：频闪 n 下，**收在该有的亮度上**。
+##
+## 返回**真正占掉的时间**（秒），调用方拿它去减 getup_time
+##（`_foe_hit_beat` 里那句 maxf(up_t - flashed, 0)），这样「坐稳前必然亮回来」
+## 不是靠参数凑，而是算出来的。anim = false 时返回 0（时间根本没走）。
+func _cat_strobe(up_t := -1.0) -> float:
+	if _cat_spot == null:
+		return 0.0
+	var each := maxf(cat_up_strobe_t, 0.0)
+	var n := cat_up_strobes
+	if not anim or each <= 0.0 or n <= 0:
+		_cat_to_mul(1.0, 0.0)
+		return 0.0
+	if up_t > 0.0:
+		# 参数被调大也不许越过「坐稳」：按 up_t 的一半反算最多能闪几下。
+		n = clampi(int(up_t * 0.5 / (each * 2.0)), 1, n)
+	for _i in n:
+		_cat_to_mul(cat_up_strobe_gain, each)
+		await _tick(each)
+		_cat_to_mul(cat_down_dim, each)
+		await _tick(each)
+	_cat_to_mul(1.0, each)             ## 最后一跳收在 1.0：闪完正好是常态
+	await _tick(each)
+	return each * (2.0 * float(n) + 1.0)
+
+
+## 起身频闪一共占多久（秒，按当前参数）。
+## **自检直接断言它 < getup_time 的一半** —— 那就是「坐稳之前必然回到该有亮度」。
+func cat_strobe_time() -> float:
+	return maxf(cat_up_strobe_t, 0.0) * (2.0 * float(cat_up_strobes) + 1.0)
+
+
+## 一切归位：停 tween、清掉闪灯 / 提亮 / 压暗的欠账，回到「该有的亮度」。
+## 换局（present_round_start）、中途被打断、自检收尾都走它。
+## **不碰基准**（`_cat_base` 是 blend 的事）。
+func cat_restore_now() -> void:
+	_cat_kill_tween()
+	_cat_kill_peak()
+	_cat_mul = 1.0
+	_cat_peak = 0.0
+	_cat_armed = false
+	_apply_cat()
+
+
+func _cat_to_mul(target: float, t: float) -> void:
+	_cat_kill_tween()
+	if _cat_spot == null:
+		return
+	var dst := clampf(target, 0.0, 8.0)
+	if not anim or t <= 0.0:
+		_cat_mul = dst
+		_apply_cat()
+		return
+	_cat_tw = create_tween()
+	_cat_tw.tween_method(_set_cat_mul, _cat_mul, dst, t)
+
+
+func _set_cat_mul(v: float) -> void:
+	_cat_mul = v
+	_apply_cat()
+
+
+func _set_cat_peak(v: float) -> void:
+	_cat_peak = v
+	_apply_cat()
+
+
+func _cat_kill_tween() -> void:
+	if _cat_tw != null and _cat_tw.is_valid():
+		_cat_tw.kill()
+	_cat_tw = null
+
+
+func _cat_kill_peak() -> void:
+	if _cat_peak_tw != null and _cat_peak_tw.is_valid():
+		_cat_peak_tw.kill()
+	_cat_peak_tw = null
+
+
 ## 落账：写数字 + 让数字"被砸一下"（值由调用方算好，这里不判规则）。
 func _ledger(side: int, hp: int) -> void:
 	if _board == null:
@@ -1947,6 +2185,9 @@ func _near_seat(p: Vector3) -> bool:
 ## tools/dump_slots.gd 从场景里读出来的（用户手摆的方块），这里不自己算。
 ## 朝向必须和 HouseCards._slot_xf **同一张表**（house_slot_yaw.gd），
 ## 否则发牌落点和真正摆上去的牌会差一个角度，看着像"牌放歪了"。
+## 这里的 yaw_of_far() 已经含「对面那排转 180° 朝猫」（FAR_FACE_DEG）；
+## 长件的逐件夹角（YAW_CAP_DEG）只有知道 id 的 HouseCards._card_xf() 能算 ——
+## 真落位的牌走的是那边，所以两边不会错开。
 func slot_transforms(side: int) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	var pts: Array = HouseSlots.NEAR if side == Rules.PLAYER else HouseSlots.FAR
