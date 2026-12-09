@@ -1369,18 +1369,26 @@ func show_terminal_result(stats: Dictionary) -> void:
 	if not lead.is_empty():
 		rows.append(lead)
 		rows.append("")            ## 空一行：落点句和战绩表分开，别糊成一块
+	# 四行，一行只讲一件事。以前是六行、而且全是「A × B」的并列结构，
+	# 主语还在「开枪 / 自己 / 你」之间来回跳 —— 玩家原话「很杂，没有特别突出」。
+	# 现在主语统一成「你」，唯一带方向的是「最大分差」（括号里说谁领先）。
+	#
+	# ⚠️「有效的过期」不是笔误：这个游戏里 **过期才是实弹**（Rules.Suit：
+	#    FRESH 新鲜 = 空包弹，EXPIRED 过期 = 有杀伤）。所以 expired 就是真弹发数。
+	var fav: Array = stats.get("fav_item", [])
+	var fav_line := "你一件道具都没碰"
+	if fav.size() == 2:
+		fav_line = "最喜欢 %s 的味道，触摸 %d 次" % [str(fav[0]), int(fav[1])]
+	var gap := int(stats.get("lead_max", 0))
+	var gap_line := "最大分差 0（一路平手）"
+	if gap > 0:
+		gap_line = "最大分差 %d（%s领先）" % [gap, "你" if bool(stats.get("lead_you", false)) else "它"]
 	rows.append_array(PackedStringArray([
-		"开枪 %d 次 · 实弹 %d × 空包 %d" % [
-			int(stats.get("shots", 0)), int(stats.get("expired", 0)), int(stats.get("fresh", 0))],
-		"朝自己 %d 次 × 朝对面 %d 次" % [
-			int(stats.get("at_self", 0)), int(stats.get("at_enemy", 0))],
-		"你挨 %d × 它挨 %d" % [int(stats.get("taken_player", 0)), int(stats.get("taken_cat", 0))],
-		"你的道具：%s" % str(stats.get("items_player", "—")),
-		"它的道具：%s" % str(stats.get("items_cat", "—")),
-		"用时 %s · 剩余 你 %d / 它 %d" % [
-			str(stats.get("time", "0:00")),
-			int((stats.get("hp", [0, 0]) as Array)[0]),
-			int((stats.get("hp", [0, 0]) as Array)[1])],
+		"坦克 %d 发 · 有效的过期 %d 次" % [
+			int(stats.get("shots", 0)), int(stats.get("expired", 0))],
+		fav_line,
+		gap_line,
+		"本场用时 %s" % str(stats.get("time", "0:00")),
 	]))
 	var text := "\n".join(rows)
 	show_overlay(head, text, "再来一场")

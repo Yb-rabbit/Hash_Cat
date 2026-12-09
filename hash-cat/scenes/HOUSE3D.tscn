@@ -116,6 +116,15 @@ spot_range = 4.0
 spot_angle = 51.07
 spot_angle_attenuation = 0.5
 
+[node name="CatSpot" type="SpotLight3D" parent="Lights" unique_id=1610733440]
+transform = Transform3D(1, 0, 0, 0, 0.434, 0.9009, 0, -0.9009, 0.434, 0, 2.1, -0.62)
+light_color = Color(1, 0.9402, 0.8697, 1)
+light_energy = 3.0
+light_indirect_energy = 0.0
+spot_range = 1.9
+spot_attenuation = 0.8
+spot_angle = 39.0
+
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=203441455]
 environment = SubResource("Environment_81fc6")
 
@@ -242,6 +251,8 @@ omni_range = 0.45
 script = ExtResource("6_ph")
 room_energy_default = 4.0
 room_energy_night = 2.3
+cat_energy_default = 2.0
+cat_energy_night = 1.8
 pile_hold = 3.4
 yellow_hold = 1.6
 empty_table_hold = 0.9

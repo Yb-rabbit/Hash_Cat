@@ -19,6 +19,7 @@ extends Node
 
 ## 卡位坐标（用户手摆的方块导出而来，见 tools/dump_slots.gd）。
 const HouseSlots := preload("res://scripts/scene3d/house_slots.gd")
+const HouseSlotYaw := preload("res://scripts/scene3d/house_slot_yaw.gd")
 ## 道具长什么样（耳机贴镜要用 —— 有真模型就用模型，没有就退回色块）。
 const HouseItems := preload("res://scripts/scene3d/house_items.gd")
 ## 弹药盒（装填的实体版）。用 preload 而不是靠 class_name：
@@ -41,6 +42,13 @@ signal step_finished(id: StringName)
 @export var main_spot: NodePath = ^"../Lights/MainSpot"
 ## 补光（对面挨打时和顶灯一起压暗 —— 只压顶灯的话墙角会先亮起来，闪得很脏）。
 @export var fill_spot: NodePath = ^"../Lights/FillSpot"
+## 猫那盏追光（**只照对面椅子上那只**，窄角短射程，照不到墙也不铺桌面）。
+##
+## 为什么要有它：顶灯在 (0, 2.355, 0) 垂直往下、半角 37°，锥半径随高度收窄 ——
+## 猫头顶 y≈1.27 时只剩 0.825 m，而猫坐在 z=-1.12（离灯轴 1.15 m）→ **整颗头在锥外**，
+## 只剩 ambient 0.27 和间接光，于是它跟背景糊成一团黑（玩家原话）。补光 FillSpot 在
+## z=+1.4、range 4，只盖玩家这侧，也救不到它。所以单独给它一盏。
+@export var cat_spot: NodePath = ^"../Lights/CatSpot"
 ## 环境光（同上，只动 ambient_light_energy）。
 @export var world_environment: NodePath = ^"../WorldEnvironment"
 ## 炮口火光（平时关着，开炮那一瞬间亮起）。
@@ -81,6 +89,16 @@ signal step_finished(id: StringName)
 @export var ambient_default := 0.45
 ## night 预设的环境光能量。
 @export var ambient_night := 0.27
+## 猫那盏追光在 default 预设里的能量。
+##
+## 定值依据：灯的照距 ≈1.22 m（桌面主灯到台面 ≈1.6 m），照度 ∝ 1/d²，
+## 所以 3.0 落在台面亮度附近、再高一点点当「主角光」。
+@export var cat_energy_default := 3.0
+## 猫那盏追光在 night 预设里的能量。
+##
+## **故意压得比顶灯少**（顶灯 4.0→2.3 掉 42%，这盏 3.0→2.4 只掉 20%）：
+## 夜里屋里越暗，越需要看清对面是谁 —— 但也不能比桌子亮，不然像打在舞台上的光斑。
+@export var cat_energy_night := 2.4
 ## 入场结束时走到 night 的多少：0.25 = 只暗一点点，0 = 完全不动。
 @export_range(0.0, 1.0, 0.01) var intro_dim := 0.25
 
@@ -420,6 +438,8 @@ var _hud: HouseHud = null
 var _ammo = null                 ## HouseAmmo（走 preload，见文件头的 AmmoScript）
 var _spot: SpotLight3D = null
 var _fill: SpotLight3D = null
+## 猫那盏追光。找不到（老场景没这一节点）= 灯那几处全跳过，别的照演。
+var _cat_spot: SpotLight3D = null
 var _ambient_env: Environment = null
 var _flash_light: OmniLight3D = null
 var _shuffle: AudioStreamPlayer = null
@@ -445,6 +465,7 @@ func _ready() -> void:
 	_hud = get_node_or_null(hud) as HouseHud
 	_spot = get_node_or_null(main_spot) as SpotLight3D
 	_fill = get_node_or_null(fill_spot) as SpotLight3D
+	_cat_spot = get_node_or_null(cat_spot) as SpotLight3D
 	var we := get_node_or_null(world_environment) as WorldEnvironment
 	if we != null:
 		_ambient_env = we.environment
@@ -711,10 +732,16 @@ func _blend_to_night(target: float, t: float) -> void:
 	await tw.finished
 
 ## 按比例铺开灯光：0 = default 预设（Preview 那个亮度），1 = night 预设。
+##
+## 猫那盏追光**只跟这一条 blend 走，不参加 `_lerp_lights` / 命中提亮**：
+## 它是给「对面那只」打的追光，屋里整体暗下来的时候更该把它留在身上
+## （对面挨打那一拍屋子暗到 25%，如果连它也压，最该看清的倒地反而看不见了）。
 func _apply_light_blend(v: float) -> void:
 	_light_blend = clampf(v, 0.0, 1.0)
 	if _spot != null:
 		_spot.light_energy = lerpf(room_energy_default, room_energy_night, _light_blend)
+	if _cat_spot != null:
+		_cat_spot.light_energy = lerpf(cat_energy_default, cat_energy_night, _light_blend)
 	if _ambient_env != null:
 		_ambient_env.ambient_light_energy = lerpf(ambient_default, ambient_night, _light_blend)
 
@@ -1918,12 +1945,15 @@ func _near_seat(p: Vector3) -> bool:
 
 ## 一侧全部卡位的世界变换（牌面朝上）。坐标来自 HouseSlots —— 那是
 ## tools/dump_slots.gd 从场景里读出来的（用户手摆的方块），这里不自己算。
+## 朝向必须和 HouseCards._slot_xf **同一张表**（house_slot_yaw.gd），
+## 否则发牌落点和真正摆上去的牌会差一个角度，看着像"牌放歪了"。
 func slot_transforms(side: int) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	var pts: Array = HouseSlots.NEAR if side == Rules.PLAYER else HouseSlots.FAR
-	var b := Basis(Vector3.UP, deg_to_rad(HouseSlots.CARD_YAW_DEG))
-	for p: Vector3 in pts:
-		out.append(Transform3D(b, p))
+	for i in pts.size():
+		var yaw: float = HouseSlots.CARD_YAW_DEG
+		yaw += HouseSlotYaw.yaw_of(i) if side == Rules.PLAYER else HouseSlotYaw.yaw_of_far(i)
+		out.append(Transform3D(Basis(Vector3.UP, deg_to_rad(yaw)), pts[i]))
 	return out
 
 ## 发牌：只有仓位（真正的发牌 / 点选在 HouseCards 里，那边还管猫的那排怎么飞过去）。

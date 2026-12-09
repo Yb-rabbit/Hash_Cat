@@ -177,7 +177,15 @@ func _run() -> void:
 	var btn: Button = hud.get("_overlay_btn")
 	_check(title != null and title.text.contains("哈尽了"), "结算幕标题写着「哈尽了」（终端结算）")
 	_check(body != null and not body.text.contains(" : "), "结算幕不写比分")
-	_check(body != null and body.text.contains("实弹"), "结算幕带本场统计（实弹/空包那几行）")
+	# 战绩表 2026-12 重排：原来是 6 行「A × B」，玩家原话「很杂，没有特别突出」。
+	# 现在是 4 行，一行只讲一件事 —— 这四条把「别再退回流水账」钉住。
+	_check(body != null and body.text.contains("坦克"), "结算幕带本场统计（「坦克 N 发」那一行）")
+	_check(body != null and body.text.contains("有效的过期"),
+		"统计第 1 行写「有效的过期」（这个游戏里过期才是实弹，见 Rules.Suit）")
+	_check(body != null and body.text.contains("最大分差"), "统计带「最大分差」（谁一直压着谁）")
+	_check(body != null and body.text.contains("本场用时"), "统计带「本场用时」")
+	_check(body != null and not body.text.contains("朝自己"),
+		"旧那行「朝自己 × 朝对面」已经删掉（玩家说太杂）")
 	_check(body != null and body.text.contains("你在终局对决中遗憾被击飞"),
 		"结算幕给出「被击飞」这句落点")
 	_check(body != null and not body.text.contains("每局血量"),
@@ -238,7 +246,7 @@ func _run() -> void:
 	hud.show_terminal_result({"cleared": true, "serial": 7})
 	_check(title.text == "#7 · 恭喜", "通关标题：带报号的「恭喜」")
 	_check(body.text.contains("你获得了本场所有鱼干！"), "通关文案：本场所有鱼干")
-	_check(body.text.contains("实弹"), "通关那屏同样带战绩表")
+	_check(body.text.contains("坦克") and body.text.contains("有效的过期"), "通关那屏同样带战绩表")
 	hud.hide_overlay()
 	_check(not hud.overlay_visible(), "喂完文案自己收掉")
 
@@ -248,7 +256,7 @@ func _run() -> void:
 	hud.show_terminal_result({"endless": true, "rounds": 9, "serial": 7})
 	_check(title.text == "#7 · 收手", "无尽收手：标题带报号的「收手」")
 	_check(body.text.contains("你带着第 9 轮的战绩离席"), "无尽收手：落点句带轮次")
-	_check(body.text.contains("实弹"), "无尽收手：同样带战绩表")
+	_check(body.text.contains("坦克"), "无尽收手：同样带战绩表")
 	_check(not body.text.contains(" : "), "无尽收手：同样不写比分")
 	hud.hide_overlay()
 	hud.show_terminal_result({"endless": true, "rounds": 4, "serial": 7, "failed": true})
@@ -898,6 +906,54 @@ func _run() -> void:
 			"猫头③两只猫的缩放一致（%.3f vs %.3f；量矮了会变成 0.764）" % [s1, s2])
 		cat2.queue_free()
 		await process_frame
+
+	# ---------------- 道具朝向：每格各自歪一点
+	# 玩家原话「所有道具朝向全部统一，太死板」。以前 _slot_xf() 给 8 格返回同一个
+	# 单位基（CARD_YAW_DEG = 0），所以东西一搬进格子就全部立正 —— 而中间散牌
+	# 早就有 PILE_YAW_DEG 的随手角度，一进格就没了。现在按**格子**给角度
+	# （house_slot_yaw.gd），发光框和牌用同一张表，永远不会错开。
+	var cards_view: Node = g.get_node_or_null("CardsView")
+	if cards_view != null:
+		var yaws: Array = []
+		var ymax := 0.0
+		for i in 8:
+			var xf: Transform3D = cards_view.call("_slot_xf", 0, i)
+			var y := rad_to_deg(atan2(-xf.basis.x.z, xf.basis.x.x))
+			yaws.append(y)
+			ymax = maxf(ymax, absf(y))
+		var distinct := 0
+		for i in yaws.size():
+			var seen_dup := false
+			for j in range(i + 1, yaws.size()):
+				if absf(float(yaws[i]) - float(yaws[j])) < 0.5:
+					seen_dup = true
+			if not seen_dup:
+				distinct += 1
+		_check(distinct >= 7, "道具格朝向各不相同（8 格里 %d 个互不重复）" % distinct)
+		_check(ymax <= 20.0, "朝向幅度温和（最大 %.1f° ≤ 20°，不至于压到邻格）" % ymax)
+		var xf_far: Transform3D = cards_view.call("_slot_xf", 1, 3)
+		var yf := rad_to_deg(atan2(-xf_far.basis.x.z, xf_far.basis.x.x))
+		_check(absf(yf - float(yaws[3]) - 3.0) < 0.01,
+			"对手那侧再偏 3°（它坐在对面，手是反的：%.1f° vs 玩家侧 %.1f°）" % [yf, float(yaws[3])])
+
+	# ---------------- 猫那盏追光：猫头终于落在光里
+	# 顶灯在 (0,2.355,0) 半角 37°，猫头顶 y≈1.27 时锥半径只剩 0.825 m，
+	# 而猫在 z=-1.12（离灯轴 1.15 m）→ 整颗头在锥外，只剩 ambient。
+	# 这盏专属的窄角灯就为它而加（见 house_presenter.cat_spot 的注释）。
+	var pres_light: Node = g.get_node_or_null("Presenter")
+	if pres_light != null:
+		var cs: SpotLight3D = pres_light.get("_cat_spot")
+		_check(cs != null, "场景里有 Lights/CatSpot（专门照对面那只）")
+		if cs != null:
+			var fwd := -cs.global_transform.basis.z
+			# 只要求「朝下、并且朝猫那一侧（-z）」—— 阈值不放太死：仰角是可以调的
+			# （2026-12-10 从 42.7° 收到 25.7°，为的是把锥底那圈收小，别压到桌面）。
+			_check(fwd.y < -0.5 and fwd.z < -0.25,
+				"追光朝下、朝猫（方向 %s）" % fwd)
+			# 亮度是玩家自己在编辑器里调的（场景里现在是 1.6 / 0.4），只要求「灯真的开着」。
+			_check(cs.light_energy > 0.01, "追光能量非零（%.2f）" % cs.light_energy)
+			_check(cs.spot_range < 3.0,
+				"追光射程收着（%.2f m），不会把后面的墙一起打亮" % cs.spot_range)
 
 	_finish()
 

@@ -34,6 +34,7 @@ extends Node3D
 
 const HouseSlots := preload("res://scripts/scene3d/house_slots.gd")
 const HouseItems := preload("res://scripts/scene3d/house_items.gd")
+const HouseSlotYaw := preload("res://scripts/scene3d/house_slot_yaw.gd")
 
 const SIDE_PLAYER := 0
 const SIDE_AI := 1
@@ -92,6 +93,13 @@ signal slot_hovered(slot: int)
 @export_range(1.0, 2.5, 0.05) var used_scale := 1.45
 ## 使用态：冲大用多久（秒）。
 @export_range(0.02, 0.6, 0.01) var used_in := 0.12
+## 使用态：顺手再绕竖轴拧多少度（0 = 不转）。
+##
+## 为什么要有这一下：耳机 / 大红叉的 glb 导入时就是**平躺着**的，槽位里再加偏转角
+## 也只是「摆歪」，读不出「被摆弄过」。用掉的那一瞬绕 Y 拧一下，才看得出它动过。
+## 只转 Y —— 立着的东西还是立着，不会翻倒。和冲大 / 上抬是同一条 tween 的并行分支，
+## 三个属性（scale / position / rotation）各写各的，互不覆盖。
+@export_range(0.0, 90.0, 1.0) var used_turn := 18.0
 ## 一次发好几张时，每张之间隔多久（秒）。
 @export_range(0.0, 0.4, 0.01) var deal_step := 0.07
 
@@ -263,13 +271,19 @@ func _make_card(side: int, i: int, id: String) -> Node3D:
 	return node
 
 
-## 某一侧第 i 格的世界变换（牌面朝上 + CARD_YAW_DEG 的朝向）。
+## 某一侧第 i 格的世界变换（位置 + 朝向）。
+##
+## 朝向 = HouseSlots.CARD_YAW_DEG（牌面本身的基准角）+ HouseSlotYaw 给的「随手摆」角度。
+## **按格子给、不按牌给**：悬停发光框（_update_glow）拿的是空格子、没有 id 可算，
+## 只有按格子才能让框和牌永远同一个朝向，不会错开（详见 house_slot_yaw.gd）。
 func _slot_xf(side: int, i: int) -> Transform3D:
 	var pts: Array = HouseSlots.NEAR if side == SIDE_PLAYER else HouseSlots.FAR
 	if i < 0 or i >= pts.size():
 		return Transform3D.IDENTITY
 	var p: Vector3 = pts[i] + Vector3(0.0, lift, 0.0)
-	return Transform3D(Basis(Vector3.UP, deg_to_rad(HouseSlots.CARD_YAW_DEG)), p)
+	var yaw: float = HouseSlots.CARD_YAW_DEG
+	yaw += HouseSlotYaw.yaw_of(i) if side == SIDE_PLAYER else HouseSlotYaw.yaw_of_far(i)
+	return Transform3D(Basis(Vector3.UP, deg_to_rad(yaw)), p)
 
 
 # ---------------------------------------------------------------- 中间散牌（你自己的手牌）
@@ -723,11 +737,19 @@ func _play_used_pose(node: Node3D, face: Node3D) -> void:
 		return
 	var start := node.transform
 	var base: Vector3 = start.basis.get_scale()      # glb 模型自带 MODEL_SCALE，别写死 ONE
+	## 起点角度用 rotation.y 而不是从 basis 反解：这里只有绕 Y 的偏转（_slot_xf 给的），
+	## 没有 roll/pitch，欧拉分解出来的 y 就是它现在的朝向。
+	var yaw0 := node.rotation.y
 	var tw := create_tween()
 	tw.tween_property(node, "scale", base * used_scale, used_in) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.parallel().tween_property(node, "position",
 		start.origin + Vector3(0.0, 0.012, 0.0), used_in)
+	# 拧一下：只写 rotation:y，不碰 scale / position —— 三条并行分支互不覆盖。
+	# 耳机 / 大红叉这些「平躺着」的模型就是靠这一下读出「被摆弄过」。
+	if used_turn > 0.0:
+		tw.parallel().tween_property(node, "rotation:y", yaw0 + deg_to_rad(used_turn), used_in) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_interval(maxf(used_hold - used_in, 0.0))
 	tw.tween_callback(_shrink_out.bind(node))
 
