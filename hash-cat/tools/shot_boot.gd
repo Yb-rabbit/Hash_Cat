@@ -1,6 +1,6 @@
 extends SceneTree
 ## 开场终端页截图（工具，不属于游戏逻辑）：拍「打字中」和「菜单出来」两张。
-## 用法：& $env:GODOT_PATH --path . --script res://tools/shot_boot.gd
+## 用法：.\tools\godot.ps1 --script res://tools/shot_boot.gd
 ## 产物：shots/boot_typing.png、shots/boot_menu.png
 
 const SCENE := "res://scenes/menu/TerminalBoot.tscn"

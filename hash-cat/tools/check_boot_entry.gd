@@ -1,6 +1,6 @@
 extends SceneTree
 ## 一次性冒烟（不属于游戏逻辑）：开场终端页点「开始游戏」是不是真的进了 HOUSE3D。
-## 用法：& $env:GODOT_PATH --headless --path . --script res://tools/check_boot_entry.gd
+## 用法：.\tools\godot.ps1 --headless --script res://tools/check_boot_entry.gd
 
 const SCENE := "res://scenes/menu/TerminalBoot.tscn"
 

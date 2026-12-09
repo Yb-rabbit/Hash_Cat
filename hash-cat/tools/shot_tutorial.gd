@@ -1,6 +1,6 @@
 extends SceneTree
 ## 教程取证截图（工具，不属于游戏逻辑）。
-##   & $env:GODOT_PATH --path . --script res://tools/shot_tutorial.gd
+##   .\tools\godot.ps1 --script res://tools/shot_tutorial.gd
 ## 产物 shots/tutorial_*.png：铭牌 / 报号 / 押一条 / 打自己 / 做局 / 最后一发 / 黑底独白 / 收黑
 
 const SCENE := "res://scenes/TutorialShow.tscn"

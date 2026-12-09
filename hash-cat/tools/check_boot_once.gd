@@ -1,6 +1,6 @@
 extends SceneTree
 ## 一次性取证（工具，不属于游戏逻辑）：**开场那 7 行在任何操作下都不许出现第二次**。
-## 用法：& $env:GODOT_PATH --headless --path . --script res://tools/check_boot_once.gd
+## 用法：.\tools\godot.ps1 --headless --script res://tools/check_boot_once.gd
 ##
 ## 玩家原话："为什么不能保证 WAITING 跟它上面那些，在 menu 的任何时刻都不输出第二次" /
 ## "那七行就是会在点开始游戏的时候一起被重放啊？"

@@ -1,6 +1,6 @@
 extends SceneTree
 ## 一次性冒烟（不属于游戏逻辑）：开始页 → 教程（真的演完）→ 屋子，这条链路接得上吗。
-##   & $env:GODOT_PATH --headless --path . --script res://tools/check_boot_flow.gd
+##   .\tools\godot.ps1 --headless --script res://tools/check_boot_flow.gd
 ## 退出码 0 = 全通。
 ##
 ## 重点两件事：

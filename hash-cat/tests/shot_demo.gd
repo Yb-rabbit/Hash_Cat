@@ -1,6 +1,6 @@
 extends SceneTree
 ## 2D 演出截图辅助（不属于游戏逻辑）：揭晓 / 弹出 / 装填分堆 / 落位各拍一张。
-## 用法：& $env:GODOT_PATH --path . --script res://tests/shot_demo.gd -- --noanim
+## 用法：.\tools\godot.ps1 --script res://tests/shot_demo.gd -- --noanim
 
 func _initialize() -> void:
 	_run()

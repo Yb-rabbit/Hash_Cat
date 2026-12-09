@@ -2,7 +2,7 @@ extends SceneTree
 ## HOUSE3D 抓图：把真实流程跑起来，**等到某一拍**自动抓一张 —— 用来核对「镜头 / 灯 /
 ## 数字 / 子弹位置」这些只能在画面里看出来的东西。
 ##
-##   & $env:GODOT_PATH --path . --script res://tools/shot_house3d.gd -- --shot=<绝对路径> --when=board --auto3d --seed=7
+##   .\tools\godot.ps1 --script res://tools/shot_house3d.gd -- --shot=shots/over.png --when=board --auto3d --seed=7
 ##
 ## --when=board  计分机中间翻出局号的那一刻（看 "-"→"1"、血量、灯）
 ## --when=ammo   弹药盒里第一发子弹落进槽位的那一刻（看有没有穿模）

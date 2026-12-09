@@ -5,17 +5,25 @@ Godot 4.7 纯脚本实现的双猫俄罗斯轮盘。**2D 版已升级到《恶�
 每次装填 2~8 条「薄荷」（新鲜 = 空包弹 / 过期 = 实弹），道具 **第 1 局一张不发 → 第 2 局四张 → 第 3 局七张**，
 三局全胜才算通关。3D 版仍是独立的「火锅盘」玩法。
 
-美术全部是几何占位节点（Polygon2D / Label / ColorRect / Panel），**不使用图片、动画、音效、shader**；
-外部资源只有两个主题文件（`theme/cat_theme.tres` 的全局 `SystemFont`、`theme/start_menu.tres` 的开始页样式）
-和一份音频总线布局（`audio/default_bus_layout.tres`：`Master ← Music / SFX`）。
-**现在游戏里一个音频节点都没有**，两条总线是给以后加音乐 / 音效预留的通道。
+美术全部是几何占位节点（Polygon2D / Label / ColorRect / Panel），**不使用图片、动画、shader**；
+外部资源是两个主题文件（`theme/cat_theme.tres` 的全局 `SystemFont`、`theme/start_menu.tres` 的开始页样式）、
+一份音频总线布局（`audio/default_bus_layout.tres`：`Master ← Music / SFX`），以及 `audio/sfx/*.wav`。
+**音效已经接上**（命中 / 空炮 / 装填 / 换弹 / 点击等，`AudioStreamPlayer` 走 `SFX` 总线，`tests/test_sfx.gd` 守着）；
+**背景音乐还没做**，`Music` 总线就是给它留的位置。
 
 ## 运行
 
 ```powershell
-# 用配置好的 Godot 可执行文件直接跑项目（先进开始页）
-& $env:GODOT_PATH --path .
+# 跑项目（先进开始页）。.\tools\godot.ps1 是工程自带的启动器：
+#   自动找 Godot（GODOT_PATH → PATH 里的 godot / godot4 → Windows 常见安装目录），
+#   自动把 --path 指向工程根，其余参数原样透传。
+# 所以不用配环境变量、不用 cd；想指定版本就 setx GODOT_PATH "<你的 Godot 可执行文件>"。
+# Linux / macOS 用 ./tools/godot.sh，参数完全一样。
+.\tools\godot.ps1
 ```
+
+> 若 PowerShell 报「因为在此系统上禁止运行脚本」，改用 `tools\godot.cmd`（内部已 `-ExecutionPolicy Bypass`），
+> 或先执行 `Set-ExecutionPolicy -Scope Process Bypass`。
 
 或用 Godot 编辑器打开本目录，按 F5。**主场景是开始页 `res://scenes/StartMenu.tscn`**：
 `开始游戏` → 匹配邀请页（接受 = 无尽 / 婉拒 = 经典）→ 进 2D 对局；`设置` 是盖在主页上的浮层；`退出` 直接关游戏。
@@ -71,9 +79,9 @@ Godot 4.7 纯脚本实现的双猫俄罗斯轮盘。**2D 版已升级到《恶�
   **音量现在调不出声音**：游戏里还没有任何 `AudioStreamPlayer`，两条总线只是先把通道接好，
   以后加音效时把 `AudioStreamPlayer.bus` 设成 `"Music"` 或 `"SFX"` 就自动受控。
 - **模式粘住**：进对局之后 `R` 重开、「再来一场」都保持当前模式（无尽输了还是无尽）；要换模式就重开游戏。
-- **改完看成品**：`& $env:GODOT_PATH --path . --script res://tests/shot_demo.gd -- --noanim` →
+- **改完看成品**：`.\tools\godot.ps1 --script res://tests/shot_demo.gd -- --noanim` →
   `shots/2d_start_menu.png`、`shots/2d_start_invite.png`、`shots/2d_start_settings.png`。
-- `tests/test_start_menu.gd`（69 项）守着这份契约：三层节点在不在、`@export` 引用接没接上、
+- `tests/test_start_menu.gd`（70 项）守着这份契约：三层节点在不在、`@export` 引用接没接上、
   点「开始游戏」不写模式、接受 / 婉拒记对模式、设置浮层开关、两个滑块真的改了对应总线音量、
   两个画面按钮共用 `ButtonGroup`（永远只有一个亮着）、headless 下 `apply_display()` 不发窗口命令、
   1280×720 与 1600×900 下按钮列仍居中且在画面内、`run/main_scene` 是否还是开始页。
@@ -83,13 +91,14 @@ Godot 4.7 纯脚本实现的双猫俄罗斯轮盘。**2D 版已升级到《恶�
 `scenes/Main.tscn` 是对局场景（从开始页点进来就是它；也可以直接指定它跳过开始页）：
 
 ```powershell
-& $env:GODOT_PATH --path . res://scenes/Main.tscn
+.\tools\godot.ps1 res://scenes/Main.tscn
 
-# 直接进无尽（跳过开始页；首轮 3 点生命，之后每轮 ±1 夹在 2~5，道具每两轮解锁一张，只有输才结束）
-& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --endless
+# 直接进无尽（跳过开始页；首轮 3 点生命，之后每轮 ±1 夹在 2~5，每三连胜问一次「继续 / 收手」，
+# 继续 = 血量上限 +1（封顶 +2，最高 7），道具每两轮解锁一张）
+.\tools\godot.ps1 res://scenes/Main.tscn -- --endless
 
 # 显式指定经典（同样跳过开始页，自动化里用得上）
-& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --classic
+.\tools\godot.ps1 res://scenes/Main.tscn -- --classic
 ```
 
 模式来源优先级：命令行 `--endless` / `--classic` > 开始页选的 > 经典。
@@ -123,16 +132,16 @@ Godot 4.7 纯脚本实现的双猫俄罗斯轮盘。**2D 版已升级到《恶�
 
 ```powershell
 # 冒烟：自动打完 2 场后 quit(0)
-& $env:GODOT_PATH --headless --path . res://scenes/Main.tscn --autoplay
+.\tools\godot.ps1 --headless res://scenes/Main.tscn --autoplay
 
 # 截图（--helpopen / --logopen 打开对应面板；默认两者都收起）
-& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --shot=./shots/2d_mint.png
-& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --shot=./shots/2d_help.png --helpopen
-& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --shot=./shots/2d_log.png --logopen
+.\tools\godot.ps1 res://scenes/Main.tscn -- --shot=./shots/2d_mint.png
+.\tools\godot.ps1 res://scenes/Main.tscn -- --shot=./shots/2d_help.png --helpopen
+.\tools\godot.ps1 res://scenes/Main.tscn -- --shot=./shots/2d_log.png --logopen
 
 # 拍演出帧（--shotslow 打开动画，--shotdelay 从装填演出开始计时；1.2 秒正好在「停 3 秒」中间）
-& $env:GODOT_PATH --path . res://scenes/Main.tscn -- --shot=./shots/2d_load.png --shotslow --shotdelay=1.2 --seed=7
-& $env:GODOT_PATH --path . --script res://tests/shot_demo.gd -- --noanim   # 揭晓 / 弹出 / 落位各一张
+.\tools\godot.ps1 res://scenes/Main.tscn -- --shot=./shots/2d_load.png --shotslow --shotdelay=1.2 --seed=7
+.\tools\godot.ps1 --script res://tests/shot_demo.gd -- --noanim   # 揭晓 / 弹出 / 落位各一张
 ```
 
 ## 3D 灰盒（独立场景）
@@ -143,10 +152,10 @@ Godot 4.7 纯脚本实现的双猫俄罗斯轮盘。**2D 版已升级到《恶�
 
 ```powershell
 # 直接看 3D 灰盒
-& $env:GODOT_PATH --path . res://scenes/Table3D.tscn
+.\tools\godot.ps1 res://scenes/Table3D.tscn
 
 # 截一张图后自动退出（路径任意；可加 --mood=debt|sweet|focus、--turn=1）
-& $env:GODOT_PATH --path . res://scenes/Table3D.tscn -- --shot=./shots/01_mood_default.png
+.\tools\godot.ps1 res://scenes/Table3D.tscn -- --shot=./shots/01_mood_default.png
 ```
 
 运行时按键：`1` 默认 / `2` 疯批（同时触发 `account_recorded`）/ `3` 乖巧 / `4` 只留锅光 /
@@ -165,11 +174,11 @@ Godot 侧直接用 glb 自带的材质，不再补平色。灯光相反：glb **
 
 ```powershell
 # 打开预览场景（F6）
-& $env:GODOT_PATH --path . res://scenes/HotpotPreview.tscn
+.\tools\godot.ps1 res://scenes/HotpotPreview.tscn
 
 # 截三张验收图后自动退出（窗口必须是正常大小，最小化窗口不渲染、截不出图）
-& $env:GODOT_PATH --path . res://scenes/HotpotPreview.tscn -- --shot=./shots/hotpot_main.png --still --cam=player
-& $env:GODOT_PATH --path . res://scenes/HotpotPreview.tscn -- --shot=./shots/hotpot_window.png --still --cam=window
+.\tools\godot.ps1 res://scenes/HotpotPreview.tscn -- --shot=./shots/hotpot_main.png --still --cam=player
+.\tools\godot.ps1 res://scenes/HotpotPreview.tscn -- --shot=./shots/hotpot_window.png --still --cam=window
 ```
 
 运行时按键：`右键拖动` 转头 / `WASD` 平移 / `Q E` 升降 / `Shift` 加速 / `滚轮` 变焦 /
@@ -209,16 +218,16 @@ CLI：`--cam=player|entry|overview|window`、`--frame=N`（取运镜第 N 帧的
 
 ```powershell
 # 重新生成内置 11 张道具（源表在 tools/make_cards.gd 的 BUILTIN）
-& $env:GODOT_PATH --headless --path . --script res://tools/make_cards.gd
+.\tools\godot.ps1 --headless --script res://tools/make_cards.gd
 
 # 玩法自检：道具表 / 装盘 / 上火 0-2-4 / 白赚回合 / 封条覆盖 / 私知 / 撤盘换位 / 200 局自动对局
-& $env:GODOT_PATH --headless --path . --script res://tests/test_game3d.gd
+.\tools\godot.ps1 --headless --script res://tests/test_game3d.gd
 ```
 
 ## 3D 可玩场景（P2：信息全部上桌，没有 HUD 数字）
 
 把玩法层接到灰盒桌子上：`scenes/Table3DGame.tscn`（根节点挂 `table3d_game.gd`）里实例化
-`Table3D.tscn`。**现在按 F5 跑的就是它**，2D 版用 `--path . res://scenes/Main.tscn` 单独启动。
+`Table3D.tscn`。**现在按 F5 跑的就是它**，2D 版用 `.\tools\godot.ps1 res://scenes/Main.tscn` 单独启动。
 
 托盘是**静态**的：8 个凹位一字排开，从**左到右**就是队列顺序（前 6 格是这一弹匣，最后 2 格留给加菜）。
 金环套住的那一格 = 下一盘要吃的；靠近你这一侧的那盏小铜灯亮着 = 该你动筷，灯挪到对面 = 猫在动筷。
@@ -247,14 +256,14 @@ HUD 只剩「能点的地方」：手牌按钮、`自己吃 / 夹给它`、出�
 
 ```powershell
 # 直接进玩法（等价于 F5）
-& $env:GODOT_PATH --path . res://scenes/Table3DGame.tscn
+.\tools\godot.ps1 res://scenes/Table3DGame.tscn
 
 # 截图：--demo 先打一张辣椒（封条 + 私知筹码）；--demo2 再开一罐加菜并点两颗上火
-& $env:GODOT_PATH --path . res://scenes/Table3DGame.tscn -- --shot=./shots/p2_tray.png --demo
-& $env:GODOT_PATH --path . res://scenes/Table3DGame.tscn -- --shot=./shots/p2_jar.png --demo2
+.\tools\godot.ps1 res://scenes/Table3DGame.tscn -- --shot=./shots/p2_tray.png --demo
+.\tools\godot.ps1 res://scenes/Table3DGame.tscn -- --shot=./shots/p2_jar.png --demo2
 
 # 可玩场景自检：托盘 / 封条 / 扣碗 / 私知筹码 / 空盘落地 / 出局 / 重开 / 猫的回合
-& $env:GODOT_PATH --headless --path . --script res://tests/test_game3d_scene.gd
+.\tools\godot.ps1 --headless --script res://tests/test_game3d_scene.gd
 ```
 
 分层：`battle3d.gd` 只算规则（零节点）；`props3d.gd` 把公开数字摆成实物；`tray3d.gd` 只管托盘几何与行动灯；
@@ -471,33 +480,33 @@ shots/p2_nohud.png         # 关掉 2D 层后的验收图（--shot --demo2 --noh
 ## 测试
 
 ```powershell
-# 2D 规则自检（184 项）
-& $env:GODOT_PATH --headless --path . --script res://tests/test_rules.gd
+# 2D 规则自检（203 项）
+.\tools\godot.ps1 --headless --script res://tests/test_rules.gd
 
-# 开始页自检（69 项：三层结构 / @export 引用 / 点按钮与 Esc / 设置浮层与两条总线 / 画面按钮互斥 / 布局安全区与缩放居中）
-& $env:GODOT_PATH --headless --path . --script res://tests/test_start_menu.gd
+# 开始页自检（70 项：三层结构 / @export 引用 / 点按钮与 Esc / 设置浮层与两条总线 / 画面按钮互斥 / 布局安全区与缩放居中）
+.\tools\godot.ps1 --headless --script res://tests/test_start_menu.gd
 
-# 开场终端页自检（108 项：主场景指向 / 节点与 @export 接线 / 打字与跳过 / 窗体留白与上限 / 三行原地换文案 / 设置卡只动音量 / 菜单猫：不吃点击、跟菜单同一条时间线、三行三个歪头、头角夹紧、不越出窗体）
-& $env:GODOT_PATH --headless --path . --script res://tests/test_terminal_boot.gd
+# 开场终端页自检（128 项：主场景指向 / 节点与 @export 接线 / 打字与跳过 / 窗体留白与上限 / 三行原地换文案 / 设置卡只动音量 / 菜单猫：不吃点击、跟菜单同一条时间线、三行三个歪头、头角夹紧、不越出窗体）
+.\tools\godot.ps1 --headless --script res://tests/test_terminal_boot.gd
 
-# 2D 场景自检（178 项：圆点枪膛 / 血格重建 / 空格不画 / 按钮伤害数字 / 界面不写操作说明 / 长按 Esc 回主界面（防误触 + 光条进度）/ pill / 日志流水与说明开合 / 局终遮罩 / 演出只读与输入锁 / 停留 3 秒与按键跳过 / 开火四拍 / 道具标识与黄油生命周期、化掉演出 / 开始页选无尽后的入口）
-& $env:GODOT_PATH --headless --path . --script res://tests/test_main_scene.gd
+# 2D 场景自检（183 项：圆点枪膛 / 血格重建 / 空格不画 / 按钮伤害数字 / 界面不写操作说明 / 长按 Esc 回主界面（防误触 + 光条进度）/ pill / 日志流水与说明开合 / 局终遮罩 / 演出只读与输入锁 / 停留 3 秒与按键跳过 / 开火四拍 / 道具标识与黄油生命周期、化掉演出 / 开始页选无尽后的入口）
+.\tools\godot.ps1 --headless --script res://tests/test_main_scene.gd
 
 # 2D 无头全流程冒烟（自动打完两场后退出；不经过开始页）
-& $env:GODOT_PATH --headless --path . res://scenes/Main.tscn --autoplay
+.\tools\godot.ps1 --headless res://scenes/Main.tscn --autoplay
 
 # 3D 灰盒结构自检
-& $env:GODOT_PATH --headless --path . --script res://tests/test_scene3d.gd
+.\tools\godot.ps1 --headless --script res://tests/test_scene3d.gd
 
 # 3D 玩法逻辑自检（P0）
-& $env:GODOT_PATH --headless --path . --script res://tests/test_game3d.gd
+.\tools\godot.ps1 --headless --script res://tests/test_game3d.gd
 
 # 3D 可玩场景自检（P1）
-& $env:GODOT_PATH --headless --path . --script res://tests/test_game3d_scene.gd
+.\tools\godot.ps1 --headless --script res://tests/test_game3d_scene.gd
 ```
 
-2D 三套共 431 项检查，全部退出码 0 表示绿灯（3D 那几套与进度无关，纪律见 `AGENTS.md`）：
-`test_rules` 184 / `test_main_scene` 178 / `test_start_menu` 69。
+2D 三套共 456 项检查，全部退出码 0 表示绿灯（3D 那几套与进度无关，纪律见 `AGENTS.md`）：
+`test_rules` 203 / `test_main_scene` 183 / `test_start_menu` 70。
 
 `tests/test_start_menu.gd` 覆盖：`StartMenu.tscn` 可加载、`run/main_scene` 仍指向它、根节点是 `Control`、
 `Layout/MainPage`（标题 + `StartButton` / `SettingsButton` / `QuitButton`）、`Layout/ModePage`
