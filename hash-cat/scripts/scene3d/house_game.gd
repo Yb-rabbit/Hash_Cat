@@ -1534,6 +1534,10 @@ func _round_over() -> void:
 	# **放在台词之前**：这样「这一局结束了」那几句是在静默里说完的；
 	# 结算曲由 _play_result_music 在结算幕摆出来时接上（它会补齐剩余静默）。
 	Music.stop()
+	## 整场结束：镜头**从这一刻起**就开始往全景抬（和「你赢了 / 它赢了」那句并行）。
+	## 10 秒正好盖住台词 + round_pause；结算幕要等抬到位才落（见 _end_overlay）。
+	if match_flow.over:
+		_rise_to_overview()
 	print("[3d] 第 %d %s结束：%s" % [
 		match_flow.round_index, match_flow.round_word(), "你赢" if player_won else "它赢",
 	])
@@ -1662,15 +1666,17 @@ func _ask_pick(title: String, body: String, options: PackedStringArray) -> int:
 ## 所以一次存活里最多弹「连胜 ÷ 3」次，不会打断节奏。
 func _ask_continue() -> void:
 	var rounds_done: int = match_flow.round_index
+	## 按钮只说「要什么」，不说「会怎样」：以前那颗写「继续 · 上限 +1」——
+	## 上限到了封顶之后它还在承诺 +1，等于在白纸上撒谎（玩家原话：别报数字）。
 	var pick := await _ask_pick("三连胜",
-		"撑到第 %d 轮。继续，还是收手？" % rounds_done,
-		PackedStringArray(["继续 · 上限 +1", "收手 · 结算"]))
+		"撑到第 %d 轮。还要更多鱼干，还是收手？" % rounds_done,
+		PackedStringArray(["要更多鱼干", "收手 · 结算"]))
 	_endless_streak = 0          ## 问过就清零：下一次要再赢三轮才问
 	if pick == 1:
 		await _endless_overlay(false)     ## 收手 = 带着战绩离席
 		return
 	match_flow.rules.bump_hp()
-	print("[3d] 继续：血量上限 +%d → 下一轮上限 %d" % [
+	print("[3d] 继续：hp_bonus=%d（下一轮上限 %d）" % [
 		match_flow.rules.hp_bonus, match_flow.rules.hp_for_round(match_flow.round_index + 1),
 	])
 	if not match_flow.next_round():
@@ -1695,6 +1701,11 @@ func _endless_overlay(failed: bool) -> void:
 	])
 	if _hud == null:
 		return
+	## 抬升 + 结尾那句（幕要等镜头停住才落：抬着幕出来，字是钉在屏幕上的，
+	## 背景在动、字不动 —— 读起来就是「台词粘在画面上飘」）。
+	_rise_to_overview()
+	if _pres != null:
+		await _pres.await_result_crane()
 	_hud.call("show_terminal_result", _stats_snapshot())
 	_awaiting_overlay = true
 	# 结算曲：收手 = 赢（result_win），被打空 = 输（result_lose）。
@@ -1707,10 +1718,35 @@ func _endless_overlay(failed: bool) -> void:
 		print("[3d] 结算幕挂着不自动点（auto_restart=false / --no-auto-restart）")
 		return
 	if _auto and _auto_restarts < 1:
-		_auto_restarts += 1
-		await _wait(0.6)
-		print("[3d] --auto3d：自动点一次「再来一场」（验证按钮那条路）")
-		_on_overlay_pressed()
+		await _auto_click_overlay()
+
+
+## 结算抬升：起抬 + 那句结尾台词。
+##
+## 起抬是**幂等**的（presenter 里短路），所以一条路上会调两次：
+##   ① `_round_over`（`match_flow.over` 那一刻）—— 抢那 10 秒，和台词并行；
+##   ② 摆幕之前 —— 确认。**无尽收手那条路没经过 ①**（它 over == false），靠的就是这次。
+##
+## 台词走 `_say_once`（先 settle 后判 once）：镜头正在抬，settle 最多等 2 秒，
+## 于是这句浮在抬升开头，而不是 10 秒抬完才说（那时结算幕已经压上来了）。
+func _rise_to_overview() -> void:
+	if _pres != null:
+		_pres.start_result_crane()
+	_say_once(&"crane")
+
+
+## `--auto3d`：自动点一次结算幕。
+## 通关 / 收手那两幕的「再来一场」是藏起来的 —— 点一颗看不见的按钮等于没验证，
+## 那一幕就点「回主界面」（同一个出口 request_home）。
+func _auto_click_overlay() -> void:
+	_auto_restarts += 1
+	await _wait(0.6)
+	if _hud != null and not _hud.overlay_primary_visible():
+		print("[3d] --auto3d：自动点「回主界面」（这一幕只留了它）")
+		request_home()
+		return
+	print("[3d] --auto3d：自动点一次「再来一场」（验证按钮那条路）")
+	_on_overlay_pressed()
 
 
 ## 整场结算。**一个比分都不写，也不提「几局几胜」** —— 原版没有那一套：
@@ -1737,6 +1773,10 @@ func _end_overlay() -> void:
 		Settings.mark_classic_cleared()      ## 通关经典三局 → 无尽从此解锁
 	else:
 		await _play_defeat_scene()           ## ★ 失败场景接在这里（空实现 = 直接进结算）
+	## 抬升 + 结尾那句：三局打完（不管通关还是判负）都是同一段收尾。
+	_rise_to_overview()
+	if _pres != null:
+		await _pres.await_result_crane()
 	if _hud != null:
 		_hud.call("show_terminal_result", _stats_snapshot())
 		_awaiting_overlay = true
@@ -1748,10 +1788,7 @@ func _end_overlay() -> void:
 		# 这时候只有那颗「再来一场」吃点击（_awaiting_overlay 期间别的输入一概不接）。
 		print("[3d] 结算幕挂着不自动点（auto_restart=false / --no-auto-restart）")
 	elif _auto and _auto_restarts < 1:
-		_auto_restarts += 1
-		await _wait(0.6)
-		print("[3d] --auto3d：自动点一次「再来一场」（验证按钮那条路）")
-		_on_overlay_pressed()
+		await _auto_click_overlay()
 
 
 ## 失败场景（★ 这一块留给作者自己写：镜头 / 台词 / 黑幕都行）。

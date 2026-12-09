@@ -39,6 +39,7 @@ const STAGES: Array[StringName] = [
 	&"over",         ## 17 结算幕 + "再来一场"按钮
 	&"red_cross",    ## 18 大红叉：盒子开缝退出这一发（灯排亮真色 → 熄灭）
 	&"butter",       ## 19 黄油：糊在被跳过那一方的分数上，直到围困被消费才化掉
+	&"crane",        ## 20 结算抬升：镜头慢慢抬到全景（10 秒；anim 关着 = 立刻到位）
 ]
 
 var fails := 0
@@ -215,6 +216,7 @@ func _run_stage(name: String) -> void:
 		"over": await _stage_over()
 		"red_cross": await _stage_red_cross()
 		"butter": await _stage_butter()
+		"crane": await _stage_crane()
 		_: _check(false, "未知阶段：%s" % name)
 
 
@@ -1006,15 +1008,42 @@ func _stage_revive() -> void:
 # ---------------------------------------------------------------- ⑯ 结算幕
 
 func _stage_over() -> void:
-	_hud.show_overlay("终局：你赢了", "三局全胜。\n对面那只把爪子收了回去。", "再来一场")
+	# 通关那一幕的形状：主按钮**藏起来**，只留「回主界面」+ 底下一句小字
+	#（和实机一致 —— 见 house_hud.show_terminal_result 的判据）。
+	_hud.show_overlay("终局：你赢了", "三局全胜。\n对面那只把爪子收了回去。", "再来一场",
+		false, HouseHud.OVERLAY_NOTE_TEXT)
 	await _wait_frames(2)
 	_check(_hud.overlay_visible(), "over：结算幕摆出来了")
+	_check(not _hud.overlay_primary_visible(), "over：主按钮藏着（通关只留回主界面）")
+	_check(_hud.overlay_note_text() == HouseHud.OVERLAY_NOTE_TEXT,
+		"over：底下是那句小字（%s）" % HouseHud.OVERLAY_NOTE_TEXT)
 	_game.set("_awaiting_overlay", true)
 	var before := int(_game.rounds_started)
 	await _game.call("_on_overlay_pressed")
 	_check(not _hud.overlay_visible(), "over：点「再来一场」→ 幕收走")
 	_check(await _wait_until(func() -> bool: return int(_game.rounds_started) > before, 1200),
 		"over：整场归零，重新开第 1 局")
+
+
+# ---------------------------------------------------------------- ⑳ 结算抬升
+
+## 结算抬升：镜头从这里抬到 `overview`。**headless（`_fast`）下走 0 过渡**，
+## 所以这一段测的是「起没起抬 / 幂等 / 落到哪台机位 / 呼吸倍数调没调大」，
+## 不是那条 10 秒的缓动 —— 缓动要看就实机 `--only=crane`（有窗口时才会真播 10 秒）。
+func _stage_crane() -> void:
+	var rig := _root.get_node_or_null("Cameras/CamRig")
+	var cam := _root.get_node_or_null("Cameras/CamOverview") as Camera3D
+	_check(rig != null and cam != null, "crane：CamRig / CamOverview 都在场景里")
+	if rig == null or cam == null:
+		return
+	_pres.start_result_crane()
+	_check(bool(_pres.get("_crane_run")), "crane：起抬（幂等旗置上）")
+	_check(is_equal_approx(float(rig.get("_breathe_scale")), float(_pres.get("crane_breathe"))),
+		"crane：呼吸放大到 %.2f×（远景里才看得出来）" % float(_pres.get("crane_breathe")))
+	_pres.start_result_crane()                    ## 第二次必须什么都不做
+	await _pres.await_result_crane()
+	_check(cam.current, "crane：镜头停在 overview 那台机位")
+	_check(not bool(rig.call("moving")), "crane：抬完是停住的（还在飘就是没抬到位）")
 
 
 # ---------------------------------------------------------------- ⑱ 大红叉

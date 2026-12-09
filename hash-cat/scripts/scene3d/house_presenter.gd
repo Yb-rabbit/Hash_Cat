@@ -119,6 +119,14 @@ signal step_finished(id: StringName)
 ## 装填：落位完停住多久再回主视角（读这一排灯）。
 @export var load_out := 0.8
 
+## ── 结算抬升（三局打完 / 无尽收手：镜头从座位慢慢抬到全景）──
+## 抬到 `overview` 用多久（秒）。玩家要的就是「十秒」，这是定稿值 ——
+## 它不是过场，是给结算幕垫的那一段静，别调快。
+@export var crane_time := 10.0
+## 抬起来之后呼吸放大多少倍。远景里人和桌子在画面中都变小，
+## 0.12° / 0.004m 那个幅度就彻底看不出来了（`CamRig.breathe_to`）。
+@export_range(0.0, 4.0, 0.05) var crane_breathe := 2.2
+
 ## ── 音效长度上限（秒）：0 = 播完整文件 ──
 ## 你做的几条音效自带长尾（fire 2.66s / shuffle 2.66s / impact 1.33s）。
 ## 长尾完整播完会和下一拍撞在一起 —— 几条叠着就是「嗡」的一片，听不出
@@ -500,6 +508,8 @@ var _cat_tw: Tween = null
 var _cat_peak_tw: Tween = null
 var _blend_cam_saved := Transform3D.IDENTITY   ## 门外机位接管前的位姿（过渡完原样还回去）
 var _blend_cam_fov := 0.0
+## 结算抬升起过一次没有（起过 = 幂等短路；新的一场在 present_round_start 里复位）。
+var _crane_run := false
 
 
 func _ready() -> void:
@@ -808,6 +818,37 @@ func camera_stats() -> String:
 		return "（没有 director）"
 	return _dir.stats()
 
+# ---------------------------------------------------------------- 结算抬升
+
+## 结算前的「慢慢抬起来」：镜头从这里抬到 `overview`。**不 await** ——
+## 起抬那一刻就该和台词一起跑，别把 10 秒加在结算前面。
+##
+## 三条规矩：
+##   ① **幂等**：`_round_over` 先起一次（和「你赢了」那句并行，抢满那 10 秒），
+##      结算幕摆出来之前再调一次只是确认 —— 第二次什么都不做，不会又抬一遍。
+##   ② **先判 is_current**：眼线相机没接管（截图工具用固定机位）时不许抢镜头。
+##   ③ `anim` 关着（自检 / 抓图）走 0 过渡：直接坐到全景。不为一段看不见的
+##      慢动作让测试白等 10 秒，而且抓图拿到的是「抬完之后」那一帧。
+func start_result_crane() -> void:
+	if _crane_run or _dir == null or _rig == null:
+		return
+	if not _rig.is_current():
+		return
+	_crane_run = true
+	_rig.breathe_to(crane_breathe)
+	_dir.play(&"overview", crane_time if anim else 0.0)
+
+
+## 等抬到位（结算幕要等镜头停下来才落）。没起过 / anim 关着 = 只等一帧。
+func await_result_crane() -> void:
+	if not _crane_run or _rig == null or not anim:
+		await get_tree().process_frame
+		return
+	var left := crane_time + 0.6
+	while _rig.moving() and left > 0.0 and is_inside_tree():
+		await get_tree().process_frame
+		left -= get_process_delta_time()
+
 # ---------------------------------------------------------------- 开局初始化
 
 ## 开局初始化 —— 顺序就是玩家看到的顺序，一拍都不许加戏：
@@ -850,6 +891,16 @@ func present_wake() -> void:
 
 func present_round_start(round_index: int, hp_max: int) -> void:
 	step_started.emit(&"board")
+	## 上一场是「抬到全景」结束的（结算抬升）：新的一场第一件事是**硬坐回座位**。
+	## 不这么做的话会从高空用 0.7s 被吸回 `count` —— 那一下比黑幕还晕，
+	## 而且玩家刚点完「再来一场」，眼前应该已经是牌桌。
+	if _crane_run:
+		_crane_run = false
+		if _rig != null:
+			_rig.breathe_to(1.0)
+			var seat := _cam(&"player")
+			if seat != null and not _rig.moving():
+				_rig.adopt(seat)
 	## 新一局：上一条命留下的灯光冲击欠账一律作废（黑幕里被打断 / 换局也不许带过来）。
 	_kill_hit_flash()
 	## 猫那盏也归位：上一局它可能是「被打死 → 灯一直压着」结束的

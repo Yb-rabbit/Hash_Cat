@@ -176,6 +176,13 @@ func _run() -> void:
 	_check(flow.over and flow.failed and not flow.revived, "第 3 局输：真死（不能救）")
 	game._round_over()
 	_check(await _wait_until(func() -> bool: return hud.overlay_visible(), 900), "结算幕出现")
+	# ---- 结算抬升：幕落下来之前，镜头已经抬到全景（那 10 秒）----
+	# anim 关着 → 0 过渡，直接坐到 overview：测的是「起没起抬、落到哪台机位」，
+	# 不是那条 10 秒的缓动（缓动在本机没法可靠计时，实机靠 --crane 抓图看）。
+	_check(bool(pres.get("_crane_run")), "结算抬升：摆幕之前起抬过（幂等旗已置）")
+	var cam_over := g.get_node_or_null("Cameras/CamOverview") as Camera3D
+	_check(cam_over != null and cam_over.current, "结算抬升：镜头到了 overview 那台机位")
+	_check(hud.once_said(&"crane"), "结算抬升：结尾那句说过了（哈希记账完毕 / 谢谢光临）")
 	var title: Label = hud.get("_overlay_title")
 	var body: Label = hud.get("_overlay_body")
 	var btn: Button = hud.get("_overlay_btn")
@@ -195,6 +202,9 @@ func _run() -> void:
 	_check(body != null and not body.text.contains("每局血量"),
 		"结算幕不重复报血量（板子上一直亮着，玩家自己看得见）")
 	_check(btn != null and btn.text == "再来一场", "按钮是「再来一场」")
+	## 判负那一幕必须**留住**这颗按钮（玩家输了一定还想再来）；只有通关 / 收手才藏。
+	_check(btn != null and btn.visible, "判负那一幕：「再来一场」露着（输了一定还想再来）")
+	_check(hud.overlay_note_text() == "", "判负那一幕：底下没有通关小字")
 	# 正文是**逐行打字**出来的：抓图工具（--when=over）必须等它打完才按快门，
 	# 否则拍到的只有标题 + 头一两行。这里把这条契约钉住 —— 先「还在打」，再「打完了」。
 	# 等法用真实时间（Time.get_ticks_msec）而不是帧数：headless 的帧率不可指望。
@@ -251,6 +261,11 @@ func _run() -> void:
 	_check(title.text == "#7 · 恭喜", "通关标题：带报号的「恭喜」")
 	_check(body.text.contains("你获得了本场所有鱼干！"), "通关文案：本场所有鱼干")
 	_check(body.text.contains("坦克") and body.text.contains("有效的过期"), "通关那屏同样带战绩表")
+	# ---- 通关那一幕的形状：只留「回主界面」+ 底下一句小字 ----
+	_check(not btn.visible, "通关那一幕：「再来一场」藏起来（只留回主界面）")
+	_check(home_btn.has_focus(), "通关那一幕：焦点落在「回主界面」上（不能给藏起来的按钮）")
+	_check(hud.overlay_note_text() == "是时候试试鱼干加薄荷了！",
+		"通关那一幕：底下写着「是时候试试鱼干加薄荷了！」")
 	hud.hide_overlay()
 	_check(not hud.overlay_visible(), "喂完文案自己收掉")
 
@@ -262,10 +277,14 @@ func _run() -> void:
 	_check(body.text.contains("你带着第 9 轮的战绩离席"), "无尽收手：落点句带轮次")
 	_check(body.text.contains("坦克"), "无尽收手：同样带战绩表")
 	_check(not body.text.contains(" : "), "无尽收手：同样不写比分")
+	_check(not btn.visible, "无尽收手：只留「回主界面」（收手 = 主动离席，没有「再打一场」）")
+	_check(hud.overlay_note_text() == "", "无尽收手：不挂通关小字（会被读成「你赢了」）")
 	hud.hide_overlay()
 	hud.show_terminal_result({"endless": true, "rounds": 4, "serial": 7, "failed": true})
 	_check(title.text == "#7 · 哈尽了", "无尽被打空：标题还是「哈尽了」")
 	_check(body.text.contains("你撑到了第 4 轮，然后被击飞"), "无尽被打空：落点句带轮次")
+	_check(btn.visible, "无尽被打空：「再来一场」露着（被击飞的人还想再打）")
+	_check(hud.overlay_note_text() == "", "无尽被打空：不挂通关小字")
 	hud.hide_overlay()
 	_check(not hud.overlay_visible(), "无尽两屏喂完都自己收掉")
 
@@ -1055,6 +1074,71 @@ func _run() -> void:
 			pres_light.call("set_light_blend", 0.0)
 			pres_light.call("cat_restore_now")
 			pres_light.anim = light_anim_was
+
+	# ---------------- ㉗ 无尽：三连胜 → 「继续 / 收手」（程序推，不用手打三轮）
+	#
+	# 无尽这条路平时没人验证（要连赢三轮才弹一次卡，手动测一次得打十几分钟），但它有一条
+	# **别的路径没有**的分支：收手时 `match_flow.over` 还是 false —— 结算抬升不能靠
+	# `_round_over` 里那句 `if match_flow.over` 起，必须由 `_endless_overlay` 自己起
+	# （见 house_game._rise_to_overview 的注释）。这一段就是钉这个。
+	game.call("_apply_mode", 1)                  ## → RunRules.endless()（rounds < 0）
+	var flow_end := game.match_flow as MatchFlow
+	_check(flow_end != null and flow_end.rules.rounds < 0, "无尽：模式切到无尽（rounds < 0）")
+	game.call("_reset_match")
+	game.call("_begin_round")                    ## _reset_match 只归零，第一轮要自己开
+	_check(await _wait_started(int(game.rounds_started) + 1), "无尽：第 1 轮开完")
+
+	# 连喂三轮胜利。**必须把 Battle.hp 真的写到 0** —— on_round_ended 不碰 hp，
+	# 而 `_round_over` 判「你赢」看的是 b.hp[Rules.AI]（只喂 result 会被判成它赢）。
+	for i in 3:
+		var bt: Battle = game.match_flow.battle
+		bt.hp[Rules.PLAYER] = 2
+		bt.hp[Rules.AI] = 0
+		game.match_flow.on_round_ended({"winner": Rules.PLAYER, "hp": [2, 0], "hp_max": 2})
+		var started_before := int(game.rounds_started)
+		game._round_over()
+		if i < 2:
+			_check(await _wait_started(started_before + 1), "无尽：第 %d 轮开完（连胜记上）" % (i + 2))
+	_check(await _wait_until(func() -> bool: return bool(hud.get("_choice_on")), 900),
+		"无尽：三连胜 → 弹「继续 / 收手」卡")
+	# 那颗按钮只说「要什么」，不承诺数字（以前写「继续 · 上限 +1」，
+	# 封顶之后它还在承诺 +1 —— 那是白纸上的谎）。
+	var cb: Node = hud.get("_choice_buttons")
+	var first_btn: Button = null
+	if cb != null and cb.get_child_count() > 0:
+		first_btn = cb.get_child(0) as Button
+	_check(first_btn != null and first_btn.text == "要更多鱼干",
+		"无尽：卡片第一行是「要更多鱼干」（不报数字）")
+
+	# ---- 收手：结算幕 → 抬升（over == false 也要抬）----
+	hud.choice_picked.emit(1)
+	_check(await _wait_until(func() -> bool: return hud.overlay_visible(), 1200),
+		"无尽收手：摆出结算幕")
+	_check(title.text.ends_with("收手"), "无尽收手：标题落到「收手」（%s）" % title.text)
+	_check(not btn.visible, "无尽收手：只留「回主界面」")
+	_check(bool(pres.get("_crane_run")), "无尽收手：镜头也抬到全景（没经过 _round_over 的 over 分支）")
+	hud.hide_overlay()
+
+	# ---- 再走一遍，点「要更多鱼干」：加码 + 连胜清零 + 下一轮接着开 ----
+	hud.overlay_pressed.emit()                   ## 收手之后整场归零（信号这条路，--auto3d 也是它）
+	_check(await _wait_started(int(game.rounds_started) + 1), "无尽：收手之后整场归零、回第 1 轮")
+	for i in 3:
+		var bt2: Battle = game.match_flow.battle
+		bt2.hp[Rules.PLAYER] = 2
+		bt2.hp[Rules.AI] = 0
+		game.match_flow.on_round_ended({"winner": Rules.PLAYER, "hp": [2, 0], "hp_max": 2})
+		var started2 := int(game.rounds_started)
+		game._round_over()
+		if i < 2:
+			await _wait_started(started2 + 1)
+	_check(await _wait_until(func() -> bool: return bool(hud.get("_choice_on")), 900),
+		"无尽：第二次三连胜也弹卡")
+	var started3 := int(game.rounds_started)
+	hud.choice_picked.emit(0)                    ## 「要更多鱼干」
+	_check(await _wait_started(started3 + 1), "无尽继续：下一轮接着开")
+	_check(int(game.match_flow.rules.hp_bonus) == 1,
+		"无尽继续：血量上限 +1（hp_bonus = %d）" % int(game.match_flow.rules.hp_bonus))
+	_check(int(game.get("_endless_streak")) == 0, "无尽继续：问过就清零（下次要再赢三轮才会问）")
 
 	_finish()
 

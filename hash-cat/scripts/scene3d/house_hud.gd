@@ -42,6 +42,10 @@ const LINES := {
 	## 那是在念规则；黄油会糊在那一侧分数上、抖两下化掉，画面已经把事说完了。
 	## 这里只要一声反应，节奏才跟得上（它被围时是它自己失态，你被围时是它在幸灾乐祸）。
 	&"butter_skip":  ["哎呀……"],
+	## 结算抬升（三局打完 / 无尽收手，镜头慢慢抬到全景那一路上说的）。
+	## 两句话一个意思：账已经记完了，这一段只是收尾。**不报输赢** ——
+	## 幕上写着呢，台词再报一遍就成了复读。
+	&"crane":        ["哈希校验完毕", "请你查收，再见"],
 }
 
 ## 信息卡第三行：这一条永远不变，变了就是规则变了、该去改 2D。
@@ -65,6 +69,9 @@ signal choice_picked(index: int)
 const TARGET_NONE := -1
 ## 结算幕最底下那颗按钮（第二颗：回主界面）的文案。
 const OVERLAY_HOME_TEXT := "回主界面"
+## 通关那一幕、主按钮被藏起来之后底下那句小字（落款，不是按钮）。
+## 无尽轮不到它：收手 / 被打空都是「离席」，没有通关的意思，挂上会被读成「你赢了」。
+const OVERLAY_NOTE_TEXT := "是时候试试鱼干加薄荷了！"
 
 @export_group("台词条")
 ## 一秒钟打几个字（0 = 立刻整句出现）。
@@ -204,6 +211,7 @@ var _overlay_title: Label = null
 var _overlay_body: Label = null
 var _overlay_btn: Button = null
 var _overlay_home: Button = null  ## 第二颗：回主界面（视觉上退一档，不抢「再来一场」）
+var _overlay_note: Label = null   ## 通关那一幕底下那句小字（空串时 visible=false，不占位）
 var _overlay_on := false
 var _choice: Control = null       ## 「选模式」卡
 var _choice_title: Label = null
@@ -475,6 +483,18 @@ func _build_overlay() -> void:
 	_overlay_btn.pressed.connect(_on_overlay_button)
 	vb.add_child(_overlay_btn)
 
+	## 小字：**只在通关那一幕**用（主按钮被藏起来之后的那句落款）。
+	## 空串时 visible = false，VBox 会自己跳过它 —— 其它三种幕的排版一毫米都不动。
+	_overlay_note = Label.new()
+	_overlay_note.name = "Note"
+	_overlay_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_overlay_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_overlay_note.add_theme_font_size_override("font_size", 18)
+	_overlay_note.add_theme_color_override("font_color", Color(0.74, 0.74, 0.80))
+	_overlay_note.visible = false
+	vb.add_child(_overlay_note)
+
 	## 第二颗：**回主界面**。和「再来一场」同一个出口（house_game.request_home），
 	## 但视觉上退一档 —— 结算幕的主语还是「再来一场」，回主界面是退路，不该抢焦点。
 	## 以前这条路只有「长按 Esc 2 秒」，而提示条只在按住时才浮出来：
@@ -509,12 +529,16 @@ const SAY_KEYS_CLASSIC := [
 	## 第 3 局（无 `cable_cut_at()` 即最后一局）开局那两句：规则说明挂在台词条上，
 	## 因为 3D 里没有教程面板 —— 不念一遍，玩家不知道"最后两格回不上血"。
 	&"last_two", &"stack", &"butter_skip",
+	## 结尾那句（结算抬升时说）：三局打完和「被救回来」都要能说，所以放在这里。
+	&"crane",
 ]
 
 ## 无尽：去掉「被救回来」和开荒教学 —— 无尽输一轮直接回起点，也没有新手可教。
 const SAY_KEYS_ENDLESS := [
 	&"entry", &"reload", &"your_turn", &"ai_aim", &"hit", &"blank", &"win", &"lose",
 	&"no_items", &"butter_skip",
+	## 无尽收手也是抬到全景结束的，那句结尾照样要有（见 SAY_KEYS_CLASSIC）。
+	&"crane",
 ]
 
 ## 关掉 = 永远取池里第一条（测试 / 复现某句话 / 抓图时用；命令行 `--lines=first`）。
@@ -1138,12 +1162,23 @@ func info_text() -> String:
 # ---------------------------------------------------------------- 遮罩
 
 ## 终局 / 被救回来的遮罩。**只有按钮吃点击**：点别处等于没点。
-func show_overlay(title: String, body: String, button: String) -> void:
+##
+## `show_primary` = 主按钮（「再来一场」）露不露；`note` = 主按钮下面那行小字。
+## 两个都有默认值 —— `stage_lab` 那种只传三个参数的老调用点一个字都不用改。
+func show_overlay(title: String, body: String, button: String,
+		show_primary := true, note := "") -> void:
 	if _overlay == null:
 		return
 	_overlay_title.text = title
 	_overlay_body.text = body
 	_overlay_btn.text = button
+	## 通关 / 收手那一幕：主按钮藏起来，幕上只留「回主界面」。
+	## VBox 会自己跳过不可见的子节点 → Body（EXPAND_FILL）反而多出 46+14px，
+	## 所以藏按钮不会把正文挤小，小字那 22+14px 也有地方站（面板不用加高）。
+	_overlay_btn.visible = show_primary
+	if _overlay_note != null:
+		_overlay_note.text = note
+		_overlay_note.visible = not note.strip_edges().is_empty()
 	if _overlay_home != null:
 		_overlay_home.text = OVERLAY_HOME_TEXT
 	_overlay_on = true
@@ -1153,7 +1188,12 @@ func show_overlay(title: String, body: String, button: String) -> void:
 	_overlay.modulate = Color(1, 1, 1, 0)
 	var tw := create_tween()
 	tw.tween_property(_overlay, "modulate", Color(1, 1, 1, 1), 0.18)
-	_overlay_btn.grab_focus()
+	## 焦点只给**看得见**的那一颗：藏在幕上的主按钮如果还拿着焦点，
+	## 键盘 / 手柄按确认会像「没反应」（焦点在隐形控件上，回调的是一条断路）。
+	if _overlay_btn.visible:
+		_overlay_btn.grab_focus()
+	elif _overlay_home != null:
+		_overlay_home.grab_focus()
 	if _root != null:
 		_root.queue_redraw()
 
@@ -1170,6 +1210,20 @@ func hide_overlay() -> void:
 
 func overlay_visible() -> bool:
 	return _overlay_on
+
+
+## 结算幕的主按钮（「再来一场」）现在看得见吗？
+## 通关 / 无尽收手那两幕它是藏起来的，幕上只留「回主界面」。
+## `--auto3d` 冒烟据此决定点哪一颗（点一颗藏着的不算验证）。
+func overlay_primary_visible() -> bool:
+	return _overlay_btn != null and _overlay_btn.visible
+
+
+## 小字（只有通关那一幕有；其它幕是空串 = 不显示）。
+func overlay_note_text() -> String:
+	if _overlay_note == null or not _overlay_note.visible:
+		return ""
+	return _overlay_note.text
 
 
 ## 结算正文**打完了**吗（逐行打字动画结束）。
@@ -1380,7 +1434,7 @@ func show_terminal_result(stats: Dictionary) -> void:
 	if fav.size() == 2:
 		fav_line = "最喜欢 %s 的味道，触摸 %d 次" % [str(fav[0]), int(fav[1])]
 	var gap := int(stats.get("lead_max", 0))
-	var gap_line := "最大分差 0（一路平手）"
+	var gap_line := "最大分差 0（不哈伯仲）"
 	if gap > 0:
 		gap_line = "最大分差 %d（%s领先）" % [gap, "你" if bool(stats.get("lead_you", false)) else "它"]
 	rows.append_array(PackedStringArray([
@@ -1391,7 +1445,15 @@ func show_terminal_result(stats: Dictionary) -> void:
 		"本场用时 %s" % str(stats.get("time", "0:00")),
 	]))
 	var text := "\n".join(rows)
-	show_overlay(head, text, "再来一场")
+	## 幕的形状由**结果**决定，不由调用方决定 —— house_game 那两处调用一个字都不用改：
+	##   通关（cleared）        → 主按钮藏起来，只留「回主界面」+ 底下那句小字
+	##   判负（failed）        → 保住「再来一场」这条主路（玩家输了一定还想再来）
+	##   无尽收手（都不是）      → 也藏主按钮：收手 = 主动离席，回主界面才是出口
+	##   无尽被打空（failed）   → 同上，给「再来一场」
+	## 判据就是上面那两行已经算好的 cleared / failed，不多引入一个参数。
+	var is_failed := bool(stats.get("failed", false))
+	var note := "" if is_failed or not bool(stats.get("cleared", false)) else OVERLAY_NOTE_TEXT
+	show_overlay(head, text, "再来一场", is_failed, note)
 	# 逐行打出来（终端味）。自检只等 overlay_visible()，不等这个动画。
 	var total := text.length()
 	_overlay_body.visible_characters = 0

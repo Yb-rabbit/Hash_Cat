@@ -89,6 +89,9 @@ var _moving := false
 var _move_id := 0                      ## 每次移动自增：被打断的旧协程看到它变了就退出
 var _t := 0.0
 var _breathing := false
+## 呼吸幅度倍数（1 = 场景里配的那个数）。结算抬升把机位拉到全景之后，人和桌子在
+## 画面里都变小了，同样的 breathe_degrees 就看不出来 —— 见 breathe_to()。
+var _breathe_scale := 1.0
 var _sh_amp := 0.0                     ## 震屏：幅度（米）
 var _sh_hz := 12.0
 var _sh_roll := 0.0                    ## 震屏：滚转（度）
@@ -321,6 +324,18 @@ func nodding() -> bool:
 
 # ---------------------------------------------------------------- 呼吸
 
+## 呼吸幅度倍数（1 = 场景里配的幅度）。
+##
+## 为什么要有：结算抬升把机位从座位拉到全景（`HousePresenter.start_result_crane`），
+## 桌子在画面里只剩一小块 —— 0.12° / 0.004m 的呼吸在那个距离上完全看不出来，
+## 画面像一张贴图。起抬那一刻把它放大，回座位（`present_round_start`）再归 1。
+##
+## **不做导出项**：节奏由 `HousePresenter.crane_breathe` 一个地方说了算，
+## 两个地方各配一个数，调起来只会互相打脸。
+func breathe_to(s: float) -> void:
+	_breathe_scale = clampf(s, 0.0, 4.0)
+
+
 ## 站着不动的时候，让画面活着（只叠在 _base 上，不改 _base 本身）。
 ## 震屏也是叠在 _base 上的偏移层 —— **绝不能**用 tween 直接写 transform：
 ## 这个函数每帧都从 _base 重算姿势，tween 写进去的值会被当帧抹掉。
@@ -339,9 +354,10 @@ func _process(delta: float) -> void:
 		return
 	_t += delta
 	var wb := sin(TAU * _t / maxf(breathe_period, 0.01)) if _breathing else 0.0
-	var rad := deg_to_rad(breathe_degrees) * wb
+	var wb_scaled := wb * _breathe_scale
+	var rad := deg_to_rad(breathe_degrees) * wb_scaled
 	var basis := _base.basis * Basis(Vector3.UP, rad) * Basis(Vector3.RIGHT, -rad * 0.6)
-	var off := _base.basis.y * (breathe_meters * wb)
+	var off := _base.basis.y * (breathe_meters * wb_scaled)
 	if k > 0.0:
 		var a := _sh_amp * k
 		var ph := TAU * _sh_hz * _sh_t
