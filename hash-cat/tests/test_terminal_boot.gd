@@ -31,6 +31,9 @@ func _check(cond: bool, label: String) -> void:
 func _finish() -> void:
 	print("--------------------------------")
 	print("检查 %d 项，失败 %d 项" % [checks, fails])
+	Sfx.teardown()          # 菜单会播放音效（滑条 / 打乱 / 淡入）：摘掉 8 个播放器
+	# 同 test_tutorial_show：playback 由混音线程按真实时间回收，等引擎帧没用。
+	OS.delay_msec(250)
 	quit(0 if fails == 0 else 1)
 
 func _key(code: int) -> InputEventKey:
@@ -454,6 +457,8 @@ func _run() -> void:
 	_check(sfx_index >= 0 and AudioServer.is_bus_mute(sfx_index), "音效 0 → SFX 总线静音")
 	menu.sfx_slider.value = 100.0
 	_check(sfx_index >= 0 and not AudioServer.is_bus_mute(sfx_index), "音效拉回 100 → 解除静音")
+	# 拖滑条会响刻度声（dial）—— 至少响过一次，说明菜单音效真的接上了
+	_check(Sfx.played_count() > 0, "菜单拖滑条响过 %d 声" % Sfx.played_count())
 
 	_check(DisplayServer.window_get_size() == size_before,
 		"调音量不改窗口尺寸（本页不调 Settings.apply_display）")

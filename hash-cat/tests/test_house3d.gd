@@ -175,9 +175,13 @@ func _run() -> void:
 	var title: Label = hud.get("_overlay_title")
 	var body: Label = hud.get("_overlay_body")
 	var btn: Button = hud.get("_overlay_btn")
-	_check(title != null and title.text.contains("判负"), "结算幕标题写着「判负」（终端结算）")
+	_check(title != null and title.text.contains("哈尽了"), "结算幕标题写着「哈尽了」（终端结算）")
 	_check(body != null and not body.text.contains(" : "), "结算幕不写比分")
 	_check(body != null and body.text.contains("实弹"), "结算幕带本场统计（实弹/空包那几行）")
+	_check(body != null and body.text.contains("你在终局对决中遗憾被击飞"),
+		"结算幕给出「被击飞」这句落点")
+	_check(body != null and not body.text.contains("每局血量"),
+		"结算幕不重复报血量（板子上一直亮着，玩家自己看得见）")
 	_check(btn != null and btn.text == "再来一场", "按钮是「再来一场」")
 	# 正文是**逐行打字**出来的：抓图工具（--when=over）必须等它打完才按快门，
 	# 否则拍到的只有标题 + 头一两行。这里把这条契约钉住 —— 先「还在打」，再「打完了」。
@@ -194,6 +198,16 @@ func _run() -> void:
 	_check(flow.round_index == 1 and not flow.over and not flow.failed, "回到第 1 局、整场清零")
 	_check(board.round_text() == "1", "板子重新翻到 1")
 	_check(not hud.overlay_visible(), "结算幕收掉")
+
+	# ---------------- 结算文案：赢的那一屏
+	# 真实流程只会走到「输」，赢的那条路上没有任何人验过文案 —— 直接喂一份 stats 钉住。
+	# 喂完自己收掉，不影响下面的归零检查。
+	hud.show_terminal_result({"cleared": true, "serial": 7})
+	_check(title.text == "#7 · 恭喜", "通关标题：带报号的「恭喜」")
+	_check(body.text.contains("你获得了本场所有鱼干！"), "通关文案：本场所有鱼干")
+	_check(body.text.contains("实弹"), "通关那屏同样带战绩表")
+	hud.hide_overlay()
+	_check(not hud.overlay_visible(), "喂完文案自己收掉")
 
 	# ---------------- 一场归零：板子回到 "- / 0 / 0"
 	game._reset_match()
@@ -311,7 +325,7 @@ func _run() -> void:
 		_check(int(cv.call("visible_card_count")) == 0, "道具：clear_all 之后桌上干净")
 
 	# ---------------- ⑧b 黑幕里的声音：挨了实弹就响，只有「真死」静着
-	# 声音在 _blackout_beat 里（黑屏中段，睁眼前收尾）。黑屏 2.40s 全静默会被读成
+	# 声音在 _blackout_beat 里（黑屏 75% 处起，跨过睁眼收尾）。黑屏 2.40s 全静默会被读成
 	# 「卡住了」—— 掉一格血也必须响；只有「响了却没人来救」那一下不能响（会骗人）。
 	_check(HousePresenter.wants_blackout_sound(true, Rules.PLAYER, 0, true),
 		"黑幕声：被打倒 + 第 1/2 局（能救）→ 响")
@@ -325,6 +339,20 @@ func _run() -> void:
 		"黑幕声：空包（没打中）→ 不响")
 	_check(not HousePresenter.wants_blackout_sound(true, Rules.AI, 0, true),
 		"黑幕声：猫被打倒 → 不响（它自己爬起来哈气，不是被电回来的）")
+
+	# ---------------- ⑧c 开炮音：实弹「砰」、空包「咔哒」
+	# 空包以前是**完全静音**的（扣扳机整段没反馈，玩家以为按键没生效）。
+	_check(HousePresenter.fire_sound(true) == &"bang",
+		"开炮音：实弹 → bang（270ms 瞬时爆炸）")
+	_check(HousePresenter.fire_sound(false) == &"click",
+		"开炮音：空包 → click（120ms 机件咔哒，不是「砰」）")
+
+	# ---------------- ⑧d 换血的 7 条音效必须**真的导入过**
+	# 文件躺在 assets/audio/fx/ 里但没 .import 时，ResourceLoader.exists 是 false、
+	# Sfx._stream() 会静音返回 —— 这一组就是「--import 跑没跑」的哨兵。
+	var wanted := [&"bang", &"click", &"bang_sky", &"load", &"land", &"dial", &"bell"]
+	for nm in wanted:
+		_check(Sfx.has_sound(nm), "音效 %s 已导入、能播" % str(nm))
 
 	# ---------------- ⑨ 血量：血板永远等于 Battle.hp（口香糖回血就是那个漏网的口子）
 	var b3 := flow.battle
@@ -697,6 +725,11 @@ func _check(cond: bool, label: String) -> void:
 
 
 func _finish() -> void:
+	# ⑧d 那组会 Sfx._ensure() 建实例。不收尾的话引擎退出会报
+	# 「1 resources still in use at exit」—— 那行日志看着像我们漏了东西。
+	Sfx.teardown()
+	# playback 由混音线程按真实时间回收，等引擎帧没用（--fixed-fps 下引擎时间是快进的）。
+	OS.delay_msec(250)
 	print("--------------------------------")
 	print("检查 %d 项，失败 %d 项" % [checks, fails])
 	quit(0 if fails == 0 else 1)

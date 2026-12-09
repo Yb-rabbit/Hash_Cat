@@ -963,7 +963,7 @@ func _after_shot(res: Dictionary) -> void:
 		if gen != _gen:
 			return
 		if _hud != null:
-			_hud.say_text("%s被黄油围住，这一回合没了。" % Rules.side_name(side))
+			_hud.say(&"butter_skip")
 	if b.state == Rules.State.ROUND_OVER:
 		_round_over()
 		return

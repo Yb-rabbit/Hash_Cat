@@ -847,7 +847,9 @@ func bell_pulse(side: int) -> void:
 		if old is Tween and (old as Tween).is_valid():
 			(old as Tween).kill()
 	b.scale = base
-	Sfx.play(&"bell")                # 换手：敲一下那一侧的铃
+	Sfx.play(&"bell", 12.0)          # 换手：敲一下那一侧的铃（bell.wav 本身就是两声「叮咚」）
+	# +12dB 是硬编码的：文件峰值只有 -15.8dB（html 里铃只是装饰，这里是唯一的
+	# 「轮到谁」听觉信号）。这行**以前一直是静音的** —— 工程里根本没有 bell.ogg。
 	var squash := Vector3(base.x * pulse_xz, base.y * pulse_y, base.z * pulse_xz)
 	var over := Vector3(
 		base.x * (1.0 - (pulse_xz - 1.0) * 0.25),

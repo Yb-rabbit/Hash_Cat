@@ -458,6 +458,7 @@ tests/test_auto_pilot.gd   # headless 代理自检（--auto3d 的决策层：纸
 scripts/scene3d/auto_pilot.gd # --auto3d 的决策层（纯逻辑：打谁 + 这一回合用哪些道具；可整体换掉）
 自动代理.md                # --auto3d 怎么用 / 它做什么 / 已知限制 / 怎么换掉（四条命令 + 决策表）
 tools/shot_house3d.gd      # HOUSE3D 抓图（等到某一拍再拍：--when=board 局号初始化 / ammo 盒盖翻开 / contract 合同终端 / items 七件道具 / over 整场结算终端）
+tools/_shot_over_fake.gd   # 结算幕**只验排版**：不真打一整场，直接把终端摆出来拍（加 --win 拍「恭喜」那屏）
 shots/2d_mint.png          # 2D 场景截图（本地生成，--shot / --helpopen / --logopen；shots/ 被 gitignore）
 shots/2d_load.png          # 装填演出：分堆亮出（--shotslow --shotdelay 生成）
 shots/p2_tray.png          # 可玩场景截图（--shot --demo 生成）

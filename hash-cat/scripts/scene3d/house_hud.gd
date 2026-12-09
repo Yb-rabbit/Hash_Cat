@@ -38,6 +38,10 @@ const LINES := {
 	&"lose":         ["你也没什么实力嘛", "放轻松，头晕是正常的"],
 	&"last_two":     ["最后两分，你最好别那么倒霉"],
 	&"stack":        ["这么多道具，不使用的话，栈堆可是会溢出的"],
+	## 被黄油围住、整个回合作废。**不说「谁被围住，这回合没了」** ——
+	## 那是在念规则；黄油会糊在那一侧分数上、抖两下化掉，画面已经把事说完了。
+	## 这里只要一声反应，节奏才跟得上（它被围时是它自己失态，你被围时是它在幸灾乐祸）。
+	&"butter_skip":  ["哎呀……"],
 }
 
 ## 信息卡第三行：这一条永远不变，变了就是规则变了、该去改 2D。
@@ -128,8 +132,9 @@ const TARGET_NONE := -1
 @export var overlay_dim := Color(0.02, 0.03, 0.04, 0.74)
 @export var overlay_bg := Color(0.07, 0.08, 0.10, 0.97)
 @export var overlay_border := Color(0.92, 0.72, 0.30, 0.85)
-## 面板尺寸（像素）。
-@export var overlay_size := Vector2(560, 268)
+## 面板尺寸（像素）。高度按结算正文 8 行算（6 行统计 + 落点句 + 空行）：
+## 19px 字号约 198px，加标题 38 / 按钮 46 / 两处间距 28 ≈ 312，再留上下边距。
+@export var overlay_size := Vector2(560, 364)
 ## 「选模式」卡：半梦半醒时（黑幕还压着）用的那种，没有压暗层，只有一块板 + N 个按钮。
 @export var choice_size := Vector2(620, 320)
 
@@ -399,13 +404,13 @@ const SAY_KEYS_CLASSIC := [
 	&"your_turn", &"ai_aim", &"hit", &"blank", &"win", &"lose", &"no_items",
 	## 第 3 局（无 `cable_cut_at()` 即最后一局）开局那两句：规则说明挂在台词条上，
 	## 因为 3D 里没有教程面板 —— 不念一遍，玩家不知道"最后两格回不上血"。
-	&"last_two", &"stack",
+	&"last_two", &"stack", &"butter_skip",
 ]
 
 ## 无尽：去掉「被救回来」和开荒教学 —— 无尽输一轮直接回起点，也没有新手可教。
 const SAY_KEYS_ENDLESS := [
 	&"entry", &"reload", &"your_turn", &"ai_aim", &"hit", &"blank", &"win", &"lose",
-	&"no_items",
+	&"no_items", &"butter_skip",
 ]
 
 ## 关掉 = 永远取池里第一条（测试 / 复现某句话 / 抓图时用；命令行 `--lines=first`）。
@@ -1210,28 +1215,33 @@ func _on_choice_button(i: int) -> void:
 # ---------------------------------------------------------------- 结算终端
 
 ## 一整场的结算：终端味道的逐行打字。
-## ⚠️ 文案里**不许出现「 : 」**（旧自检 test_house3d 盯着这一条：结算幕不写比分）。
+## ⚠️ 文案里**不许出现「 : 」**（自检 test_house3d 第 179 行盯着这一条：结算幕不写比分）。
+## ⚠️ **不写局数 / 每局血量**：板子上一直亮着，结算再报一遍是噪音（玩家原话：
+##    「不需要提醒每局的血量……玩家玩的时候不瞎」）。
+## 头两句是胜负各自的落点。「终局对决」= 经典第 3 局，这个不用传参：match.gd 的
+## on_round_ended 里 failed 只在「不能救」的那一局成立（第 3 局断缆），前两局输了
+## 走 revived（被救回来重打），根本到不了这里。无尽输不经过这里（_end_overlay 提前
+## 把 match 归零了），所以「哈尽了」只会出现在经典。
 func show_terminal_result(stats: Dictionary) -> void:
 	if _overlay == null:
 		return
 	var kind := "终局"
+	var lead := ""
 	if bool(stats.get("cleared", false)):
-		kind = "通关"
+		kind = "恭喜"
+		lead = "你获得了本场所有鱼干！"
 	elif bool(stats.get("failed", false)):
-		kind = "判负"
+		kind = "哈尽了"
+		lead = "你在终局对决中遗憾被击飞"
 	var serial := int(stats.get("serial", 0))
 	var head := kind
 	if serial > 0:
 		head = "#%d · %s" % [serial, kind]
-	var caps: Array = stats.get("caps", [])
-	var caps_txt := "—"
-	if not caps.is_empty():
-		var parts := PackedStringArray()
-		for c in caps:
-			parts.append(str(int(c)))
-		caps_txt = " / ".join(parts)
-	var rows := PackedStringArray([
-		"共 %d 局 · 每局血量 %s" % [int(stats.get("rounds", 0)), caps_txt],
+	var rows := PackedStringArray()
+	if not lead.is_empty():
+		rows.append(lead)
+		rows.append("")            ## 空一行：落点句和战绩表分开，别糊成一块
+	rows.append_array(PackedStringArray([
 		"开枪 %d 次 · 实弹 %d × 空包 %d" % [
 			int(stats.get("shots", 0)), int(stats.get("expired", 0)), int(stats.get("fresh", 0))],
 		"朝自己 %d 次 × 朝对面 %d 次" % [
@@ -1243,10 +1253,11 @@ func show_terminal_result(stats: Dictionary) -> void:
 			str(stats.get("time", "0:00")),
 			int((stats.get("hp", [0, 0]) as Array)[0]),
 			int((stats.get("hp", [0, 0]) as Array)[1])],
-	])
-	show_overlay(head, "\n".join(rows), "再来一场")
+	]))
+	var text := "\n".join(rows)
+	show_overlay(head, text, "再来一场")
 	# 逐行打出来（终端味）。自检只等 overlay_visible()，不等这个动画。
-	var total := _overlay_body.text.length()
+	var total := text.length()
 	_overlay_body.visible_characters = 0
 	var tw := create_tween()
 	tw.tween_property(_overlay_body, "visible_characters", total,

@@ -26,7 +26,8 @@ func _finish() -> void:
 	print("--------------------------------")
 	print("检查 %d 项，失败 %d 项" % [checks, fails])
 	Sfx.teardown()          # 别把 8 个播放器留到引擎退出（那会报「内存泄漏」）
-	await process_frame     # 让 AudioServer 把停掉的 playback 收走，再退出才干净
+	# playback 由混音线程按真实时间回收，等引擎帧没用（--fixed-fps 下引擎时间是快进的）。
+	OS.delay_msec(250)
 	quit(0 if fails == 0 else 1)
 
 func _run() -> void:

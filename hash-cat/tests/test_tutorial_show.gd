@@ -39,6 +39,11 @@ func _check(cond: bool, label: String) -> void:
 func _finish() -> void:
 	print("--------------------------------")
 	print("检查 %d 项，失败 %d 项" % [checks, fails])
+	Sfx.teardown()          # 教程会播放音效：摘掉 8 个播放器
+	# 停掉的 AudioStreamPlayback 由**混音线程按真实时间**回收，不是按引擎帧 —— 所以
+	# create_timer / await process_frame 都白等（--fixed-fps 下引擎时间是快进的）。
+	# 这里阻塞主线程 0.25s 真实时间，混音线程照常跑。
+	OS.delay_msec(250)
 	quit(0 if fails == 0 else 1)
 
 
@@ -116,6 +121,9 @@ func _run() -> void:
 		"等玩家选择时一颗未打的灯都不亮（光不提前暴露：最多亮过 %d 颗）" % lit_while_picking)
 	_check(finished_count[0] == 1, "finished 只发一次（%d）" % finished_count[0])
 	_check(skipped_count[0] == 0, "没被跳过时不发 skipped")
+	# 教程开过炮、换过手、装填过、塌过 —— 至少该响过几声。
+	# 只验「响过」不数次数：fast 模式下几次开火会挤在 40ms 内，被 Sfx.MIN_GAP 挡掉一部分。
+	_check(Sfx.played_count() > 0, "教学里至少响了 %d 声音效" % Sfx.played_count())
 	_check(page.serial_now() == 1, "报号拿到了 #1（%d）" % page.serial_now())
 	_check(GameSession.serial == 1, "报号写进了 GameSession.serial（%d）" % GameSession.serial)
 	var hp: Array = page.hp_now()

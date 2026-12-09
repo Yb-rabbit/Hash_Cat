@@ -47,7 +47,8 @@ func reset() -> void:
 	_t0 = Time.get_ticks_msec()
 
 
-## 一局开始（给结算画"每局血量"用）。
+## 一局开始。rounds / round_caps 现在**不画进结算幕了**（玩家自己在板子上看着，
+## 报一遍是噪音），只留给调试和统计。
 func note_round(hp_max: int) -> void:
 	rounds += 1
 	round_caps.append(hp_max)

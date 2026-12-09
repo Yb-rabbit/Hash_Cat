@@ -116,6 +116,26 @@ signal step_finished(id: StringName)
                                          ## 文件前 0.5s 是恒定 −9dB 的平坦轰鸣，截在 0.20 才干脆
 @export var sfx_impact_len := 0.18       ## 画面 hit_t 0.18s；文件真实只有 0.125s 有声
 @export var sfx_receive_len := 1.2
+## 黑幕走到这个比例时开始放电流声。0.75 = **还剩 1/4**：
+## 音效 1.2s 从 1.80s 起 -> 3.00s 收尾，**跨过睁眼 0.6s**（黑幕 2.40s 结束）。
+## 也就是「醒着的时候电流退掉」，而不是「睁眼前刚好断电」。
+@export_range(0.0, 1.0, 0.01) var blackout_sound_at := 0.75
+## ---- 新音效的响度补偿（dB）----
+## gen_fx.py 烘的是 html 里**原始相对音量**（bang .9 vs dial .1 = 19dB 差）。
+## 那套关系是给网页调的，搬进 3D 后有两处必须抬：
+##   bell  峰值只有 -15.8dB —— 它是唯一的「轮到谁」听觉信号，**硬编码**在
+##         house_scoreboard.gd 的 bell_pulse 里（那块板子是独立组件，拿不到这里的导出）
+##   load  峰值 -12.0dB，装填是连续 8 声，太轻会整段糊进背景
+##   bang  html 那版是 400ms、能量全挤在 600Hz 以下，笔记本喇叭根本放不出来
+##         （听感是一声「噗」）。gen_fx.py 里已重烘成 270ms 的瞬时爆炸
+##         （能量搬到 2~12kHz），峰值仍钉在 -1.0dBFS；这里再 +2dB。
+##         **别往上加太多**：SFX 总线没有 limiter，过了 0dBFS 是硬削波 ——
+##         那是「破音」，不是「变响」。
+## 改这几个数就能调，不用重新烘 wav。
+@export var sfx_bang_db := 2.0
+@export var sfx_click_db := 4.0
+@export var sfx_load_db := 6.0
+@export var sfx_land_db := 4.0
 ## 空桌：第 1 局没有道具时，拍空桌停多久（要够看清「桌上真的什么都没有」）。
 @export var empty_table_hold := 1.5
 ## 空桌：低头凑近多少（fov 变化，负数 = 推近）。
@@ -730,6 +750,11 @@ func present_round_start(round_index: int, hp_max: int) -> void:
 	# 待机期间（进场 / 违约书摊在桌上）板子必须是暗的，见 HouseScoreboard.standby()。
 	if _board != null:
 		_board.wake()
+		# **上电就把铃点上**：整段装填（约 10s）要等到 _deal() 才第一次 present_turn，
+		# 中间两只铃都停在 energy_bell_off(0.10)，玩家读到的是「铃被关了」。
+		# 发牌那一拍固定回玩家座位（_deal 里硬编码 PLAYER），所以点玩家侧不会错。
+		_board.set_turn(Rules.PLAYER)
+	play_board_boot()                          # 「这台机器启动了」
 	await _tick(load_in)                       # 先看清那块板（这时中间是 "-"）
 	if _board != null:
 		_board.set_round(str(round_index), true)
@@ -785,12 +810,14 @@ func _blackout_beat(defib := false) -> void:
 	# 黑屏 2.40s 全静默会被读成「卡住了」）；只有真死那一下静着，别骗人。
 	var dark := black_in + black_hold
 	if defib:
-		var lead := clampf(dark - sfx_receive_len - 0.1, 0.0, dark)
-		await _tick(lead)                    ## 先黑一会儿：昏迷
+		# 起点 = 黑幕的 75%（还剩 1/4）—— 音效跨过睁眼收尾，见 blackout_sound_at。
+		var lead := clampf(dark * blackout_sound_at, 0.0, dark)
+		await _tick(lead)                    ## 先黑 1.80s：昏迷（这一段必须安静）
 		# +4dB：文件峰值只有 −19.7dBFS（全程 −30dB 的平稳嗡）。+9 在这片全黑里太炸，
 		# 会把「昏过去」的静默感砸掉；+4 刚好能从安静里浮出来，又不抢「睁眼」。
 		Sfx.play(&"receive_player", 4.0, 1.0, sfx_receive_len)   # 除颤器上电
-		await _tick(dark - lead)             ## 电流声收尾，紧接着就是睁眼
+		# 睁眼发生在这里，**电流声还剩 0.6s** —— 不 await 它，让它自己退干净。
+		await _tick(dark - lead)
 	else:
 		await _tick(dark)
 	# 醒来：**镜头从被打歪的姿势滑回座位**（和睁眼同时），归位之后再抖一下。
@@ -876,23 +903,25 @@ func present_load(total: int, fresh: int, expired: int, short := false,
 	var i := 0
 	for _k in n_fresh:
 		_board.lamp_on(i, Rules.Suit.FRESH)
+		Sfx.play_step(&"load", i, sfx_load_db)
 		i += 1
 		await _tick(fill_step)
 	for _k in n_expired:
 		_board.lamp_on(i, Rules.Suit.EXPIRED)
+		Sfx.play_step(&"load", i, sfx_load_db)
 		i += 1
 		await _tick(fill_step)
-	# **整排装好，只响一声**。以前是每颗灯一声（8 声 / 0.4 秒，单声 70ms
-	# 互相压着），连发叠成一片「嚓嚓嚓」，反而听不出「装了几发」——
-	# 「几发」由亮灯的数量说，声音只负责说「装好了」。
-	if i > 0:
-		Sfx.play(&"load_pip")
+	# 逐颗的「嗒」就是「装了几发」的听觉版（一句 8 声、音高往上爬）。
+	# 以前这里是「整排只响一声 load_pip」—— 那条 70ms 单音叠 8 遍会糊成「嚓嚓嚓」，
+	# 所以当时退成了整排一声。新的 load 起音更脆（3ms 噪声 + 320Hz），50ms 一颗
+	# （fill_step）分辨得出来；**要是现场听糊了，把 fill_step 提到 0.09**。
 	# 分堆亮完停住：看清配比。**这一拍不跳**（_tick 不是 _hold）——
 	# 和开炮前那 3 秒一样，中间的空档是双方一起吃的，谁也不能点掉。
 	await _tick(pile_hold * (0.55 if short else 1.0))
 	# 洗牌：已装的全转黄 + 音效。黄是中性色，洗完谁也不知道谁在第几发。
 	_board.yellow_lit()
-	play_shuffle()
+	# 洗牌**不出声**：shuffle 挪去计分机上电了（见 present_round_start）。
+	# 黄灯 + 紧接着逐颗落位已经把「打乱了」说完，再叠 0.5s 噪声只会和装填的「嗒」抢耳朵。
 	await _hold(yellow_hold * (0.6 if short else 1.0))
 	# 落位：黄 → 中性暗白，从左往右就是第 1 发 … 第 N 发。
 	for k in i:
@@ -950,9 +979,11 @@ func present_empty_table(t := -1.0) -> void:
 	await _tick(0.2)
 	step_finished.emit(&"empty")
 
-## 洗牌音效：交给播放器自己放完，不占演出时间（音效多长都不影响黄灯那 2 秒）。
+## 计分机**上电**：「这台机器启动了」那一声。
+## 原来是洗牌音效，洗牌现在走纯视觉（见 present_load）。
+## 交给播放器自己放完，不占演出时间。
 ## +6dB：这个文件峰值只有 −19.3dBFS，比 fire 的 −3.6 低 16dB —— 不加根本听不见。
-func play_shuffle() -> void:
+func play_board_boot() -> void:
 	Sfx.play(&"shuffle", 6.0, 1.0, sfx_shuffle_len)
 	if _shuffle == null:
 		return
@@ -1227,6 +1258,7 @@ func present_gloves(side: int, suit: int, on_reveal: Callable = Callable()) -> v
 	# ② 私知高亮「当前这一发」：比装填亮一档（**静止**，不抖）
 	if _board != null and lamp >= 0:
 		_board.lamp_private(lamp, suit, private_gain)
+		Sfx.play(&"land", sfx_land_db)		# 灯一变就一声「滴」（html 的 land）
 	await _tick(gloves_on_t)
 	_cue(on_reveal)
 	# ③ 停住 —— 走 _tick 不是 _hold：这是你花一张牌换来的答案，不该被点掉
@@ -1264,6 +1296,7 @@ func present_headphones(side: int, lamp_index: int, suit: int,
 	await _tick(gloves_in)
 	if _board != null and lamp_index >= 0:
 		_board.lamp_private(lamp_index, suit, private_gain)
+		Sfx.play(&"land", sfx_land_db)		# 灯一变就一声「滴」（html 的 land）
 	await _tick(gloves_on_t)
 	_cue(on_reveal)
 	await _tick(gloves_hold)
@@ -1341,12 +1374,15 @@ func present_sausage(side: int, knew: int, new_suit: int,
 		if knew >= 0:
 			# ① 先把你原本记住的那颗亮出来（你确实知道过）
 			_board.lamp_private(lamp, knew, private_gain)
+			Sfx.play(&"land", sfx_land_db)
 			await _tick(gloves_on_t)
 			# ② 再翻成新的：这一颗从蓝变红（或反过来）
 			_board.lamp_private(lamp, new_suit, private_gain)
+			Sfx.play(&"land", sfx_land_db)
 		else:
 			# 中性白：只表示"这一发被动了"，不表示它现在是什么
 			_board.lamp_private(lamp, -1, private_gain)
+			Sfx.play(&"land", sfx_land_db)
 	await _tick(gloves_on_t)
 	_cue(on_reveal)
 	await _tick(gloves_hold)
@@ -1424,6 +1460,7 @@ func present_seen_private(side: int) -> void:
 		% Rules.side_name(side))
 	if _board != null:
 		_board.lamps_glitch(glitch_gain, glitch_times, glitch_t)
+		Sfx.play(&"land", sfx_land_db, 0.92)   # 降 8%：对手机灵，比你的低一档
 	await _tick(seen_hold)
 	if _board != null:
 		_board.lamps_rest()
@@ -1481,11 +1518,9 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 	await _tick(reveal_hold)
 	_cue(on_reveal)                    ## 灯亮完、炮还没响的那一拍
 	# ③ 开炮：实弹才有火光 + 后坐；空包只有机件松一下（2D 那边也是"空的"）。
-	# 声音：**只有实弹才响**。空包以前是「同一门炮降调 + 压 8dB」，可空包本来
-	# 就是「没打出去」，给它配一声「砰」等于骗玩家 —— 它的反馈全在机件动作
-	# 和紧接着那一下闪环上。
-	if live:
-		Sfx.play(&"fire", 0.0, 1.0, sfx_fire_len)
+	# 声音：**空包也有声，但不是「砰」** —— 是 120ms 的机件「咔哒」（click）。
+	# 以前空包完全静音，扣扳机那一下整段没反馈，玩家会以为按键没生效。
+	Sfx.play(fire_sound(live), sfx_bang_db if live else sfx_click_db, 1.0)
 	if _turret != null:
 		if live:
 			_flash(true)
@@ -1553,6 +1588,15 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 ## 而手上唯一能填住这段的就是 receive_player 这条电流嗡（它本来就是「昏迷 / 被电」的音色）。
 ## 唯一不放的是**真死**（经典第 3 局 / 无尽）：那一声会被读成「我会被救回来」，
 ## 紧接着结算屏就是打脸 —— 见 match.can_revive()。
+## 开炮该用哪条音效：实弹 = bang（400ms 低沉「砰」），空包 = click（120ms 机件「咔哒」）。
+##
+## 两条都来自 HASH_TURN2.html 那套 WebAudio 合成音（gen_fx.py 烘成 wav）。比原来的
+## fire.ogg 短促得多 —— 那条 2.66s，前 0.5s 是恒定 -9dB 的平坦轰鸣（**没有起音**），
+## 所以必须靠 sfx_fire_len 截到 0.20s 才干脆，玩家反馈「炮打完才有声音」。
+static func fire_sound(live: bool) -> StringName:
+	return &"bang" if live else &"click"
+
+
 static func wants_blackout_sound(live: bool, victim: int, hp_after: int, revivable: bool) -> bool:
 	if not live or victim != Rules.PLAYER:
 		return false

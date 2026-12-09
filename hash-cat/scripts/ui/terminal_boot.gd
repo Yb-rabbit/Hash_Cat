@@ -305,6 +305,7 @@ func _reveal_menu(instant := false) -> void:
 	if cursor != null:
 		t.tween_property(cursor, "modulate:a", 1.0, fade)
 	await t.finished
+	Sfx.play(&"load", 6.0)          ## 菜单「就绪」那一声；跳过演出（instant）那条路不出声，免得打断干脆感
 	_start_cursor_blink()
 	if start_button != null:
 		start_button.grab_focus()
@@ -352,6 +353,7 @@ func _wait(seconds: float) -> void:
 func _on_menu_row(row: int) -> void:
 	# 菜单行不配音效：按下已经有按钮自己的动画反馈，再加一声「咔」是多余的。
 	# （D 档精简：同一时刻只让「正在发生的那件事」出声。）
+	# 但「打乱转场 / 拖滑条 / 菜单淡入」这三处屏幕上没有别的反馈 —— 那几处是响的。
 	if _asking_mode:
 		if row < 2 and Time.get_ticks_msec() - _ask_at < int(ask_grace * 1000.0):
 			return                            # 摊开那一下的余波（双击 / Enter 连发）：不算选择
@@ -476,6 +478,9 @@ func _scramble_out() -> void:
 	if log_label == null or scramble_time <= 0.0:
 		_cat_visible(false)
 		return
+	# 打乱开始的这一声「系统崩了」。一次就够：逐格响会撞上 Sfx.MIN_GAP（0.04s，
+	# 和 scramble_step 的默认值正好相等）—— 那时会变成一半响一半不响，比完全不响更难受。
+	Sfx.play(&"ban", 6.0, 0.85)
 	var src := log_label.get_parsed_text()
 	var glyphs := "▓▒░#$%&/\\|<>_+*~"
 	var step := maxf(scramble_step, 0.01)
@@ -584,10 +589,12 @@ func close_settings() -> void:
 func set_music(value: float) -> void:
 	Settings.music = clampi(int(roundf(value)), 0, 100)
 	_commit()
+	Sfx.play(&"dial", 14.0)      ## 拖滑条：嗒嗒的刻度声（同名音 40ms 内自动并掉，不会连成噪音）
 
 func set_sfx(value: float) -> void:
 	Settings.sfx = clampi(int(roundf(value)), 0, 100)
 	_commit()
+	Sfx.play(&"dial", 14.0)      ## 同上；拖到 0 之后这条也听不见了 —— 那正是「现在没声音」的反馈
 
 ## 只应用音量并记盘 —— 这里刻意不调 Settings.apply_display()：
 ## 那一步会改窗口尺寸 / 全屏，本页不做（旧界面的「画面」两块没有迁移过来）。

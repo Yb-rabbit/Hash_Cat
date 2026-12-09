@@ -155,12 +155,12 @@ const BEATS := [
 	{"op": "say", "text": "对，新鲜的就得这样大口大口撕咬……"},
 	{"op": "say", "text": "剩下这条是变味了……打谁都是打"},
 	{"op": "aim", "only": "both"},
-	{"op": "say", "text": "打对面，不管什么味道，都换猫"},
+	{"op": "say", "text": "有异味，不管什么味道，都换猫"},
 	{"op": "round", "index": 2, "hp": 2},
 	{"op": "say", "text": "足够了。新的一局 —— 薄荷也是新的"},
 	{"op": "load", "suit": [EXPIRED, FRESH]},
 	# 撒谎这句：整句一个字一个字抖着打出来（机器不抖，只有字抖）。
-	{"op": "say", "text": "最后一条，我告诉你：这条是空的:)", "shake": true},
+	{"op": "say", "text": "最后一条，我告诉你：这条是最新鲜的:)", "shake": true},
 	{"op": "aim", "only": "self", "gun": true},
 	# 世界跟着这一枪塌掉：机箱淡出、红漫上来压成黑，之后台面上一个字都不留。
 	{"op": "dissolve"},
@@ -397,6 +397,7 @@ func _op_roll(gen: int) -> void:
 			(labels[j] as Label).modulate = Color(1, 1, 1, 0.2)
 		(labels[k % SERIAL_MAX] as Label).modulate = Color(1, 1, 1, 1)
 		await _hold(0.05)
+	Sfx.play(&"dial", 14.0)          ## 落定那一声「嗒」；自扫的十几格不逐格响（会哗啦啦一片）
 	_serial = n
 	GameSession.serial = n
 	if serial_label != null:
@@ -411,6 +412,7 @@ func _op_load(beat: Dictionary, gen: int) -> void:
 	_ci = 0
 	_build_dots(_chamber.size())
 	_refresh_dots()
+	Sfx.play(&"load", 6.0)           ## 装填：一颗的机件声（和 3D 的 play_step 同一条）
 	await _hold(0.3)
 	if gen != _gen:
 		return
@@ -497,6 +499,7 @@ func _op_round(beat: Dictionary, gen: int) -> void:
 ## 逐帧手写补间（和本文件其它地方一致，不用 Tween）；fast 模式一帧到底。
 func _op_dissolve(gen: int) -> void:
 	_solo = true
+	Sfx.play(&"bang", 2.0, 0.6)                 ## 世界跟着这一枪塌掉：同一条爆炸降到 60% 音高 = 闷塌
 	_flash(Color(1, 0.25, 0.15), 0.55)          ## 那一枪的红：最上层盖一下，0.2s 内退掉
 	var red := Color(0.62, 0.09, 0.05)
 	var black := Color(0.02, 0.016, 0.012)
@@ -583,16 +586,19 @@ func _resolve_shot(who: int, target: int, suit: int, gen: int) -> void:
 		return
 	if suit == EXPIRED:
 		_hp[victim] = maxi(0, int(_hp[victim]) - Rules.DAMAGE)
+		Sfx.play(&"bang", 2.0)        ## 实弹：和 3D 那边 fire_sound(true) 是同一条
 		_flash(Color(1, 0.25, 0.15), 0.8)
 		_shake = 1.0
 		if victim == PLAYER and int(_hp[victim]) <= 1:
 			_blink_last_hp()      ## 只剩一条命：演给人看，别让"1"变成一个没人注意的数字
 	else:
+		Sfx.play(&"click", 4.0)       ## 空包：机件咔哒，不是「砰」（3D 同一条）
 		_flash(Color(1, 0.95, 0.85), 0.22)
 	_spend_dot(suit)
 	_ci += 1
 	if not (suit == FRESH and target == T_SELF):
 		_turn = 1 - who
+		Sfx.play(&"bell", 8.0)        ## 换人那一下敲铃（3D 是 +12；这里黑底无环境音，压低 4dB）
 	_refresh_hp()
 	_refresh_dots()
 	_set_seat(_turn)
@@ -649,9 +655,11 @@ func _make_label(text: String) -> Label:
 	return l
 
 
-## 没有音频素材（assets 里一个 wav 都没有）：先用一个小白闪当"咔"的手感。
+## 掀牌那一下：白闪 +「咔」（assets/audio/fx/click.wav —— 和 3D 开空包同一条）。
+## （以前的注释写着"assets 里一个 wav 都没有"，那是真的，现在有 12 条了。）
 func _play_click() -> void:
 	_flash(Color(1, 1, 1), 0.12)
+	Sfx.play(&"click", 4.0)
 
 
 func _flash(c: Color, a: float) -> void:
