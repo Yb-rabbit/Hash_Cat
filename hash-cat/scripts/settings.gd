@@ -20,6 +20,8 @@ const DEFAULT_SFX := 80
 ## 进度（[progress] 段）：教程看过了吗 / 经典三局通关了吗。
 const DEFAULT_TUTORIAL_SEEN := false
 const DEFAULT_CLASSIC_CLEARED := false
+## 无尽「最远撑到第几轮」（收手 / 被打空时写一次，只涨不落）。
+const DEFAULT_ENDLESS_BEST := 0
 
 const BUS_MUSIC := "Music"
 const BUS_SFX := "SFX"
@@ -43,6 +45,7 @@ static var sfx: int = DEFAULT_SFX          ## 0~100，0 = 静音
 ## 进度：只在"这一份存档"里有意义，和画面/音量分开一段存（[progress]）。
 static var tutorial_seen: bool = DEFAULT_TUTORIAL_SEEN
 static var classic_cleared: bool = DEFAULT_CLASSIC_CLEARED
+static var endless_best: int = DEFAULT_ENDLESS_BEST
 
 static var _loaded := false
 
@@ -63,6 +66,7 @@ static func load_from(path: String = PATH) -> void:
 	sfx = clampi(int(cfg.get_value("audio", "sfx", DEFAULT_SFX)), 0, 100)
 	tutorial_seen = bool(cfg.get_value("progress", "tutorial_seen", DEFAULT_TUTORIAL_SEEN))
 	classic_cleared = bool(cfg.get_value("progress", "classic_cleared", DEFAULT_CLASSIC_CLEARED))
+	endless_best = maxi(0, int(cfg.get_value("progress", "endless_best", DEFAULT_ENDLESS_BEST)))
 
 ## ⚠️ 这里必须把**所有**段都写回去：ConfigFile 是新建的，少写一段就等于把那段抹掉
 ##（曾经差点出现"改一次音量就把通关进度清了"）。
@@ -73,6 +77,7 @@ static func save_to(path: String = PATH) -> void:
 	cfg.set_value("audio", "sfx", sfx)
 	cfg.set_value("progress", "tutorial_seen", tutorial_seen)
 	cfg.set_value("progress", "classic_cleared", classic_cleared)
+	cfg.set_value("progress", "endless_best", endless_best)
 	cfg.save(path)
 
 ## 记到 user://settings.cfg（设置页改一项就存一次，不搞"确定 / 取消"）。
@@ -164,10 +169,18 @@ static func reset() -> void:
 	sfx = DEFAULT_SFX
 	tutorial_seen = DEFAULT_TUTORIAL_SEEN
 	classic_cleared = DEFAULT_CLASSIC_CLEARED
+	endless_best = DEFAULT_ENDLESS_BEST
 
 ## 通关经典三局：记下来（无尽模式要它才解锁）。
 static func mark_classic_cleared() -> void:
 	classic_cleared = true
+	save_to_disk()
+
+## 无尽收手 / 被打空：记下这一场撑到第几轮（只涨不落，读档也不回退）。
+static func mark_endless_best(rounds: int) -> void:
+	if rounds <= endless_best:
+		return
+	endless_best = rounds
 	save_to_disk()
 
 ## 教程看过了：下次直接进屋。

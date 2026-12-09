@@ -221,10 +221,12 @@ func _run() -> void:
 	Settings.fullscreen = true
 	Settings.music = 35
 	Settings.sfx = 5
+	Settings.endless_best = 12
 	Settings.save_to(tmp)
 	Settings.reset()
 	Settings.load_from(tmp)
 	_check(Settings.fullscreen and Settings.music == 35 and Settings.sfx == 5, "设置能存盘再读回来")
+	_check(Settings.endless_best == 12, "无尽最远轮次也能存盘读回来（只涨不落的那一项）")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
 	_check(not FileAccess.file_exists(tmp), "临时设置文件已删掉（没污染玩家配置）")
 

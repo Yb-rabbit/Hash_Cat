@@ -239,6 +239,25 @@ func _test_run_rules() -> void:
 	_check(endless.draw_min(1, 3) == 2 and endless.draw_max(1, 3) == 4, "无尽 3 血轮抽 2~4 张")
 	_check(endless.draw_min(1, 2) == 3 and endless.draw_max(1, 2) == 5, "无尽 2 血轮各多抽 1 张（3~5）")
 
+	# 「继续」加码：三连胜后 +1，封顶 HP_BONUS_MAX（5 → 7）；经典不吃这个加成。
+	var bonus := RunRules.endless()
+	bonus.begin_run(egen)
+	_check(bonus.hp_bonus == 0, "加码：开局没有加成")
+	bonus.bump_hp()
+	_check(bonus.hp_bonus == 1, "加码：继续一次 → +1")
+	bonus.bump_hp()
+	bonus.bump_hp()
+	_check(bonus.hp_bonus == RunRules.HP_BONUS_MAX, "加码：封顶 +2（不会无限涨）")
+	var bhi := 0
+	for i in 400:
+		bhi = maxi(bhi, bonus.hp_for_round(i + 1, egen))
+	_check(bhi == RunRules.HP_ENDLESS_CAP + RunRules.HP_BONUS_MAX,
+		"加码：血量上限真的抬到 7（实际最高 %d）" % bhi)
+	var classic_bump := RunRules.classic()
+	classic_bump.begin_run(egen)
+	classic_bump.bump_hp()
+	_check(classic_bump.hp_bonus == 0, "加码：经典调 bump_hp() 不生效（血量序列开局就排死了）")
+
 	# 同名上限：小池里不会堆成一片同名牌
 	var it := RandomNumberGenerator.new()
 	it.seed = 51

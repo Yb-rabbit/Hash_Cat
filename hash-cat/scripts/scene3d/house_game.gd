@@ -117,6 +117,10 @@ var _awaiting_overlay := false  ## 结算幕摆着、等玩家点按钮（这时
 var _auto_restarts := 0         ## --auto3d：结算幕自动点过一次就够了（别无限循环）
 var rounds_started := 0         ## 已经开过几局（自检 / 冒烟靠它等「这一局开完了」）
 var _empty_table_seen := false  ## 「这局桌上什么都没有」的运镜：整场只演一次（见 _deal）
+## 无尽：连续赢了几轮。每 ENDLESS_STREAK_ASK 轮问一次「继续 / 收手」；
+## 输了清零（match_flow 也会 over，直接走结算幕）。经典永远用不到。
+var _endless_streak := 0
+const ENDLESS_STREAK_ASK := 3   ## 三连胜问一次（玩家的口径；一次存活里最多弹「连胜 ÷ 3」次）
 var _ammo_rounds_done := 0      ## 这场已经给几局演过弹药盒（ammo_box_rounds 的账本，换场归零）
 var _lmb_prev := false           ## 上一帧左键按着吗（合同点击靠边沿检测）
 var _focus_item := ""             ## 鼠标现在指着哪个道具（底部那行用）
@@ -734,6 +738,39 @@ func _wait_placed(gen: int, serial: int) -> void:
 		await get_tree().process_frame
 
 
+## 换弹补到你桌上的牌还散在中间：**搬完才轮到你的手**。
+##
+## 和 `_deal_refill()` 的尾巴是同一道门（那边是玩家自己回合换弹，一直就有）；
+## 猫的回合换弹只调 `_sync_hands(false)` 补牌、**没人等** —— 它一回合结束就
+## `_busy = false` + `_set_idle(true)`，于是车亮着、桌上还散着你的新牌，
+## 点车就直接进了选目标（玩家原话：「道具没被拿完就允许坦克选目标」）。
+## 实测：无尽里 11 次换弹只有 4 次走 `_deal_refill`，另外 7 次是猫打空弹匣。
+##
+## 这里**不重发牌**（牌已经在 `_fan` 里了），只把 `_dealing` 立起来等玩家搬完，
+## 再交给 `_after_placement()` 接下一拍（它复位 `_dealing` / `_busy` 并 present_turn）。
+## gen / serial 只认当下的：搬牌期间换局就作废，和 `_wait_placed()` 同一套代际规则。
+func _await_hand_placed() -> void:
+	var gen := _gen
+	var serial := _deal_serial
+	_dealing = true
+	if _hud != null:
+		_hud.set_tank_hint(false)      # 搬牌这几秒别给「可以点车」的呼吸环
+	if _cards == null:
+		return
+	print("[3d] 补摆：中间 %d 张（换弹补来的）—— 搬完才轮到你" % int(_cards.call("pending_count")))
+	_cards.set("interactive", true)
+	if _auto:
+		# 冒烟：没人搬，直接替你摆完（真跑的时候这里等你的手）。
+		await _wait(0.12)
+		if gen != _gen or serial != _deal_serial:
+			return
+		_cards.call("finish_placement")
+	await _wait_placed(gen, serial)
+	if gen != _gen or serial != _deal_serial:
+		return
+	_after_placement()
+
+
 ## 摆完了：该谁行动。
 func _after_placement() -> void:
 	_dealing = false
@@ -763,6 +800,11 @@ func _after_placement() -> void:
 
 func _on_tank_pressed() -> void:
 	if _busy or _dealing:
+		return
+	# 桌上还散着没搬进格子的牌：先把它们收好（兜底）。
+	# 猫的回合里换弹补来的牌走不到 _deal_refill() 那道门（见 _ai_turn 末尾），
+	# 以前这道闸一放行，车亮着、牌还散在中间 —— 玩家原话「道具没被拿完就允许坦克选目标」。
+	if _cards != null and int(_cards.call("pending_count")) > 0:
 		return
 	var b := _battle()
 	if b == null:
@@ -1306,10 +1348,18 @@ func _ai_turn() -> void:
 			_sync_hands(false)
 		if b.state != Rules.State.ACTION_SELECT or b.current != Rules.AI:
 			break
-	_busy = false
 	if b.state == Rules.State.ROUND_OVER:
 		_round_over()
 		return
+	# 猫这一回合里换过弹（打空弹匣 / 大红叉弹出最后一发），补到你桌上的牌还散在
+	# 中间（上面两处 _sync_hands(false)）—— 轮到你了，但**先把牌搬进格子**：
+	# 玩家自己回合换弹走 _deal_refill()，那边一直有这道门；猫这条以前直接放行，
+	# 于是车亮着、你一选目标就开炮，中间那几张还躺着。
+	# _busy 保持 true（_ai_turn 开头立的），搬完由 _after_placement() 接手。
+	if _cards != null and int(_cards.call("pending_count")) > 0:
+		_await_hand_placed()
+		return
+	_busy = false
 	await _present_turn()
 	_set_idle(true)
 	if _auto:
@@ -1344,6 +1394,17 @@ func _round_over() -> void:
 	if stop_after_round:
 		return
 	await _wait(round_pause)
+	# 无尽：赢一轮记一次连胜，凑满三连胜就停下来问「继续 / 收手」。
+	# 输的那一轮 match_flow 已经 over（match.gd on_round_ended → failed / over），
+	# 不记连胜、直接走下面的 _end_overlay（摆结算幕）。
+	if match_flow.rules.rounds < 0:
+		if player_won and not match_flow.over:
+			_endless_streak += 1
+			if _endless_streak >= ENDLESS_STREAK_ASK:
+				await _ask_continue()
+				return
+		else:
+			_endless_streak = 0
 	if match_flow.revived:
 		print("[3d] 被救回来：重打第 %d %s" % [
 			match_flow.round_index, match_flow.round_word(),
@@ -1418,26 +1479,99 @@ func _advance_round() -> void:
 		_board.lamps_rest()  # 灯的提亮 / 抖动也是「演出状态」，一起收回去
 
 
+# ---------------------------------------------------------------- 无尽：继续 / 收手
+
+## 摆一张选项卡、等玩家点一行；返回下标（没 HUD / 中途换局 → -1）。
+## **--auto3d 下自动选第一行**：冒烟没人点，不自己走就会把整条流程卡在这儿。
+## 用 CONNECT_ONE_SHOT + 轮询「拿到没」，和 _wait_contract() 同一套写法
+##（placement_done 那种「同步发信号」的坑在这里不存在：点击一定是下一帧之后的事）。
+func _ask_pick(title: String, body: String, options: PackedStringArray) -> int:
+	if _hud == null:
+		return -1
+	var got := [-1]
+	var on_pick := func(i: int) -> void: got[0] = i
+	_hud.choice_picked.connect(on_pick, CONNECT_ONE_SHOT)
+	_hud.show_choice(title, body, options)
+	var gen := _gen
+	if _auto:
+		await _wait(0.4)
+		if got[0] < 0:
+			got[0] = 0                    ## 冒烟：自动「继续」（顺便验证加码那条路）
+	while got[0] < 0 and gen == _gen and is_inside_tree():
+		await get_tree().process_frame
+	if _hud.choice_picked.is_connected(on_pick):
+		_hud.choice_picked.disconnect(on_pick)
+	_hud.hide_choice()
+	return got[0]
+
+
+## 三连胜：问「继续 / 收手」。**只在无尽、只在局间**（_round_over 里调）。
+##   继续 → 血量上限 +1（封顶 +2），连胜清零，接着下一轮；
+##   收手 → 结算幕（「#N · 收手」+ 撑到第几轮），点按钮整场归零回第 1 轮。
+## 频率：每三连胜一次（第 3 / 6 / 9 轮）；输了直接归零、不问 ——
+## 所以一次存活里最多弹「连胜 ÷ 3」次，不会打断节奏。
+func _ask_continue() -> void:
+	var rounds_done: int = match_flow.round_index
+	var pick := await _ask_pick("三连胜",
+		"撑到第 %d 轮。继续，还是收手？" % rounds_done,
+		PackedStringArray(["继续 · 上限 +1", "收手 · 结算"]))
+	_endless_streak = 0          ## 问过就清零：下一次要再赢三轮才问
+	if pick == 1:
+		await _endless_overlay(false)     ## 收手 = 带着战绩离席
+		return
+	match_flow.rules.bump_hp()
+	print("[3d] 继续：血量上限 +%d → 下一轮上限 %d" % [
+		match_flow.rules.hp_bonus, match_flow.rules.hp_for_round(match_flow.round_index + 1),
+	])
+	if not match_flow.next_round():
+		return
+	_advance_round()
+	_begin_round()
+
+
+## 无尽头（收手 / 被打空）：统计封账 → 结算终端 → 等「再来一场」。
+##
+## 以前这一步是「黑 0.35s → 归零 → 回第 1 轮」，**屏幕上什么都不留**：
+## 打了二十轮，角色一黑就回到原点，战绩一个落点都没有（玩家原话
+## 「无尽模式无法结算」）。现在两种出口都摆同一块幕，只是落点句不同：
+##   failed = false → 「收手」（你带着第 N 轮的战绩离席）
+##   failed = true  → 「哈尽了」（你撑到了第 N 轮，然后被击飞）
+func _endless_overlay(failed: bool) -> void:
+	var b := _battle()
+	_stats.note_end(false, failed, b.hp if b != null else [], b.hp_max if b != null else 0)
+	Settings.mark_endless_best(_stats.rounds)     ## 只涨不落：读档也不回退
+	print("[3d] 无尽结束（%s）：撑到第 %d 轮，摆结算幕" % [
+		"被打空" if failed else "收手", _stats.rounds,
+	])
+	if _hud == null:
+		return
+	_hud.call("show_terminal_result", _stats_snapshot())
+	_awaiting_overlay = true
+	if (_auto and not auto_restart) or _has_arg("--no-auto-restart"):
+		# 留着不点：结算幕挂在屏幕上等人看 / 等抓图（--when=over）。
+		print("[3d] 结算幕挂着不自动点（auto_restart=false / --no-auto-restart）")
+		return
+	if _auto and _auto_restarts < 1:
+		_auto_restarts += 1
+		await _wait(0.6)
+		print("[3d] --auto3d：自动点一次「再来一场」（验证按钮那条路）")
+		_on_overlay_pressed()
+
+
 ## 整场结算。**一个比分都不写，也不提「几局几胜」** —— 原版没有那一套：
 ##   通关（经典三局全胜）→ 「终局：你赢了」+ 再来一场
 ##   真死（经典第 3 局输）→ 「哈尽了」+ 再来一场
-##   无尽输             → **不摆幕**：黑一下、板子归 "-"、直接第 1 轮
-##                        （原版输了 restart completely，看起来什么都没发生）
+##   无尽头（收手 / 被打空）→ 同一块幕：「收手」或「哈尽了」+ 撑到第 N 轮
+##                        （以前是黑一下直接归零、什么都不留，见 _endless_overlay）
 func _end_overlay() -> void:
 	if _pres != null:
 		print("[3d] 相机：%s" % _pres.camera_stats())
 	if match_flow.rules.rounds < 0:
-		print("[3d] 整场结束（无尽输）：回到起点，不摆结算幕")
+		# 无尽输了 = 这一场的终点（原版 restart completely）。以前这里黑 0.35s 就归零，
+		# **屏幕上什么都不留**，连统计都不落点 —— 玩家原话「无尽模式无法结算」。
+		# 现在摆同一块结算幕（_endless_overlay），点「再来一场」再整场归零回第 1 轮。
 		await _wait(0.8)
-		if _hud != null:
-			_hud.set_blackout(1.0, 0.35)
-		await _wait(0.6)
-		_reset_match()
-		if _hud != null:
-			_hud.set_blackout(0.0, 0.5)
-		await _wait(0.25)
-		_busy = false
-		_begin_round()
+		await _endless_overlay(true)
 		return
 	print("[3d] 整场结束：%s" % ("通关" if match_flow.cleared else "判负"))
 	# 本场统计先封账（此时 Battle 还在，血量是最后一刻的值）
@@ -1473,6 +1607,8 @@ func _play_defeat_scene() -> void:
 func _stats_snapshot() -> Dictionary:
 	var d: Dictionary = _stats.to_dict()
 	d["serial"] = GameSession.serial
+	## 结算幕要靠它分辨「无尽」那两种落点（收手 / 被打空）；经典用不到。
+	d["endless"] = match_flow != null and match_flow.rules.rounds < 0
 	return d
 
 
@@ -1525,6 +1661,7 @@ func _reset_match() -> void:
 	# 归零会让 test_house3d 的 _wait_started(5) 永远等不到（刚踩过）。
 	_ammo_rounds_done = 0
 	_empty_table_seen = false
+	_endless_streak = 0        ## 新的一场：连胜从头数（无尽三连胜才会问「继续 / 收手」）
 	if _hud != null:
 		_hud.call("set_mode", match_flow.rules.rounds < 0)
 	# 教学台词也跟着归零：新的一场，第一局该重新提示一次。

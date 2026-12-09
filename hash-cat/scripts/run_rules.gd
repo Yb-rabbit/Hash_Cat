@@ -17,10 +17,16 @@ const HP_ENDLESS_FLOOR := 2          ## 无尽血量下限
 const HP_CLASSIC_FIRST := 2          ## 经典首局固定 2 点（原版第 1 局只够挨一发，逼你先读懂弹序）
 const HP_CLASSIC_TAIL := [4, 6]      ## 经典的 2、3 局
 
+## 中断线：无尽「继续」累加的血量加成（每三连胜 +1，封顶 HP_BONUS_MAX）。
+const HP_BONUS_MAX := 2              ## 上限 5 → 7：再高就只是拖长，压力反而被稀释
+
 var kind: int = Kind.CLASSIC
 var rounds: int = 3                  ## -1 = 不限局数（无尽）
 var wins_needed: int = 3             ## 0 = 没有「通关」这回事
 var reload_first: int = -1           ## -1 = 沿用上一发结果；0/1 = 每次装填后固定由某方先手
+## 无尽「继续」累加的血量加成：每三连胜问一次「继续 / 收手」，继续就 +1（封顶 2）。
+## 经典永远用不到（经典的血量序列开局就排死了）。
+var hp_bonus: int = 0
 
 var _hp_seq: Array[int] = []         ## 已经定下来的每轮血量（经典开局就把三局全排好）
 
@@ -59,12 +65,19 @@ func hp_sequence() -> Array[int]:
 
 ## 无尽游走：2 血必定回升 3（2 只作「低谷瞬间」，不会连着两轮）；
 ## 其余情况 ±1，夹在 2~5 —— 5 血也有 50% 回落，压力不会随轮次衰减。
+## 「继续」加码后上界抬高（5 → 6 → 7），低谷与回升规则不变。
 func _walk_hp(cur: int, rng: RandomNumberGenerator) -> int:
 	if cur <= HP_ENDLESS_FLOOR:
 		return HP_ENDLESS_FIRST
 	var go_up := true if rng == null else rng.randf() < 0.5
 	var nxt: int = cur + (1 if go_up else -1)
-	return clampi(nxt, HP_ENDLESS_FLOOR, HP_ENDLESS_CAP)
+	return clampi(nxt, HP_ENDLESS_FLOOR, HP_ENDLESS_CAP + hp_bonus)
+
+## 无尽「继续」：血量上限 +1（封顶 HP_BONUS_MAX）。下一轮 hp_for_round() 立刻生效 ——
+## 只影响**还没生成**的那几轮（无尽本来就只排到当前轮）。
+func bump_hp() -> void:
+	if kind == Kind.ENDLESS:
+		hp_bonus = mini(hp_bonus + 1, HP_BONUS_MAX)
 
 ## 下一局血量预告：经典能准确预告（开局已排好），无尽返回 -1（走势未定）。
 func next_hp_preview(current_round: int) -> int:

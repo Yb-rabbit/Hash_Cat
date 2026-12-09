@@ -209,6 +209,21 @@ func _run() -> void:
 	hud.hide_overlay()
 	_check(not hud.overlay_visible(), "喂完文案自己收掉")
 
+	# ---------------- 结算文案：无尽的两种落点（收手 / 被打空）
+	# 无尽没有「通关」：出口只有「收手」和「被打空」，两种都带「撑到第 N 轮」。
+	# 以前无尽输了黑 0.35s 直接归零、连统计都不落点（玩家原话「无尽模式无法结算」）。
+	hud.show_terminal_result({"endless": true, "rounds": 9, "serial": 7})
+	_check(title.text == "#7 · 收手", "无尽收手：标题带报号的「收手」")
+	_check(body.text.contains("你带着第 9 轮的战绩离席"), "无尽收手：落点句带轮次")
+	_check(body.text.contains("实弹"), "无尽收手：同样带战绩表")
+	_check(not body.text.contains(" : "), "无尽收手：同样不写比分")
+	hud.hide_overlay()
+	hud.show_terminal_result({"endless": true, "rounds": 4, "serial": 7, "failed": true})
+	_check(title.text == "#7 · 哈尽了", "无尽被打空：标题还是「哈尽了」")
+	_check(body.text.contains("你撑到了第 4 轮，然后被击飞"), "无尽被打空：落点句带轮次")
+	hud.hide_overlay()
+	_check(not hud.overlay_visible(), "无尽两屏喂完都自己收掉")
+
 	# ---------------- 一场归零：板子回到 "- / 0 / 0"
 	game._reset_match()
 	_check(not hud.once_said(&"your_turn") and not hud.once_said(&"aim_hint"),
@@ -651,6 +666,42 @@ func _run() -> void:
 		_check(int(cv.call("overflow_count")) == 0, "满格丢弃：停一会儿之后自己收走")
 		cv.set("overflow_hold", hold_was)
 		cv.call("clear_all")
+
+	# ---------------- ㉑½ 散牌没搬完：车点了不许进选目标
+	#
+	# 玩家原话：「道具没被拿完就允许坦克选目标」（无尽里常见，经典也会）。
+	# 根因是猫的回合里换弹只调 _sync_hands(false) 补牌（house_game._ai_turn），
+	# 补来的牌散在中间等你搬，可它一回合结束就 _busy = false + _set_idle(true)：
+	# 车亮着、牌还躺着，点车直接进了选目标。
+	#
+	# 这里把前两道闸（_busy / _dealing）**强行放开**、状态摆成「轮到你选目标」，
+	# 只留「桌上还有 pending」这一条在挡 —— 修复前这条断言必红。
+	if cv != null:
+		var b22: Battle = game.match_flow.battle
+		var st_was: int = b22.state
+		var cur_was: int = b22.current
+		var busy_was: bool = bool(game.get("_busy"))
+		var dealing_was: bool = bool(game.get("_dealing"))
+		game.call("_set_idle", false)            # 先把环收掉，别带着上一段的状态
+		cv.call("clear_all")
+		cv.call("sync_hand", 0, ["gum"], &"fan")
+		_check(int(cv.call("pending_count")) == 1, "散牌：中间有一张还没搬进格子")
+		b22.state = Rules.State.ACTION_SELECT
+		b22.current = Rules.PLAYER
+		game.set("_busy", false)
+		game.set("_dealing", false)
+		game.call("_on_tank_pressed")
+		_check(not bool(hud.is_armed()), "散牌没搬完：点车不亮环（不许提前选目标）")
+		# 搬完之后同一条路必须放行 —— 不然修成「点了没反应」就是另一个 bug
+		cv.call("clear_all")
+		game.call("_on_tank_pressed")
+		_check(bool(hud.is_armed()), "散牌搬完了：点车正常亮环（没把路焊死）")
+		game.call("_set_idle", true)
+		cv.call("clear_all")
+		b22.state = st_was
+		b22.current = cur_was
+		game.set("_busy", busy_was)
+		game.set("_dealing", dealing_was)
 
 	# ---------------- ㉒ 口香糖：谁嚼谁点头
 	# 玩家原话：「对面嚼口香糖，怎么我也跟着嚼」。镜头点头 = 你在嚼；它嚼的时候

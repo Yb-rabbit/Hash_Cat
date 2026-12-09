@@ -1220,16 +1220,28 @@ func _on_choice_button(i: int) -> void:
 ##    「不需要提醒每局的血量……玩家玩的时候不瞎」）。
 ## 头两句是胜负各自的落点。「终局对决」= 经典第 3 局，这个不用传参：match.gd 的
 ## on_round_ended 里 failed 只在「不能救」的那一局成立（第 3 局断缆），前两局输了
-## 走 revived（被救回来重打），根本到不了这里。无尽输不经过这里（_end_overlay 提前
-## 把 match 归零了），所以「哈尽了」只会出现在经典。
+## 走 revived（被救回来重打），根本到不了这里。
+## **无尽也走这块幕**，两个出口：收手（cleared / failed 都是假）/ 被打空（failed）。
+## 以前无尽输了黑 0.35s 归零、屏幕上什么都不留 → 玩家原话「无尽模式无法结算」。
+## 落点句里带「撑到第 N 轮」：无尽没有局数可报，轮次就是它的成绩。
 func show_terminal_result(stats: Dictionary) -> void:
 	if _overlay == null:
 		return
 	var kind := "终局"
 	var lead := ""
+	## 无尽没有「通关」：出口只有两个 —— 收手离席 / 被打空，两种都带「撑到第 N 轮」。
+	var endless := bool(stats.get("endless", false))
+	var rounds_done := int(stats.get("rounds", 0))
 	if bool(stats.get("cleared", false)):
 		kind = "恭喜"
 		lead = "你获得了本场所有鱼干！"
+	elif endless:
+		if bool(stats.get("failed", false)):
+			kind = "哈尽了"
+			lead = "你撑到了第 %d 轮，然后被击飞" % rounds_done
+		else:
+			kind = "收手"
+			lead = "你带着第 %d 轮的战绩离席" % rounds_done
 	elif bool(stats.get("failed", false)):
 		kind = "哈尽了"
 		lead = "你在终局对决中遗憾被击飞"

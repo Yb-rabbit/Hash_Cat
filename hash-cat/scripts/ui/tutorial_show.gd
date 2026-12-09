@@ -144,7 +144,7 @@ const BEATS := [
 	{"op": "peek"},
 	{"op": "say", "text": "看好：新鲜的留给自己，过期的推给对方"},
 	{"op": "fire", "who": CAT, "target": CAT, "suit": FRESH},
-	{"op": "say", "text": "真新鲜 —— 还是我回合。",
+	{"op": "say", "text": "真新鲜 —— 我的回合还在。",
 		"small": "运气好，没掉分"},
 	{"op": "fire", "who": CAT, "target": CAT, "suit": EXPIRED},
 	{"op": "say", "text": "吃到过期的，掉一分，换猫",
@@ -157,7 +157,7 @@ const BEATS := [
 	{"op": "aim", "only": "both"},
 	{"op": "say", "text": "有异味，不管什么味道，都换猫"},
 	{"op": "round", "index": 2, "hp": 2},
-	{"op": "say", "text": "足够了。新的一局 —— 薄荷也是新的"},
+	{"op": "say", "text": "就这样。新的一局 —— 薄荷也是新的"},
 	{"op": "load", "suit": [EXPIRED, FRESH]},
 	# 撒谎这句：整句一个字一个字抖着打出来（机器不抖，只有字抖）。
 	{"op": "say", "text": "最后一条，我告诉你：这条是最新鲜的:)", "shake": true},
@@ -454,7 +454,7 @@ func _op_aim(beat: Dictionary, gen: int) -> void:
 	var only := str(beat.get("only", "both"))
 	if bool(beat.get("gun", false)):
 		_clear_choices()
-		var gun := _make_chip("摸摸把手", Vector2(200, 58))
+		var gun := _make_chip("看看包装", Vector2(200, 58))
 		gun.pressed.connect(_pick_value.bind(1))
 		await _wait_pick(gen)
 		if gen != _gen:
