@@ -748,6 +748,63 @@ func _run() -> void:
 		said[str(hud.get("_line_full"))] = true
 	_check(said.size() == 3, "台词：真台词表（your_turn）也轮着来")
 
+	# ---------------- ㉕ 长按 Esc 回主界面（屋里 2 秒档，比 2D 的 0.9 秒慢）
+	# 屋里没有暂停菜单，长按 Esc 是**唯一**的出口 —— 这条链断了玩家就只能关窗口。
+	# 只发信号、不真切场景（go_to_menu = false），否则后面的断言全跑在空场景上。
+	game.go_to_menu = false
+	var home_hits := [0]
+	game.home_requested.connect(func() -> void: home_hits[0] += 1)
+	var esc_label = hud.get("_esc_label")
+	var esc_fill = hud.get("_esc_fill")
+	_check(is_equal_approx(game.esc_hold_sec, HouseGame.ESC_HOLD) and HouseGame.ESC_HOLD >= 2.0,
+		"Esc 阈值默认 %.1f 秒（屋里比 2D 慢，别照抄 0.9）" % HouseGame.ESC_HOLD)
+	_check(esc_label != null and not esc_label.visible, "Esc 提示默认不画（平时屏幕上零文字）")
+	game._update_esc_hold(true, 0.6)
+	_check(home_hits[0] == 0, "按住 0.6 秒：还不回主界面（2 秒档，防误触）")
+	_check(esc_label.visible, "按住 Esc 浮出「回主界面」提示")
+	_check(esc_fill.visible and esc_fill.size.x > 1.0, "按住 Esc 光条开始填充")
+	var fill1: float = esc_fill.size.x
+	game._update_esc_hold(true, 0.6)
+	_check(esc_fill.size.x > fill1, "按住越久光条越长（%.0f → %.0f）" % [fill1, esc_fill.size.x])
+	game._update_esc_hold(false, 0.0)
+	_check(not esc_label.visible and not esc_fill.visible, "松开 Esc 提示与光条一起消失")
+	_check(is_zero_approx(float(game.get("_esc_held"))), "松开 Esc 计时清零")
+	game._update_esc_hold(true, 1.0)
+	_check(home_hits[0] == 0, "按住 1.0 秒：仍不走（比 2D 的 0.9 秒稳得多）")
+	game._update_esc_hold(true, 1.1)
+	_check(home_hits[0] == 1, "按住满 2 秒：请求回主界面（只发一次）")
+	game._update_esc_hold(true, 0.5)
+	_check(home_hits[0] == 1, "触发过之后不会连发")
+	_check(not esc_label.visible, "走人那一刻提示先收掉（不留残影）")
+
+	# ---------------- ㉖ 二次进屋：猫头还在脖子上
+	#
+	# 玩家原话：「经典模式 ESC 退出重进，再进来的时候它就以无头状态出现在进场动画了」。
+	# 根因：_install_head_pivot 把头的位移轨道改写成 CAT_ROOT/HeadPivot/CAT_HEAD 并归零，
+	# 而这份 Animation 是 PackedScene 里的**共享资源**。第二次实例化时新节点树里还没有
+	# HeadPivot，seek(0) 解析不到那条路径（Godot 静默跳过）→ head.position 停在 glb 的
+	# 静态值 (0,0,0) → 枢轴跟着沉到脚底：头没了，顺带 _fit_size 量出的身高也被带偏。
+	# 修法：脖子锚点跨实例记在 cat_actor._neck_anchors 里。
+	# 这里在同一棵树下再挂一只猫 —— 走的就是「第二次进屋」那条路径。
+	var cat1: Node = _g.get_node_or_null("../Cat")   ## _g 是 Game 节点，Cat 是它的兄弟
+	if cat1 != null:
+		var piv1: Node3D = cat1.get("_head_pivot")
+		_check(piv1 != null and not piv1.position.is_zero_approx(),
+			"猫头①脖子锚点不是零（%s）" % [piv1.position if piv1 != null else "没装枢轴"])
+		var s1: float = (cat1.get("_model") as Node3D).scale.x
+		var cat2: Node3D = (load("res://scripts/scene3d/cat_actor.gd") as Script).new()
+		_g.add_child(cat2)              # _ready → _spawn，和第二次进屋完全同一条路
+		await process_frame
+		var piv2: Node3D = cat2.get("_head_pivot")
+		_check(piv2 != null and piv1 != null and piv2.position.is_equal_approx(piv1.position),
+			"猫头②第二只猫的锚点和第一只一致（%s vs %s，修之前这里是 0,0,0）" % [
+				piv1.position if piv1 != null else "-", piv2.position if piv2 != null else "-"])
+		var s2: float = (cat2.get("_model") as Node3D).scale.x
+		_check(absf(s1 - s2) < 0.005,
+			"猫头③两只猫的缩放一致（%.3f vs %.3f；量矮了会变成 0.764）" % [s1, s2])
+		cat2.queue_free()
+		await process_frame
+
 	_finish()
 
 

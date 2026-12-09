@@ -147,7 +147,18 @@ const TARGET_NONE := -1
 @export var black_hold := 0.10
 @export var black_out := 0.18
 
+# ╔══════════════════════════════════════════════════════════════════════╗
+# ║  长按 Esc 的提示条：平时不画，按住才浮出来（和 2D 对局同一套语言）。   ║
+# ╚══════════════════════════════════════════════════════════════════════╝
+## 光条尺寸（像素）。3D 画面比 2D 大，所以比那边（200 × 4）宽一档。
+const ESC_BAR := Vector2(260, 4)
+## 提示文案。屋里要按住 2 秒，所以写「不放」比写「长按」更贴近手感。
+const ESC_HINT_TEXT := "按住不放 · 回主界面"
+
 var _root: Control = null
+var _esc_label: Label = null      ## 长按 Esc 时浮出来的那条提示（平时不画，屏幕上零文字）
+var _esc_track: ColorRect = null  ## 提示上面那条细轨：按住时被光条一点点填满
+var _esc_fill: ColorRect = null   ## 光条本身，宽度 = 按住进度（填满就回主界面）
 var _bar: Panel = null
 var _label: Label = null
 var _black: ColorRect = null
@@ -282,6 +293,7 @@ func _build() -> void:
 	_item_box.add_child(_item_desc)
 	_build_choice()
 	_build_overlay()
+	_build_esc_hint()      # 最后建：长按提示要压在结算幕上面，结算时也能随时走
 
 
 ## 左上角信息卡：三行、不吃鼠标。装填时亮起来，局终收走。
@@ -315,6 +327,72 @@ func _build_info() -> void:
 	_info.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
 	_info.add_theme_constant_override("outline_size", 4)
 	m.add_child(_info)
+
+
+## 长按 Esc 的那条提示：默认不画，按住到阈值才浮出来 —— 平时屏幕上零文字。
+## 位置：台词条正上方（再往上就是道具介绍那一行，两处都不抢地方）。
+func _build_esc_hint() -> void:
+	var text_h := 26.0
+	var gap := 4.0      ## 文字紧贴光条（往上留太多会撞到道具介绍那一行）
+	## 台词条顶边再往上让 10px。屏上由下往上是：台词条(600~672) → 光条 → 文字 → 道具介绍(≤540)，
+	## 这一条缝是固定的，整体往上一挪文字就会压到道具名。
+	var edge := bar_bottom + bar_size.y + 10.0
+
+	_esc_track = ColorRect.new()
+	_esc_track.name = "EscTrack"
+	_esc_track.color = Color(0.22, 0.23, 0.27, 0.85)
+	_esc_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_esc_track.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_esc_track.offset_left = -ESC_BAR.x * 0.5
+	_esc_track.offset_right = ESC_BAR.x * 0.5
+	_esc_track.offset_bottom = -edge
+	_esc_track.offset_top = -(edge + ESC_BAR.y)
+	_root.add_child(_esc_track)
+
+	_esc_fill = ColorRect.new()
+	_esc_fill.name = "EscFill"
+	_esc_fill.color = Color(0.92, 0.72, 0.30)
+	_esc_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_esc_fill.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_esc_fill.offset_left = -ESC_BAR.x * 0.5
+	_esc_fill.offset_right = -ESC_BAR.x * 0.5   ## 宽度 0 起：set_esc_hint 里往右长出去
+	_esc_fill.offset_bottom = -edge
+	_esc_fill.offset_top = -(edge + ESC_BAR.y)
+	_root.add_child(_esc_fill)
+
+	_esc_label = Label.new()
+	_esc_label.name = "EscHint"
+	_esc_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_esc_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_esc_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_esc_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_esc_label.text = ESC_HINT_TEXT
+	# 字体不覆盖：走 project 的 cat_theme（SystemFont = 微软雅黑），中文直接能出。
+	# 3D 背景有亮有暗，所以加描边 —— 和台词条同一手，不然白字会糊在墙上。
+	_esc_label.add_theme_font_size_override("font_size", 15)
+	_esc_label.add_theme_color_override("font_color", Color(0.72, 0.72, 0.78))
+	_esc_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.85))
+	_esc_label.add_theme_constant_override("outline_size", 4)
+	_esc_label.offset_left = -160.0
+	_esc_label.offset_right = 160.0
+	_esc_label.offset_bottom = -(edge + ESC_BAR.y + gap)
+	_esc_label.offset_top = -(edge + ESC_BAR.y + gap + text_h)
+	_root.add_child(_esc_label)
+
+	_esc_label.visible = false
+	_esc_track.visible = false
+	_esc_fill.visible = false
+
+
+## 按住时浮出提示并把光条填到 progress（0~1）；松开传 false 就全部收掉。
+func set_esc_hint(on: bool, progress: float = 1.0) -> void:
+	if _esc_label == null:
+		return
+	_esc_label.visible = on
+	_esc_track.visible = on
+	_esc_fill.visible = on
+	## 锚点在中下、左边固定，所以「长出去」= 改右边那个 offset。
+	_esc_fill.offset_right = -ESC_BAR.x * 0.5 + ESC_BAR.x * clampf(progress, 0.0, 1.0)
 
 
 ## 遮罩：全屏压暗 + 一块面板 + 一个按钮。**只有按钮吃点击**，

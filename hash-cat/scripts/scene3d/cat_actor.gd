@@ -201,6 +201,12 @@ var _base_yaw_r := 0.0
 ## 头部枢轴（插在 CAT_HEAD 上面）。装失败 = 只剩整体动作。
 var _head_pivot: Node3D = null
 var _head_ok := false
+## 脖子锚点：模型路径 → 头在局部空间的静止高度（= 枢轴该摆在哪儿）。
+## **必须跨实例记**。轨道路径被改写成 CAT_ROOT/HeadPivot/CAT_HEAD 之后，这份 Animation
+## 是 PackedScene 里的共享资源；同一进程第二次进屋（Esc 回主界面再进 / 预览切正式局）
+## 时新节点树里还没有 HeadPivot → seek(0) 解析不到那条路径（Godot 静默跳过）→
+## head.position 停在 glb 的静态值 (0,0,0)，枢轴跟着沉到脚底，猫会以「无头」的样子出现。
+static var _neck_anchors := {}
 ## 身体层 / 头部层当前偏转。x = 俯仰、y = 偏航（度）。
 var _look_rot := Vector3.ZERO
 var _look_ofs := Vector3.ZERO
@@ -264,6 +270,11 @@ func _spawn() -> void:
 
 	# glb 里各部件的位移/旋转/缩放全写在动画通道里（导出器丢了静态 TRS），
 	# 所以必须先套上 Idle 的第 0 帧，量到的才是真猫；否则量到的是散架状态。
+	## 第二次进屋时这几条轨道路径早已被改写成 CAT_ROOT/HeadPivot/…，而枢轴此刻还没装，
+	## AnimationMixer 会刷一串 "couldn't resolve track" —— 不用管，也**不能**在这儿提前装
+	## 枢轴：装两次会插出 CAT_ROOT/HeadPivot/HeadPivot/CAT_HEAD 两层，头直接飞出画面。
+	## 下面 _install_head_pivot 末尾的 stop + play 会把缓存重建一遍，子部件随之回位
+	## （实测包围盒仍是 1.187，缩放 0.679）。
 	if anim.has_animation(IDLE):
 		anim.play(IDLE)
 		anim.seek(0.0, true)
@@ -364,13 +375,23 @@ func _install_head_pivot() -> void:
 	var parent := head.get_parent() as Node3D
 	if parent == null:
 		return
+	# 已经装过（头就挂在 HeadPivot 下面）：再来一次会插出
+	# CAT_ROOT/HeadPivot/HeadPivot/CAT_HEAD 两层，头直接飞出画面。
+	if parent.name == HEAD_PIVOT:
+		_head_pivot = parent
+		return
 
 	# 1) 枢轴落在头的锚点上（= 脖子的高度），父级 = 头原来的父级
+	var key := MODEL.resource_path
 	var pivot := parent.get_node_or_null(HEAD_PIVOT) as Node3D
 	if pivot == null:
+		## 第一次：seek(0) 刚把头的位移写进来，读它；之后一律用记下来的值 ——
+		## 第二次进屋时 head.position 已经是 (0,0,0)（轨道解析不到，见 _neck_anchors）。
+		if not _neck_anchors.has(key):
+			_neck_anchors[key] = head.position
 		pivot = Node3D.new()
 		pivot.name = HEAD_PIVOT
-		pivot.position = head.position
+		pivot.position = _neck_anchors[key]
 		parent.add_child(pivot)
 	_head_pivot = pivot
 
@@ -384,8 +405,17 @@ func _install_head_pivot() -> void:
 	var clip_head := parent_path + "/" + HEAD                        # "CAT_ROOT/CAT_HEAD"
 	var clip_under := parent_path + "/" + HEAD_PIVOT + "/" + HEAD
 	_head_ok = _rewrite_head_tracks(clip_head, clip_under)
-	print("[cat] 头部枢轴 %s → %s  轨道%s" % [
-		parent_path, clip_under, "就绪" if _head_ok else "校验失败（退回整体动）"])
+	print("[cat] 头部枢轴 %s → %s  锚点%s 轨道%s" % [
+		parent_path, clip_under, _neck_anchors.get(key, Vector3.ZERO),
+		"就绪" if _head_ok else "校验失败（退回整体动）"])
+	## 补一次 seek。被改写成 HeadPivot/... 的那几条轨道（头的旋转/缩放 + 两只耳朵 +
+	## 尾巴），在「第二次进屋」时会撞上这个顺序：_spawn 的 seek 那一刻新树里还没有
+	## 枢轴 → 解析不到 → 子部件停在 glb 的静态位置，包围盒跟着量矮（实测 1.055 vs
+	## 1.187 m）。枢轴现在装好了，重写一遍让它们回位，_fit_size 才量得准。
+	if anim.has_animation(IDLE):
+		anim.stop()             ## 光 seek 不会重建轨道缓存，得 stop + play 再来一遍
+		anim.play(IDLE)
+		anim.seek(0.0, true)
 
 
 func _rewrite_head_tracks(clip_head: String, clip_under: String) -> bool:

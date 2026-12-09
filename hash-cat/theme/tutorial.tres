@@ -104,8 +104,6 @@ border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-; "正在打这一颗"只用暖色细边表示，**不发光、也不用蓝白** ——
-; 蓝白会和"新鲜"（DotBlank）撞在一起，于是"当前"看着像"这颗是新鲜的"，等于剧透。
 border_color = Color(1, 0.87451, 0.627451, 1)
 corner_radius_top_left = 8
 corner_radius_top_right = 8

@@ -21,6 +21,8 @@ extends SceneTree
 ## --fast=<n>    时间加速（默认 6）：实机抓图不用真等十几秒
 ## --auto3d      让 HouseGame 自己往下演（不点鼠标也能到装填 / 开炮）
 ## --lines=first 台词恒取每个池子的第一条（**抓图建议加**：不然每次跑出来的字幕都不一样）
+## --esc=<0~1>   把「长按 Esc 回主界面」那条提示点亮到这个进度再拍（平时它是不画的）
+## --twice       按「Esc 回主界面再进屋」的方式重建一次猫（抓「第二次进屋猫有没有头」）
 ##
 ## ⚠️ 不要加 --headless：headless 是假渲染，抓出来是黑图。
 
@@ -30,6 +32,8 @@ var _out := "res://shots/house3d.png"
 var _when := "board"
 var _fast := 6.0
 var _from_boot := false
+var _esc := -1.0        ## --esc=<0~1>：把「长按 Esc」的提示点亮到这个进度再拍（核对提示位置用）
+var _twice := false     ## --twice：按「Esc 回主界面再进屋」的方式重建一次猫（二次实例化回归眼）
 
 
 func _initialize() -> void:
@@ -43,6 +47,10 @@ func _initialize() -> void:
 			_fast = float(s.substr(7))
 		elif s == "--from=boot":
 			_from_boot = true
+		elif s.begins_with("--esc="):
+			_esc = float(s.substr(6))
+		elif s == "--twice":
+			_twice = true
 	# 从开始页进来：模式是玩家在 TerminalBoot 那三个按钮上选的 → 屋里「醒来」整段不演。
 	# 必须在 add_child（_ready 读这两个标记）之前置好。
 	if _from_boot:
@@ -61,6 +69,20 @@ func _initialize() -> void:
 
 func _run(node: Node) -> void:
 	await process_frame                     # 等 _ready 全部跑完
+	# --twice：把猫按「Esc 回主界面再进屋」的方式重建一遍（释放 + 重新实例化）。
+	# 那个 bug 的表现正是第二次进屋时猫以「无头」状态出现 —— 头部枢轴的锚点从
+	# 已经被改写过的共享 Animation 里读不到，沉到脚底（包围盒也会跟着量矮）。
+	if _twice:
+		var game := node.get_node_or_null("Game")
+		var old := node.get_node_or_null("Cat")
+		if game != null and old != null:
+			node.remove_child(old)
+			old.free()
+			var cat2: Node3D = (load("res://scripts/scene3d/cat_actor.gd") as Script).new()
+			cat2.name = "Cat"
+			node.add_child(cat2)
+			game.set("_cat", cat2)
+			cat2.call("prepare_entrance")   # 和第一次进屋一样：先站到柜子边
 	var con := node.get_node_or_null("Props/Contract")
 	if con != null and _when != "contract" and _when != "contract_zoom":
 		con.set("enabled", false)        # 截图不等玩家签字
@@ -90,6 +112,13 @@ func _run(node: Node) -> void:
 		push_error("[shot] 等到 %s 都没出现" % _when)
 		quit(1)
 		return
+	# --esc=<0~1>：把「长按 Esc 回主界面」的提示点亮再拍。
+	# 这条提示平时是不画的（屏幕上零文字），不注入就什么都拍不到。
+	# 光条长度 = 进度，所以 0.6 正好是「按住一半多」的样子。
+	if _esc >= 0.0:
+		var hud_esc := node.get_node_or_null("Hud")
+		if hud_esc != null:
+			hud_esc.call("set_esc_hint", true, clampf(_esc, 0.0, 1.0))
 	for i in 3:                             # 让这一拍真的画出来
 		await process_frame
 	await RenderingServer.frame_post_draw

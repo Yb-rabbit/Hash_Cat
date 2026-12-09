@@ -14,6 +14,18 @@ class_name HouseGame
 ##
 ## 2D 那边的正本是 scripts/main.gd；这里只是把 ui.play_* 换成 presenter.present_*。
 
+## 长按 Esc 要回主界面：先发信号，再切场景（测试 / 抓图据此断言，不必真切场景）。
+signal home_requested
+
+## 长按 Esc 回主界面：**屋里要按住 2 秒**（2D 对局是 0.9 秒）。
+## 为什么不照抄 2D：这屋里同一个 Esc 还会被演出层当「跳过这一停」吃掉一次，
+## 正低头点牌的时候也更容易带一下 —— 门槛拉高，手一抖不至于把人踢出对局。
+const ESC_HOLD := 2.0
+## 按住多久才浮出提示（0.30 秒：点一下不会闪一行字，真按住就立刻有反馈）。
+const ESC_HINT := 0.30
+## 「主界面」= 开场终端页 —— 和 project.godot 的 run/main_scene 是同一个场景。
+const MENU_SCENE := "res://scenes/menu/TerminalBoot.tscn"
+
 @export_group("接线")
 @export var entry: NodePath = ^"../Entry"
 @export var presenter: NodePath = ^"../Presenter"
@@ -126,6 +138,10 @@ var _lmb_prev := false           ## 上一帧左键按着吗（合同点击靠�
 var _focus_item := ""             ## 鼠标现在指着哪个道具（底部那行用）
 var _peek_on := false             ## 鼠标正指着「多出来、留不住」的那张牌吗（推近状态）
 var _tick_logged := false        ## 合同轮询第一次跑到时打一行日志
+var esc_hold_sec := ESC_HOLD      ## 长按 Esc 的阈值（测试可以调小，不必真按 2 秒）
+var go_to_menu := true            ## 关掉就只发信号、不切场景（测试 / 抓图用）
+var _esc_held := 0.0              ## 这一轮已经按住多久（松开即清零）
+var _leaving := false             ## 已经决定回主界面：别来第二次（切场景失败也不重复发）
 
 
 
@@ -134,6 +150,40 @@ func _process(delta: float) -> void:
 	_tick_focus()
 	_tick_contract(delta)   ## 合同：每帧轮询鼠标（不靠合同自己那套钩子）
 	_tick_item_focus()      ## 底部「名称——用法」：指到道具才显示
+	_update_esc_hold(Input.is_key_pressed(KEY_ESCAPE), delta)   ## 长按 Esc 回主界面
+
+
+# ---------------------------------------------------------------- 长按 Esc 回主界面
+
+## 轮询按键状态，而不是等「按下 / 松开」成对到达：echo、窗口失焦、演出层把按键
+## 当「跳过这一停」吃掉，都不会让它卡在「按住」上。松开那一刻清零，短按等于什么都没发生。
+func _update_esc_hold(held: bool, delta: float) -> void:
+	if _hud == null or _leaving:
+		return
+	if not held:
+		if _esc_held > 0.0:
+			_esc_held = 0.0
+			_hud.set_esc_hint(false)
+		return
+	_esc_held += delta
+	_hud.set_esc_hint(_esc_held >= ESC_HINT, _esc_held / maxf(esc_hold_sec, 0.01))
+	if _esc_held < esc_hold_sec:
+		return
+	_esc_held = 0.0
+	_hud.set_esc_hint(false)
+	request_home()
+
+## 回主界面：先发信号，再切场景。go_to_menu 关掉时只发信号（测试 / 抓图不切场景）。
+func request_home() -> void:
+	if _leaving:
+		return              ## 已经发过：切场景失败也只会发这一次
+	_leaving = true
+	home_requested.emit()
+	if not go_to_menu:
+		return
+	_auto = false
+	_gen += 1            ## 正在跑的协程恢复后自己退场，别跟新场景抢 UI
+	get_tree().change_scene_to_file(MENU_SCENE)
 
 
 func _ready() -> void:
@@ -1662,6 +1712,7 @@ func _reset_match() -> void:
 	_ammo_rounds_done = 0
 	_empty_table_seen = false
 	_endless_streak = 0        ## 新的一场：连胜从头数（无尽三连胜才会问「继续 / 收手」）
+	_leaving = false           ## 新的一场：长按 Esc 的出口重新可用
 	if _hud != null:
 		_hud.call("set_mode", match_flow.rules.rounds < 0)
 	# 教学台词也跟着归零：新的一场，第一局该重新提示一次。

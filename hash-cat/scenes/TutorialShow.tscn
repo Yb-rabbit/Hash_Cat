@@ -175,7 +175,7 @@ theme_type_variation = &"Small"
 text = "点击任意处继续"
 horizontal_alignment = 1
 
-[node name="Void" type="ColorRect" parent="."]
+[node name="Void" type="ColorRect" parent="." unique_id=381780940]
 modulate = Color(1, 1, 1, 0)
 layout_mode = 1
 anchors_preset = 15
@@ -186,7 +186,7 @@ grow_vertical = 2
 mouse_filter = 2
 color = Color(0.02, 0.0156863, 0.0117647, 1)
 
-[node name="Solo" type="CenterContainer" parent="."]
+[node name="Solo" type="CenterContainer" parent="." unique_id=1033717924]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -195,7 +195,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="SoloText" type="RichTextLabel" parent="Solo"]
+[node name="SoloText" type="RichTextLabel" parent="Solo" unique_id=155731141]
 custom_minimum_size = Vector2(880, 0)
 layout_mode = 2
 mouse_filter = 2
@@ -203,7 +203,6 @@ theme_type_variation = &"SoloText"
 bbcode_enabled = true
 fit_content = true
 scroll_active = false
-autowrap_mode = 3
 
 [node name="Flash" type="ColorRect" parent="." unique_id=651287356]
 modulate = Color(1, 1, 1, 0)
