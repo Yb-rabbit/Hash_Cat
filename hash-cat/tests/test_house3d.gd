@@ -198,6 +198,28 @@ func _run() -> void:
 	_check(await _wait_until(func() -> bool: return Music.current() == &"result_lose", 2500),
 		"结算 B：真死那一下接上 result_lose（现在 %s）" % Music.current())
 
+	# ---- 第二颗按钮：回主界面（和「再来一场」并列，但视觉上退一档）----
+	# 以前结算幕上只有一颗按钮，玩家以为走不掉；「长按 Esc 2 秒」那条路的提示
+	# 只在按住时才浮出来，等于没有。这颗按钮走的是**同一个出口**（request_home）。
+	var home_btn: Button = hud.get("_overlay_home")
+	_check(home_btn != null and home_btn.text == "回主界面", "结算幕第二颗按钮是「回主界面」")
+	# 这条最容易回归：加按钮不跟着加高，VBox 里的 Body（EXPAND_FILL）会被压到
+	# min size 以下，结算正文直接被裁掉半行。
+	_check(hud.overlay_size.y >= 430.0,
+		"结算幕面板高度 %.0f ≥ 430（两颗按钮放得下，正文不会被裁）" % hud.overlay_size.y)
+	# 真点一下：go_to_menu 关掉 → 只发信号、不真的切场景（切了后面全跑在空场景上）。
+	# 测完把两个状态还回去：_leaving 是 request_home 的防重入旗，
+	# _awaiting_overlay 是「幕还挂着」，下面那条「再来一场」还要在这块幕上测。
+	var home_btn_hits := [0]
+	game.home_requested.connect(func() -> void: home_btn_hits[0] += 1)
+	game.go_to_menu = false
+	hud.overlay_home_pressed.emit()
+	_check(home_btn_hits[0] == 1 and game.is_inside_tree(),
+		"结算幕「回主界面」：发出 home_requested、场景没切")
+	game.go_to_menu = true
+	game.set("_leaving", false)
+	game.set("_awaiting_overlay", true)
+
 	# 点按钮 → 整场归零，从第 1 局重开
 	hud.overlay_pressed.emit()
 	_check(await _wait_started(5), "点掉结算幕：第 1 局重新开始")
@@ -386,6 +408,34 @@ func _run() -> void:
 		"音乐压低：拉回点用的 Sfx.length(receive_player2) = %.2fs"
 			% Sfx.length(&"receive_player2"))
 	pres_probe.queue_free()
+
+	# ---- 过期弹灯光冲击：开炮那一瞬提亮 → 睁眼那一拍落回 ----
+	# 用**场景里那台真 presenter**（`pres`）：它才连得上 MainSpot / FillSpot / Environment。
+	# anim 关掉 → 两条都瞬完，不指望 tween（headless 的时间不可靠）。
+	if pres != null:
+		var spot: SpotLight3D = pres.get("_spot")
+		var fill: SpotLight3D = pres.get("_fill")
+		if spot != null and fill != null:
+			var hit_anim_was: bool = pres.anim
+			pres.anim = false
+			var s0 := spot.light_energy
+			var f0 := fill.light_energy
+			pres.call("_hit_flash_up")
+			_check(spot.light_energy > s0 + 0.01,
+				"灯光冲击：开炮那一下顶灯提亮（%.2f → %.2f）" % [s0, spot.light_energy])
+			# 比的是**倍率**不是增量：补光是 6.0、顶灯是 1.8~3.2，
+			# 增量一比补光永远更大，那条断言会在夜间底色下无故变红。
+			_check(fill.light_energy > f0 + 0.01
+					and fill.light_energy / f0 < spot.light_energy / s0,
+				"灯光冲击：补光也提亮，但倍率比顶灯小（墙角不许先爆：%.2f× vs %.2f×）"
+					% [fill.light_energy / f0, spot.light_energy / s0])
+			_check(bool(pres.get("_hit_flash_armed")), "灯光冲击：打亮之后挂着「等睁眼」的旗")
+			pres.call("_hit_flash_down")
+			_check(absf(spot.light_energy - s0) < 0.01 and absf(fill.light_energy - f0) < 0.01,
+				"灯光冲击：睁眼那一拍落回原值（%.3f / %.3f）" % [spot.light_energy, fill.light_energy])
+			_check(not bool(pres.get("_hit_flash_armed")), "灯光冲击：回落之后旗子放下")
+			pres.anim = hit_anim_was
+
 	_check(HousePresenter.wants_blackout_sound(true, Rules.PLAYER, 0, true),
 		"黑幕声：被打倒 + 第 1/2 局（能救）→ 响")
 	_check(HousePresenter.wants_blackout_sound(true, Rules.PLAYER, 1, true),

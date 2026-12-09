@@ -57,10 +57,14 @@ signal target_pressed(target: int)
 signal targeting_canceled
 ## 遮罩上的按钮被点了（整场结算 → 再来一场）。
 signal overlay_pressed
+## 遮罩最底下那颗「回主界面」被点了（house_game 接到 request_home —— 和长按 Esc 同一条路）。
+signal overlay_home_pressed
 ## 玩家在「选模式」卡里点了一项：0 = 经典三局 / 1 = 无尽。
 signal choice_picked(index: int)
 
 const TARGET_NONE := -1
+## 结算幕最底下那颗按钮（第二颗：回主界面）的文案。
+const OVERLAY_HOME_TEXT := "回主界面"
 
 @export_group("台词条")
 ## 一秒钟打几个字（0 = 立刻整句出现）。
@@ -139,8 +143,10 @@ const TARGET_NONE := -1
 @export var overlay_bg := Color(0.07, 0.08, 0.10, 0.97)
 @export var overlay_border := Color(0.92, 0.72, 0.30, 0.85)
 ## 面板尺寸（像素）。高度按结算正文 8 行算（6 行统计 + 落点句 + 空行）：
-## 19px 字号约 198px，加标题 38 / 按钮 46 / 两处间距 28 ≈ 312，再留上下边距。
-@export var overlay_size := Vector2(560, 364)
+## 19px 字号约 198px，加标题 38 / **两颗按钮 46 + 38** / 三处间距 42 ≈ 364。
+## ⚠️ 364 是「只有一颗按钮」时代的尺寸：再加一颗**必须**跟着加高，
+##    不然 VBox 里 Body（EXPAND_FILL）会被压到 min size 以下，正文直接被裁掉。
+@export var overlay_size := Vector2(560, 430)
 ## 「选模式」卡：半梦半醒时（黑幕还压着）用的那种，没有压暗层，只有一块板 + N 个按钮。
 @export var choice_size := Vector2(620, 320)
 
@@ -197,6 +203,7 @@ var _overlay: Control = null     ## 终局 / 被救回来遮罩
 var _overlay_title: Label = null
 var _overlay_body: Label = null
 var _overlay_btn: Button = null
+var _overlay_home: Button = null  ## 第二颗：回主界面（视觉上退一档，不抢「再来一场」）
 var _overlay_on := false
 var _choice: Control = null       ## 「选模式」卡
 var _choice_title: Label = null
@@ -467,6 +474,19 @@ func _build_overlay() -> void:
 	_overlay_btn.focus_mode = Control.FOCUS_ALL
 	_overlay_btn.pressed.connect(_on_overlay_button)
 	vb.add_child(_overlay_btn)
+
+	## 第二颗：**回主界面**。和「再来一场」同一个出口（house_game.request_home），
+	## 但视觉上退一档 —— 结算幕的主语还是「再来一场」，回主界面是退路，不该抢焦点。
+	## 以前这条路只有「长按 Esc 2 秒」，而提示条只在按住时才浮出来：
+	## 玩家看到结算幕上只有一颗按钮，以为走不掉。
+	_overlay_home = Button.new()
+	_overlay_home.name = "Home"
+	_overlay_home.add_theme_font_size_override("font_size", 17)
+	_overlay_home.add_theme_color_override("font_color", Color(0.74, 0.74, 0.80))
+	_overlay_home.custom_minimum_size = Vector2(0, 38)
+	_overlay_home.focus_mode = Control.FOCUS_ALL
+	_overlay_home.pressed.connect(_on_overlay_home)
+	vb.add_child(_overlay_home)
 
 
 ## 一个扁平的 StyleBox（和 battle_ui.gd 的 _flat 一个路子）。
@@ -1124,6 +1144,8 @@ func show_overlay(title: String, body: String, button: String) -> void:
 	_overlay_title.text = title
 	_overlay_body.text = body
 	_overlay_btn.text = button
+	if _overlay_home != null:
+		_overlay_home.text = OVERLAY_HOME_TEXT
 	_overlay_on = true
 	arm(false)
 	set_tank_hint(false)
@@ -1142,6 +1164,8 @@ func hide_overlay() -> void:
 		_overlay.visible = false
 	if _overlay_btn != null and _overlay_btn.has_focus():
 		_overlay_btn.release_focus()
+	if _overlay_home != null and _overlay_home.has_focus():
+		_overlay_home.release_focus()
 
 
 func overlay_visible() -> bool:
@@ -1164,6 +1188,14 @@ func _on_overlay_button() -> void:
 	if not _overlay_on:
 		return
 	overlay_pressed.emit()
+
+
+## 第二颗按钮（回主界面）：只发信号，走不走由 house_game 决定
+## （那边 request_home() 自带 _leaving 防重入，而且管着菜单曲和切场景）。
+func _on_overlay_home() -> void:
+	if not _overlay_on:
+		return
+	overlay_home_pressed.emit()
 
 
 # ---------------------------------------------------------------- 选模式卡

@@ -214,6 +214,7 @@ func _ready() -> void:
 		_hud.target_pressed.connect(_on_target_pressed)
 		_hud.targeting_canceled.connect(_on_target_canceled)
 		_hud.overlay_pressed.connect(_on_overlay_pressed)
+		_hud.overlay_home_pressed.connect(_on_overlay_home)    ## 结算幕最底下那颗「回主界面」
 		_hud.contract_click.connect(_on_contract_click)      ## 合同期间的点击由 HUD 转发（GUI 一定收得到）
 		# 抓图 / 复现某一句：台词恒取每个池子的第一条（见 HouseHud._pick_line）。
 		if _has_arg("--lines=first"):
@@ -1767,6 +1768,16 @@ func _stats_snapshot() -> Dictionary:
 	## 结算幕要靠它分辨「无尽」那两种落点（收手 / 被打空）；经典用不到。
 	d["endless"] = match_flow != null and match_flow.rules.rounds < 0
 	return d
+
+
+## 结算幕的「回主界面」：**不走整场归零**，直接走那条早就在的退场路
+## （信号 → 菜单曲 → 切 TerminalBoot）。request_home() 自带 _leaving 防重入，
+## 也会 _gen += 1 让正在跑的协程自己退场，所以这里只要把「等幕」的状态放开。
+func _on_overlay_home() -> void:
+	if not _awaiting_overlay:
+		return
+	_awaiting_overlay = false
+	request_home()
 
 
 ## 结算幕的按钮：整场归零，从第 1 局重开。**没按钮就不往下走**（不吃乱点）。

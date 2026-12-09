@@ -194,6 +194,20 @@ signal step_finished(id: StringName)
 ## 计分板特写里数字落账之后停多久（这是全场唯一会改你这个数字的地方）。
 @export var count_hold := 0.9
 
+@export_group("过期弹灯光冲击（只在你挨那一发时闪）")
+## 开炮那一瞬把**顶灯 / 环境光**各乘多少（只往上）。1.0 = 这一整组关掉。
+## 基准：顶灯运行中是 3.2→1.8（room_energy_*），环境光 0.45→0.27，
+## 场景开了 glow（intensity 0.15 / hdr_threshold 1.3）+ tonemap_exposure 0.68，
+## 所以 1.5 出头只会让高光泛一层，不会死白；上到 2.5 墙角就开始糊。
+@export_range(1.0, 3.0, 0.01) var hit_flash_mul := 1.55
+## 补光**单列一档**：FillSpot 场景值是 6.0 且 `_apply_light_blend` 根本不碰它，
+## 跟着顶灯 ×1.55 会到 9.3 —— 墙角比顶灯先爆，屋里看起来像漏光。
+@export_range(1.0, 2.0, 0.01) var hit_flash_fill_mul := 1.20
+## 快入（秒）：开炮那一瞬就要到顶，0.06 最像爆炸；0.15 往上就变成"渐亮"，没有冲击感。
+@export_range(0.0, 0.5, 0.01) var hit_flash_in := 0.06
+## 缓出（秒）：从**黑幕睁眼**那一拍往回落，越长越"意犹未尽"。
+@export_range(0.01, 2.0, 0.01) var hit_flash_out := 0.55
+
 @export_group("对面被打中（灯闪暗，不黑屏）")
 ## 灯光压到原来的多少倍。0.5 = 暗一半。
 @export_range(0.1, 1.0, 0.01) var foe_dim := 0.25
@@ -394,6 +408,11 @@ signal step_finished(id: StringName)
 @export_range(-30.0, 0.0, 1.0) var rc_pitch := 0.0
 
 var _dir: ShotDirector = null
+## 过期弹灯光冲击：正在跑的 tween / 是否已经打亮、等睁眼那一拍往回落 /
+## 这一下**加了**多少（回落 = 当前值 − delta，见 _hit_flash_down 的注释）。
+var _hit_flash_tw: Tween = null
+var _hit_flash_armed := false
+var _hit_flash_delta := Vector3.ZERO
 var _rig: CamRig = null
 var _board: HouseScoreboard = null
 var _turret: HouseTurret = null
@@ -752,6 +771,8 @@ func present_wake() -> void:
 
 func present_round_start(round_index: int, hp_max: int) -> void:
 	step_started.emit(&"board")
+	## 新一局：上一条命留下的灯光冲击欠账一律作废（黑幕里被打断 / 换局也不许带过来）。
+	_kill_hit_flash()
 	if _dir != null:
 		await _dir.play(&"count")
 	# **上电**：镜头已经探到板子前面，玩家正看着它 —— 这时候「-」「0」才有资格出现。
@@ -850,6 +871,10 @@ func _blackout_beat(defib := false) -> void:
 		_rig.goto_seat(0.35)          ## 不 await：和睁眼同时滑回正
 	if _hud != null:
 		_hud.set_blackout(0.0, black_out)
+	## 灯从被打亮的状态往回落：和睁眼**同一拍**开始，才读得出「亮了一下，眼睛花了」。
+	## 全黑那 2.40s 里灯一直亮着（看不见），就是为了攒到这一拍。
+	if _hit_flash_armed:
+		_hit_flash_down()
 	await _tick(maxf(0.35, black_out))
 	if _rig != null:
 		_rig.shake_wake()             ## 归位之后再抖一下
@@ -1560,6 +1585,12 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 	# ③ 开炮：实弹才有火光 + 后坐；空包只有机件松一下（2D 那边也是"空的"）。
 	# 声音：**空包也有声，但不是「砰」** —— 是 120ms 的机件「咔哒」（click）。
 	# 以前空包完全静音，扣扳机那一下整段没反馈，玩家会以为按键没生效。
+	#
+	# ★ 过期弹**朝你**打出来这一下：整个屋子的灯猛一亮（快入 0.06s），之后一直亮着 ——
+	#   黑幕 2.40s 里观众看不见，睁眼那一拍才往回落（见 _blackout_beat）。
+	#   只在这一支：实弹 + 打你。它挨实弹走的是「灯暗一半」，方向正好相反。
+	if live and aimed_at_me:
+		_hit_flash_up()
 	Sfx.play(fire_sound(live), sfx_bang_db if live else sfx_click_db, 1.0)
 	if _turret != null:
 		if live:
@@ -1754,6 +1785,76 @@ func _set_lights(s: float, f: float, a: float) -> void:
 		_fill.light_energy = f
 	if _ambient_env != null:
 		_ambient_env.ambient_light_energy = a
+
+
+## 过期弹朝你开炮那一瞬：三盏灯**猛地提亮**，然后一直亮着。
+##
+## 时间轴（为什么看着像"冲击"）：
+##   开炮 → 压黑   约 0.36s：屋里被点亮，这一下是给人看的；
+##   全黑 2.40s   ：灯亮着但看不见 —— 无害，也**不回落**（不然睁眼就没效果了）；
+##   睁眼那一拍   ：`_blackout_beat` 调 _hit_flash_down()，0.55s 缓出落回去。
+##
+## 用 delta 记而**不是**记绝对值：黑幕那 2.4 秒里万一别的演出动了灯
+## （`_foe_hit_beat` 那一套就在隔壁），回落也只是把当初加的那点减掉，
+## 不会把灯拉到别人的基准上、更不会把屋子弄成黑的。
+func _hit_flash_up() -> void:
+	if hit_flash_mul <= 1.0 and hit_flash_fill_mul <= 1.0:
+		return
+	_kill_hit_flash()
+	var s := _spot.light_energy if _spot != null else 0.0
+	var f := _fill.light_energy if _fill != null else 0.0
+	var a := _ambient_env.ambient_light_energy if _ambient_env != null else 0.0
+	_hit_flash_delta = Vector3(
+		s * (hit_flash_mul - 1.0),
+		f * (hit_flash_fill_mul - 1.0),
+		a * (hit_flash_mul - 1.0))
+	_hit_flash_armed = true
+	var to := Vector3(s, f, a) + _hit_flash_delta
+	if not anim or hit_flash_in <= 0.0:
+		_set_lights(to.x, to.y, to.z)
+		return
+	_hit_flash_tw = create_tween()
+	_hit_flash_tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_hit_flash_tw.tween_method(
+		func(w: float) -> void:
+			_set_lights(lerpf(s, to.x, w), lerpf(f, to.y, w), lerpf(a, to.z, w)),
+		0.0, 1.0, hit_flash_in)
+
+
+## 黑幕睁眼那一拍：从**当前值**缓缓落回（当前值 − 当初加的）。
+## 缓出用 SINE / EASE_IN_OUT —— 起手不突兀、收尾不硬切，正好接上"眼睛缓过来"。
+func _hit_flash_down() -> void:
+	_hit_flash_armed = false
+	if _hit_flash_delta == Vector3.ZERO:
+		return
+	var s := _spot.light_energy if _spot != null else 0.0
+	var f := _fill.light_energy if _fill != null else 0.0
+	var a := _ambient_env.ambient_light_energy if _ambient_env != null else 0.0
+	var to := Vector3(
+		maxf(s - _hit_flash_delta.x, 0.0),
+		maxf(f - _hit_flash_delta.y, 0.0),
+		maxf(a - _hit_flash_delta.z, 0.0))
+	_hit_flash_delta = Vector3.ZERO
+	_kill_hit_flash()
+	if not anim or hit_flash_out <= 0.0:
+		_set_lights(to.x, to.y, to.z)
+		return
+	_hit_flash_tw = create_tween()
+	_hit_flash_tw.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_hit_flash_tw.tween_method(
+		func(w: float) -> void:
+			_set_lights(lerpf(s, to.x, w), lerpf(f, to.y, w), lerpf(a, to.z, w)),
+		0.0, 1.0, hit_flash_out)
+
+
+## 收干净（新一局 / 中途被打断时用）：停 tween、清掉欠账。
+## 不调 _set_lights —— 灯该是什么值由调用方（_apply_light_blend 等）决定。
+func _kill_hit_flash() -> void:
+	if _hit_flash_tw != null and _hit_flash_tw.is_valid():
+		_hit_flash_tw.kill()
+	_hit_flash_tw = null
+	_hit_flash_armed = false
+	_hit_flash_delta = Vector3.ZERO
 
 
 ## 落账：写数字 + 让数字"被砸一下"（值由调用方算好，这里不判规则）。
