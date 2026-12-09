@@ -66,8 +66,12 @@ func _run() -> void:
 	_check(got >= 1, "play_step 连放不会一声都不响（实际 %d 次）" % got)
 
 	# ---- 整场要用的名字：缺了也只在日志里说一声，不影响演出 ----
+	## 两条都在用，各归各位：
+	##   `receive_player2`（5.691s）→ 受击后的**黑幕**（回到座位前那一下）
+	##   `receive_player` （1.33 s）→ **血格 0→满**（`present_revive`）
+	## 它们隔约 11 秒，不会叠，所以两条都不能删。
 	var wanted := [&"load_pip", &"shuffle", &"fire", &"impact",
-		&"receive_player", &"receive_foe", &"eject", &"bell"]
+		&"receive_player", &"receive_player2", &"receive_foe", &"eject", &"bell"]
 	var have := 0
 	for n in wanted:
 		if Sfx.has_sound(n):

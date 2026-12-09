@@ -339,9 +339,37 @@ func _run() -> void:
 		cv.call("clear_all")
 		_check(int(cv.call("visible_card_count")) == 0, "道具：clear_all 之后桌上干净")
 
-	# ---------------- ⑧b 黑幕里的声音：挨了实弹就响，只有「真死」静着
-	# 声音在 _blackout_beat 里（黑屏 75% 处起，跨过睁眼收尾）。黑屏 2.40s 全静默会被读成
-	# 「卡住了」—— 掉一格血也必须响；只有「响了却没人来救」那一下不能响（会骗人）。
+	# ---------------- ⑧b 黑幕 / 复活：两条声音各归各位
+	# ① 黑幕（受击后、**回到座位前**那一下）= `receive_player2` 5.691 s：
+	#    **黑幕第一帧起播、放完不截断**，跨出黑幕约 3.3s（盖住看板运镜 —— 明知的取舍）。
+	#    黑屏 2.40s 全静默会被读成「卡住了」—— 掉一格血也必须响；
+	#    只有「响了却没人来救」那一下不能响（会骗人）。
+	# ② 血格 0→满（`present_revive`）= 旧的 `receive_player` 1.33 s，截 `sfx_receive_len`。
+	#    它和 ① 隔约 11 秒（中间是台词 + round_pause），两条不会叠。
+	var pres_probe := HousePresenter.new()
+	_check(is_equal_approx(pres_probe.blackout_sound_at, 0.0),
+		"黑幕声：起点必须贴 0（5.69s 音频 > 2.40s 黑幕，抬起来只会溢出更多）")
+	_check(pres_probe.sfx_receive_len <= 1.329,
+		"复活声：sfx_receive_len 不许超过 receive_player 的 1.329s（否则糊进下一局装填）")
+	# **落地**：defib 支路必须真的把音频送进播放器。上面那几条只测 wants_*() 的判断，
+	# 「判断对了但没播」正是「打中玩家却听不到」的第一嫌疑 —— 所以让 _blackout_beat
+	# 真跑一遍（anim 关掉 = 只走代码，不等 2.40s 真实时长）。
+	pres_probe.anim = false
+	root.add_child(pres_probe)
+	await process_frame
+	var sfx_probe_n := Sfx.played_count()
+	await pres_probe.call("_blackout_beat", true)
+	_check(Sfx.played_count() > sfx_probe_n,
+		"黑幕声：defib 支路真的把 receive_player2 送进播放器（不是只有判断对）")
+	# 血格 0→满 那一拍是**另一条**（receive_player，旧的那声）—— 两条各归各位：
+	# 黑幕说「你被电了」，这里说「数字回来了」。正式复活路径传 skip_blackout = true，
+	# 黑幕整段被跳过（见 present_revive 开头），所以这一声必须自己在 present_revive
+	# 里放 —— 否则就是「复活那一刻连放都不放」。
+	var sfx_probe_n2 := Sfx.played_count()
+	await pres_probe.present_revive(3, true)
+	_check(Sfx.played_count() > sfx_probe_n2,
+		"复活声：present_revive（血格 0→满）真的把 receive_player 送进播放器")
+	pres_probe.queue_free()
 	_check(HousePresenter.wants_blackout_sound(true, Rules.PLAYER, 0, true),
 		"黑幕声：被打倒 + 第 1/2 局（能救）→ 响")
 	_check(HousePresenter.wants_blackout_sound(true, Rules.PLAYER, 1, true),

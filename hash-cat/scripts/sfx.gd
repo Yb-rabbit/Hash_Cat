@@ -47,7 +47,8 @@ var _started: Array[float] = []
 var _cut_at: Array[float] = []
 ## 每个槽这次的实际音量 —— 淡出要从它往下减，不能一律减到 0dB。
 var _base_db: Array[float] = []
-var _cache := {}      ## 名字 → AudioStream（找不到时存 null，省得反复查盘）
+var _cache := {}      ## 名字 → AudioStream（**只存查到的**，查不到不写；见 _stream）
+var _warned := {}     ## 名字 → true：缺文件日志只打一次（但下次 play 会重查盘）
 var _last := {}       ## 名字 → 上次播放的时刻（秒），防爆音用
 var _played := 0      ## 真的响过几次（测试用；被节流挡掉的不算）
 
@@ -231,7 +232,14 @@ func _stream(name: StringName) -> AudioStream:
 		found = load(path) as AudioStream
 		if found != null:
 			break
-	_cache[name] = found
-	if found == null:
+	# 查到才缓存。查不到**不写** `_cache` —— 否则「文件丢进来就响」这句是假的：
+	# 一次失败会让这个名字在整个进程里永久哑掉。新增音效最常撞上这个 ——
+	# 编辑器运行时把 .ogg 丢进目录，本次会话还没导入，之后连热重载都救不回来，
+	# 表现就是「明明加了文件，游戏里一声都没有」。现在每次 play 都会重查盘，
+	# 一旦导入完成，下一声就响了。
+	if found != null:
+		_cache[name] = found
+	elif not _warned.has(name):
+		_warned[name] = true
 		print("[音效] 没有 %s%s（静音；文件丢进来就响）" % [DIR, name])
 	return found

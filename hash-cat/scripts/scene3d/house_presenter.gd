@@ -110,16 +110,24 @@ signal step_finished(id: StringName)
 ##   shuffle   洗完只停 yellow_hold（短局 ×0.6 = 1.32s）就落位
 ##   fire      「砰」在最开头 0.3s 内，后面全是尾音；紧接着要播 impact
 ##   impact    受击那一下的余韵，再长就压住下一拍
-##   receive   复活是慢动作，给足（文件本身只有 1.33s，几乎播完）
+##   receive2  受击后黑幕那一段（receive_player2，5.691s 完整版，**不截断**）
+##   receive   血格 0→满（present_revive，receive_player 1.33s，截到 sfx_receive_len）
 @export var sfx_shuffle_len := 0.50      ## 文件真实只有 0.488s 有声（后面 2.17s 是编码 padding）
 @export var sfx_fire_len := 0.20         ## 画面：火光 0.08 + 后坐 0.05 + 0.22 = 0.35s；
                                          ## 文件前 0.5s 是恒定 −9dB 的平坦轰鸣，截在 0.20 才干脆
 @export var sfx_impact_len := 0.18       ## 画面 hit_t 0.18s；文件真实只有 0.125s 有声
+## `present_revive` 里「血格 0→满」那一声（`receive_player` 1.33s）的截断长度。
+## **黑幕那条 `receive_player2`（5.691s）不归它管** —— 那条不截断，见 `_blackout_beat`。
+## 为什么截到 1.2：这一拍后面还有 `count_hold` 0.9s，完整 1.33s 会蹭到下一局装填的
+## 第一颗 `load_pip`（8 颗连放，起音一糊就听不出「在装弹」了）。
 @export var sfx_receive_len := 1.2
-## 黑幕走到这个比例时开始放电流声。0.75 = **还剩 1/4**：
-## 音效 1.2s 从 1.80s 起 -> 3.00s 收尾，**跨过睁眼 0.6s**（黑幕 2.40s 结束）。
-## 也就是「醒着的时候电流退掉」，而不是「睁眼前刚好断电」。
-@export_range(0.0, 1.0, 0.01) var blackout_sound_at := 0.75
+## 黑幕走到这个比例时开始放「被电回来」的那一声（`receive_player2`，5.691s 完整版）。
+## **0.0 = 黑幕第一帧就通电**：5.691s 远长于黑幕（`black_in + black_hold = 2.40s`），
+## 「卡在中段」在算术上不成立（起点会是负数 `(2.40 − 5.691) / 2 = −1.645`），只能贴 0；
+## 抬到 0.75 的话 1.80s 起播、7.49s 才收尾，连下一局的装填都要盖住。
+## 已知代价：音效跨出黑幕约 3.29s，盖住「探身看板 → 血格归位 → count_hold」。
+## 这是有意的取舍：听感上「电一下 → 慢慢缓过来」，比在 2.40s 处硬切断更像复活。
+@export_range(0.0, 1.0, 0.01) var blackout_sound_at := 0.0
 ## ---- 新音效的响度补偿（dB）----
 ## gen_fx.py 烘的是 html 里**原始相对音量**（bang .9 vs dial .1 = 19dB 差）。
 ## 那套关系是给网页调的，搬进 3D 后有两处必须抬：
@@ -780,14 +788,19 @@ func present_revive(hp_max: int, skip_blackout := false) -> void:
 		await _blackout_beat()
 	if _dir != null:
 		await _dir.play(&"count")
+	# 血格 0→满 这一拍用**旧那条 `receive_player`**（1.33 s 电流嗡）。
+	# 和新加的 `receive_player2`（5.691 s）各归各位：
+	#   黑幕（受击后、回到座位前那一下） = receive_player2，5.691 s 放完
+	#   这里（数字回来了）             = receive_player，截 1.2 s
+	# 两条隔 5 秒以上（中间是 `_say_wait(lose)` ~3.5s + `round_pause` 1.2s），不会叠。
+	# 放在 `_board != null` **之前**：「活过来了」不依赖计分机节点在不在。
+	Sfx.play(&"receive_player", 4.0, 1.0, sfx_receive_len)
 	if _board != null:
 		_board.wake()          ## 保险：任何原因被收回暗里（归零 / 重开），这里补上电
 		_board.set_round(_board.round_text(), true)
 		_board.set_hp(Rules.PLAYER, 0)
 		_board.set_hp(Rules.AI, 0)
 		await _tick(0.3)
-		# 除颤器**不在这里响** —— 它已经在「被打黑」那一刻的黑幕里放过了
-		# （见 _blackout_beat 的 defib）。这里只演数字归位，再放一声就是重复。
 		_board.roll_hp(Rules.PLAYER, hp_max)
 		_board.roll_hp(Rules.AI, hp_max)
 		print("[板] 被救回来：局=%s 生命 0→%d" % [_board.round_text(), hp_max])
@@ -803,20 +816,24 @@ func _blackout_beat(defib := false) -> void:
 	if _hud != null:
 		_hud.clear_fx()          ## 黑幕盖上去之前先把白环擦掉（不然醒来又露出来）
 		_hud.set_blackout(1.0, black_in)
-	# 声音：**卡在黑屏中段**，让电流声正好在「睁眼」前收尾。
-	#   从黑屏第一帧就放 → 剩下的一秒多静默读起来像「电了一下没反应」；
-	#   放在睁眼那一刻 → 变成「醒来才有声音」，「被电回来」的因果反了。
+	# 声音：**从黑幕第一帧就放，一直放完**（receive_player2，5.691s，不截断）。
+	# 它是 receive_player（1.33s 电流嗡）的替代品 —— 那条现在不再被播放。
 	# 放不放由 wants_blackout_sound 决定：**挨了实弹就放**（掉一格血也放 ——
 	# 黑屏 2.40s 全静默会被读成「卡住了」）；只有真死那一下静着，别骗人。
 	var dark := black_in + black_hold
 	if defib:
-		# 起点 = 黑幕的 75%（还剩 1/4）—— 音效跨过睁眼收尾，见 blackout_sound_at。
 		var lead := clampf(dark * blackout_sound_at, 0.0, dark)
-		await _tick(lead)                    ## 先黑 1.80s：昏迷（这一段必须安静）
-		# +4dB：文件峰值只有 −19.7dBFS（全程 −30dB 的平稳嗡）。+9 在这片全黑里太炸，
-		# 会把「昏过去」的静默感砸掉；+4 刚好能从安静里浮出来，又不抢「睁眼」。
-		Sfx.play(&"receive_player", 4.0, 1.0, sfx_receive_len)   # 除颤器上电
-		# 睁眼发生在这里，**电流声还剩 0.6s** —— 不 await 它，让它自己退干净。
+		await _tick(lead)                    ## lead 现在是 0：黑幕一压上来就通电
+		# +4dB 是照旧版 receive_player 定的（旧文件峰值 −19.7dBFS、全程 −30dB 的平稳嗡）。
+		# **新文件的电平还没听过**：觉得炸就把这个 4.0 调小，觉得闷就调大。
+		# max_len = 0 → **不截断，放完**（5.691s > 黑幕 2.40s，尾巴会盖到看板段）。
+		Sfx.play(&"receive_player2", 4.0, 1.0)
+		# 这一行是给「听不到声音」留的证据：日志里**没有**它 = 根本没走到 defib 支路
+		# （wants_blackout_sound 判了 false：空包 / 第 3 局真死）；有它但「文件不在位」
+		# = 音频没导进来。两种情况的表现都是「静音」，但修法完全不同。
+		print("[3d] 黑幕通电：receive_player2 %s · 黑幕 %.2fs" % [
+			"在位" if Sfx.has_sound(&"receive_player2") else "**文件不在位 → 静音**", dark])
+		# 睁眼发生在黑幕末尾，此时音效**还剩约 2.7s** —— 不 await，让它自己退干净。
 		await _tick(dark - lead)
 	else:
 		await _tick(dark)
@@ -1580,12 +1597,17 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 			and _cat != null and _cat.has_method("hiss"):
 		print("[3d] 坐回来了 → 它哈你一声（嘲讽）")
 		_cat.call("hiss")
+		# 哈气的配套声：receive_foe 2.658s，正好卡在 Hiss 2.63s 上（差 28ms）。
+		# 声音挂在**这条支路**而不是 cat_actor.hiss() 里 —— 「开局爬起来重整旗鼓」
+		# 那一处也走 hiss()，但那时镜头在计分板上、紧接着是装填的 8 颗 load_pip。
+		Sfx.play(&"receive_foe", 0.0, 1.0)
 	step_finished.emit(&"fire")
 
 
 ## 这一发在黑幕里要不要出声。
 ## **只要是你挨了实弹就出声** —— 黑屏 2.40s 完全静默会被读成「卡住了」，
-## 而手上唯一能填住这段的就是 receive_player 这条电流嗡（它本来就是「昏迷 / 被电」的音色）。
+## 而手上唯一能填住这段的就是 receive_player2 这条（它本来就是「昏迷 / 被电」的音色，
+## 5.691s 完整版，见 _blackout_beat）。
 ## 唯一不放的是**真死**（经典第 3 局 / 无尽）：那一声会被读成「我会被救回来」，
 ## 紧接着结算屏就是打脸 —— 见 match.can_revive()。
 ## 开炮该用哪条音效：实弹 = bang（400ms 低沉「砰」），空包 = click（120ms 机件「咔哒」）。

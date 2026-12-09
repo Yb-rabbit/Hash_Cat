@@ -516,9 +516,11 @@ func _begin_round(replay := false) -> void:
 	if b == null:
 		return
 	_bind()                     # 新的一局 = 新的 Battle，信号必须重挂
-	# 猫爬起来 = 纯视觉：站起来 + 哈一口气（重整旗鼓，见 cat_actor.stand_up 的 hiss_after）。
-	# **这条线没有音效**：receive_foe 那个除颤器声语义上就不对（对面不是被电回来的），
-	# 已经从工程里彻底断掉 —— 文件留着，但没有一行代码会播它。
+	# 猫爬起来 = 站起来 + 哈一口气（重整旗鼓，见 cat_actor.stand_up 的 hiss_after）。
+	# **这一处不配音效**：receive_foe 是「对你哈气」的配套声（2.66s，和 Hiss 2.63s 对齐），
+	# 而这里镜头多半还停在上一局的计分板上、紧接着就是装填的 8 颗 load_pip —— 放上去只会糊。
+	# 它只在「你挨实弹坐回来」和「你点它的牌」这两处出声（见 house_presenter.present_fire
+	# 收尾 / 本文件 _on_cat_annoyed）。
 	if _cat != null and _cat.has_method("stand_up"):
 		_cat.call("stand_up", true)
 	if _cards != null:
@@ -1248,10 +1250,12 @@ func _on_card_clicked(slot: int, id: String) -> void:
 		_round_over()
 
 
-## 点了猫那一排的牌：它该生气了 —— 现在真会哈气（猫自己的 Hiss 片段，播完自己回 Idle）。
+## 点了猫那一排的牌：它该生气了 —— 真会哈气（猫自己的 Hiss 片段，播完自己回 Idle）。
+## 声音另外挂：receive_foe 2.658s ≈ Hiss 2.63s，两条一起收尾。
 func _on_cat_annoyed(_slot: int) -> void:
 	if _cat != null:
 		_cat.call("hiss")
+		Sfx.play(&"receive_foe", 0.0, 1.0)
 
 
 func _spawn_cat() -> void:
