@@ -564,6 +564,7 @@ func request_home() -> void:
 		return
 	_autoplay = false
 	_gen += 1                    # 正在跑的协程恢复后自己退场，别跟新场景抢 UI
+	Music.play(&"menu")          # 回菜单曲：切场景前起，接缝两侧都有声
 	get_tree().change_scene_to_file(MENU_SCENE)
 
 # ---------------------------------------------------------------- 命令行参数

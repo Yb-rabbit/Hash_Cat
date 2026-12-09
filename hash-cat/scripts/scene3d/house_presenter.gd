@@ -828,6 +828,13 @@ func _blackout_beat(defib := false) -> void:
 		# **新文件的电平还没听过**：觉得炸就把这个 4.0 调小，觉得闷就调大。
 		# max_len = 0 → **不截断，放完**（5.691s > 黑幕 2.40s，尾巴会盖到看板段）。
 		Sfx.play(&"receive_player2", 4.0, 1.0)
+		# ★ 压低回收：跟着这条音效的**尾巴**一起回来（提前 DUCK_OUT 秒开始拉，
+		#   让「音效放完」和「音乐回满」大致同时落点）。
+		#   用 Sfx.length() 而不是写死 5.691 —— 以后换短版 / 长版音频，
+		#   拉回点会自己跟上，不用改这里。
+		#   文件不在位（length = 0）→ 立刻拉回，总比一直压着强。
+		var recv_len := Sfx.length(&"receive_player2")
+		Music.unduck(maxf(recv_len - Music.DUCK_OUT, 0.0))
 		# 这一行是给「听不到声音」留的证据：日志里**没有**它 = 根本没走到 defib 支路
 		# （wants_blackout_sound 判了 false：空包 / 第 3 局真死）；有它但「文件不在位」
 		# = 音频没导进来。两种情况的表现都是「静音」，但修法完全不同。
@@ -1528,6 +1535,12 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 	await settle(0.0, 2.5)                                 # 等镜头也到齐
 	_cue(on_aim)
 	# ② 揭晓：那一条灯亮出真假 → **停满 reveal_hold，不许跳**。
+	# ★ 玩家挨实弹：**就在灯亮这一瞬把 BGM 压下去** ——
+	#   玩家原话：「是过期弹揭晓的那一刻，无需等待坦克的声音」。
+	#   压低从揭晓起（比炮声早 ~1.3s、比黑幕早 ~2s），
+	#   拉回点在 _blackout_beat（跟着 receive_player2 的尾巴，用 Sfx.length 算）。
+	if live and victim == Rules.PLAYER:
+		Music.duck()
 	if _board != null and lamp >= 0:
 		_board.lamp_on(lamp, suit)
 	await _tick(reveal_t)

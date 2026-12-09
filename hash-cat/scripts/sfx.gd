@@ -176,6 +176,16 @@ static func has_sound(name: StringName) -> bool:
 	var s := _ensure()
 	return s != null and s._stream(name) != null
 
+## 这条音效有多长（秒）；文件不在位就 0。
+## 给「跟着这声音收尾」用 —— 比如受击时把 BGM 压低，
+## 等 receive_player2 快放完了再拉回来（见 house_presenter.present_fire）。
+static func length(name: StringName) -> float:
+	var s := _ensure()
+	if s == null:
+		return 0.0
+	var st := s._stream(name)
+	return st.get_length() if st != null else 0.0
+
 ## 池子有几个播放器（测试用）。
 static func pool_size() -> int:
 	var s := _ensure()

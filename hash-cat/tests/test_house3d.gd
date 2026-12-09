@@ -192,12 +192,23 @@ func _run() -> void:
 		await process_frame
 	_check(hud.overlay_typing_done(), "结算正文会逐行打完（抓图等这一条）")
 
+	# ---- 结算曲：清零 → 静 1 秒 → result_lose ----
+	# `_play_result_music` 不阻塞（用 SceneTree 的定时器），所以这里等它到点。
+	# 帧数给足：--fixed-fps 1000 下 1 秒 = 1000 帧，别卡在边角上。
+	_check(await _wait_until(func() -> bool: return Music.current() == &"result_lose", 2500),
+		"结算 B：真死那一下接上 result_lose（现在 %s）" % Music.current())
+
 	# 点按钮 → 整场归零，从第 1 局重开
 	hud.overlay_pressed.emit()
 	_check(await _wait_started(5), "点掉结算幕：第 1 局重新开始")
 	_check(flow.round_index == 1 and not flow.over and not flow.failed, "回到第 1 局、整场清零")
 	_check(board.round_text() == "1", "板子重新翻到 1")
 	_check(not hud.overlay_visible(), "结算幕收掉")
+	# ---- 音乐：点掉结算幕 → 第 1 局重开（上限 2）→ **计分板启动就是低分曲** ----
+	# 经典第 1 局上限就是 2，所以 MUSIC_LOW_HP = 2 在整局恒真 —— 这是设计的结果
+	#（玩家确认过：第一局本来就短、就紧），不是漏判。
+	_check(Music.current() == &"house_low",
+		"音乐：第 1 局（上限 2）整局放低分曲（现在 %s）" % Music.current())
 
 	# ---------------- 结算文案：赢的那一屏
 	# 真实流程只会走到「输」，赢的那条路上没有任何人验过文案 —— 直接喂一份 stats 钉住。
@@ -369,6 +380,11 @@ func _run() -> void:
 	await pres_probe.present_revive(3, true)
 	_check(Sfx.played_count() > sfx_probe_n2,
 		"复活声：present_revive（血格 0→满）真的把 receive_player 送进播放器")
+	# ---- 音乐压低：拉回点是 `Sfx.length()` **算出来的**，不是写死 5.691 ----
+	# 换一版 receive_player2（剪短 / 加长）时，BGM 拉回点会自己跟上，不用改 house_presenter。
+	_check(Sfx.length(&"receive_player2") > 5.0,
+		"音乐压低：拉回点用的 Sfx.length(receive_player2) = %.2fs"
+			% Sfx.length(&"receive_player2"))
 	pres_probe.queue_free()
 	_check(HousePresenter.wants_blackout_sound(true, Rules.PLAYER, 0, true),
 		"黑幕声：被打倒 + 第 1/2 局（能救）→ 响")
@@ -864,6 +880,8 @@ func _finish() -> void:
 	# ⑧d 那组会 Sfx._ensure() 建实例。不收尾的话引擎退出会报
 	# 「1 resources still in use at exit」—— 那行日志看着像我们漏了东西。
 	Sfx.teardown()
+	# 音乐层同理（两个 AudioStreamPlayer，挂着在播的曲目）。
+	Music.teardown()
 	# playback 由混音线程按真实时间回收，等引擎帧没用（--fixed-fps 下引擎时间是快进的）。
 	OS.delay_msec(250)
 	print("--------------------------------")

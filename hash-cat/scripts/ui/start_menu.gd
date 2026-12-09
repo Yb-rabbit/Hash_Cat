@@ -68,6 +68,9 @@ func _ready() -> void:
 	_resolve_refs()
 	Settings.ensure_loaded()
 	Settings.apply()
+	# 从开场终端进来时这首已经在放了（幂等 → 空操作，不会从头切）；
+	# 直接跑 StartMenu.tscn 调试时靠这一行起。
+	Music.play(&"menu")
 
 	if start_button != null:
 		start_button.pressed.connect(show_mode_page)

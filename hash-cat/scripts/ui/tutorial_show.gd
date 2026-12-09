@@ -127,7 +127,9 @@ var _blink_t := 0.0
 var _blink_on := true
 
 ## op 白名单：BEATS 里出现别的字就是写错了（测试会抓）。
-const OP := ["say", "roll", "load", "peek", "fire", "aim", "round", "dissolve", "end"]
+## 加 music 是为了让「换曲」也留在 BEATS 里 —— 改拍子只看这一张表，
+## 不用去翻 _run 的解释器（和这个文件「想改文案/加拍：只动 BEATS」的约定一致）。
+const OP := ["say", "roll", "load", "peek", "fire", "aim", "round", "dissolve", "music", "end"]
 
 ## 演出脚本。改这里就是改教程；每一拍能用的 op 见 OP。
 ##   text = 正文；small = 背面那行小灰字
@@ -158,6 +160,9 @@ const BEATS := [
 	{"op": "say", "text": "有异味，不管什么味道，都换猫"},
 	{"op": "round", "index": 2, "hp": 2},
 	{"op": "say", "text": "就这样。新的一局 —— 薄荷也是新的"},
+	# ★ A / B 分界：上一句是「新的一局」，从这一句开始就是做局 —— 换 B 段曲子。
+	# （A 段那首从 _ready 起，放完这句才被顶掉，所以分界正好落在"新的薄荷"之后。）
+	{"op": "music", "name": "tutorial_b"},
 	{"op": "load", "suit": [EXPIRED, FRESH]},
 	# 撒谎这句：整句一个字一个字抖着打出来（机器不抖，只有字抖）。
 	{"op": "say", "text": "最后一条，我告诉你：这条是最新鲜的:)", "shake": true},
@@ -175,11 +180,14 @@ func _ready() -> void:
 	set_process(true)
 	_resolve_refs()
 	Settings.ensure_loaded()
+	# 教程 A 段：从开场终端切过来时菜单曲还在响，这里做一次交叉淡化。
+	# 中途会在 BEATS 里被 tutorial_b 顶掉（见那个 {"op": "music"} 拍）。
+	Music.play(&"tutorial_a")
 	_build_hp()
 	_show_round(1)
 	_say_text("")
 	if hint != null:
-		hint.text = "点击任意处继续"
+		hint.text = "本作没有任何猫咪受伤"
 	_rise_from_black()
 	_play()
 
@@ -363,6 +371,7 @@ func _run(list: Array, gen: int) -> void:
 			"aim": await _op_aim(beat, gen)
 			"round": await _op_round(beat, gen)
 			"dissolve": await _op_dissolve(gen)
+			"music": _op_music(beat, gen)
 			"end": await _op_end(gen)
 
 
@@ -492,6 +501,20 @@ func _op_round(beat: Dictionary, gen: int) -> void:
 	await _hold(0.45)
 	if gen != _gen:
 		return
+
+
+## 换 BGM。`name` = `assets/audio/bgm/` 下的文件名（不带扩展名）。
+##
+## **不 await**：交叉淡化在后台自己跑完，这一拍立刻往下走 ——
+## 换曲不该卡住演出（音乐是要"垫在下面"的，不是"等它"的）。
+## 名字写错 / 文件缺失也不会停：Music 缺文件就静音，只打一行日志。
+func _op_music(beat: Dictionary, _gen: int) -> void:
+	var n := StringName(str(beat.get("name", "")))
+	if n == &"":
+		push_error("[tutorial] music 拍少了 name：%s" % [beat])
+		return
+	print("[tutorial] 换曲：%s → %s" % [Music.current(), n])
+	Music.play(n)
 
 
 ## 世界跟着玩家那一枪塌掉：机箱整体淡出，红色从血里漫上来再压成纯黑。

@@ -26,6 +26,15 @@ const ESC_HINT := 0.30
 ## 「主界面」= 开场终端页 —— 和 project.godot 的 run/main_scene 是同一个场景。
 const MENU_SCENE := "res://scenes/menu/TerminalBoot.tscn"
 
+## 结算曲之前**至少**静多久（秒）。玩家定的：「分数清零与结算之间停 1 秒才接上」。
+## stop() 发生在分数清零那一瞬（见 _round_over），这里只负责补齐剩余静默。
+const MUSIC_RESULT_GAP := 1.0
+## 任一方血量 ≤ 这么多 = 「低分时刻」，换 house_low。
+## 经典第 1 局上限就是 2 → **整局都是低分曲**（这是设计的有意结果，不是 bug：
+## 第一局本来就短、就紧）；第 2/3 局上限 4/6，掉到这里才切；
+## 无尽首轮 3 → 掉到 2 才切。加回去（口香糖）会自己切回主曲。
+const MUSIC_LOW_HP := 2
+
 @export_group("接线")
 @export var entry: NodePath = ^"../Entry"
 @export var presenter: NodePath = ^"../Presenter"
@@ -183,6 +192,7 @@ func request_home() -> void:
 		return
 	_auto = false
 	_gen += 1            ## 正在跑的协程恢复后自己退场，别跟新场景抢 UI
+	Music.play(&"menu")  ## 回菜单曲：切场景前起，接缝两侧都有声（TerminalBoot 那边再调一次是空操作）
 	get_tree().change_scene_to_file(MENU_SCENE)
 
 
@@ -306,6 +316,23 @@ func _hide_model_garbage() -> void:
 ## 等进门演完（门口桌上必须是空的，发牌一律在这之后）。
 func _await_entry() -> void:
 	var gen := _gen
+	# 先让一帧再动手：这一帧 root 还在 set up children（我们正处在 _ready 里），
+	# 那时任何**懒建**（Music / Sfx 的 root.add_child）都会被引擎拒绝
+	#（"Parent node is busy setting up children"）。等一帧之后一切就绪，
+	# 从睁眼到合同再到计分板整段都正常。
+	await get_tree().process_frame
+	if gen != _gen:
+		return
+	# 进门曲：把「睁眼 → entry 台词 → 读合同」这一段垫住。
+	# **合同是玩家手点的，读一分钟也可能** —— 这段必须有能循环的东西，
+	# 否则长静默会被读成「卡住了」。
+	# 没有 house_intro 就降级：把还在响的教程 B 压到很轻继续垫着
+	#（不新增文件也能跑，只是听感差一档；计分板一到就被 house_main 顶掉）。
+	# 主曲**不从这里起** —— 玩家定的：「计分板启动时才开始」（见 _begin_round）。
+	if Music.has(&"house_intro"):
+		Music.play(&"house_intro")
+	else:
+		Music.duck(-12.0, 0.0)
 	# 刚看完教程 / 刚从开始页的黑里进来：从纯黑慢慢睁眼（黑接黑，不闪白）。
 	# 标记一次性，读完就清。
 	if GameSession.from_tutorial or _mode_from_boot:
@@ -565,6 +592,10 @@ func _begin_round(replay := false) -> void:
 	# 用 cable_cut_at() 而不是 round_index == 3：换模式 / 被救回来重打都不会误触，
 	# 而 say_once 保证整场只说一次。
 	var final_round := b.cable_cut_at() > 0
+	# 计分板启动的那一刻 = 这一局的开场：主曲 / 低分曲**从这里起**（进场和合同段不占，
+	# 那段由 house_intro 垫着）。每局都会调，但 Music.play 同名不重放，
+	# 所以第 2/3 局不会把还在放的音乐从头切一遍。
+	_sync_music()
 	if _pres != null:
 		await _pres.present_round_start(match_flow.round_index, match_flow.hp_max())
 	# 局号**不念**：计分机中间那个数字就是局号，再念一遍纯噪音。
@@ -1105,6 +1136,47 @@ func _sync_hp(pop := false) -> void:
 	# 这里只做静默收走；"看见它化掉"那一下走 present_butter_melt（_after_shot 里）。
 	if _pres != null:
 		_pres.sync_butter(b)
+	# 血量变了 = 「有没有人快死了」可能变了 → 顺手对一次音乐（幂等，没变就空操作）。
+	_sync_music()
+
+
+## BGM 跟着「有没有人快死了」走：任一方 ≤ MUSIC_LOW_HP 就切低分曲，否则主曲。
+## **幂等**：`Music.play` 同名不重放 —— 所以每回合 / 每次掉血 / 每次加血都能随便调。
+func _sync_music() -> void:
+	Music.play(&"house_low" if _low_hp_now() else &"house_main")
+
+## 任一方血量 ≤ MUSIC_LOW_HP。
+## 经典第 1 局上限就是 2 → 整局 true（设计如此：第一局本来就短、就紧）；
+## 第 2/3 局上限 4/6，掉到 2 才 true；加回上去（口香糖）会自己切回主曲。
+func _low_hp_now() -> bool:
+	var b := _battle()
+	if b == null:
+		return false
+	for side in [Rules.PLAYER, Rules.AI]:
+		if int(b.hp[side]) <= MUSIC_LOW_HP:
+			return true
+	return false
+
+## 结算曲。**先让场子静满 MUSIC_RESULT_GAP 秒再接** ——
+## 玩家定的：「分数清零与结算之间背景音乐停 1 秒后才接上」。
+##
+## stop() 在 _round_over 里就发生了（清零那一瞬），这里只负责补齐剩余静默。
+## 中间那几句台词（~3.5s）本来就在静默里说完，所以多数时候这里一秒都不用等。
+##
+## **不阻塞**（不 await）：音乐不该挡住结算幕和「再来一场」那颗按钮。
+## 定时器挂在 SceneTree 上，这一局结束也不影响它到点。
+func _play_result_music(won: bool) -> void:
+	var gap := MUSIC_RESULT_GAP - Music.seconds_since_stop()
+	if gap <= 0.0:
+		Music.play(&"result_win" if won else &"result_lose")
+		return
+	print("[音乐] 结算前补静 %.2fs" % gap)
+	var want: StringName = &"result_win" if won else &"result_lose"
+	var tree := get_tree()
+	if tree == null:
+		Music.play(want)
+		return
+	tree.create_timer(gap).timeout.connect(func() -> void: Music.play(want))
 
 
 ## 这张牌用掉时，桌上那张该怎么收：&"quiet" = 不演使用态（见 QUIET_CONSUME），
@@ -1438,6 +1510,10 @@ func _round_over() -> void:
 	if _hud != null:
 		_hud.set_tank_hint(false)
 	var player_won: bool = int(b.hp[Rules.AI]) <= 0
+	# 分数清零那一瞬就把 BGM 收掉（玩家定的：「清零与结算之间要停 1 秒才接上」）。
+	# **放在台词之前**：这样「这一局结束了」那几句是在静默里说完的；
+	# 结算曲由 _play_result_music 在结算幕摆出来时接上（它会补齐剩余静默）。
+	Music.stop()
 	print("[3d] 第 %d %s结束：%s" % [
 		match_flow.round_index, match_flow.round_word(), "你赢" if player_won else "它赢",
 	])
@@ -1601,6 +1677,11 @@ func _endless_overlay(failed: bool) -> void:
 		return
 	_hud.call("show_terminal_result", _stats_snapshot())
 	_awaiting_overlay = true
+	# 结算曲：收手 = 赢（result_win），被打空 = 输（result_lose）。
+	# 玩家定的「清零与结算之间停 1 秒」：stop() 在 _round_over 里已发生，
+	# 这里补齐剩余静默再接 —— 幕已经摆好了，所以那 1 秒是"看着幕听静"。
+	# 不阻塞（_play_result_music 自己排定时器）。
+	_play_result_music(not failed)
 	if (_auto and not auto_restart) or _has_arg("--no-auto-restart"):
 		# 留着不点：结算幕挂在屏幕上等人看 / 等抓图（--when=over）。
 		print("[3d] 结算幕挂着不自动点（auto_restart=false / --no-auto-restart）")
@@ -1639,6 +1720,9 @@ func _end_overlay() -> void:
 	if _hud != null:
 		_hud.call("show_terminal_result", _stats_snapshot())
 		_awaiting_overlay = true
+	# 结算曲 A / B：**幕摆出来之后**才接（玩家定的「清零与结算之间停 1 秒」）。
+	# 不阻塞：音乐不该挡住「再来一场」那颗按钮（_play_result_music 自己排定时器）。
+	_play_result_music(match_flow.cleared)
 	if (_auto and not auto_restart) or _has_arg("--no-auto-restart"):
 		# 留着不点：结算幕挂在屏幕上等人看 / 等抓图（--when=over）。
 		# 这时候只有那颗「再来一场」吃点击（_awaiting_overlay 期间别的输入一概不接）。

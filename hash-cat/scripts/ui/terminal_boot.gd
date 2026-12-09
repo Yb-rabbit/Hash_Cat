@@ -125,6 +125,10 @@ func _ready() -> void:
 	_resolve_refs()
 	Settings.ensure_loaded()
 	Settings.apply_audio()          # 只应用音量；窗口尺寸 / 全屏本页不碰（不调 apply_display）
+	# 菜单曲从这一页就起，一路延到开始页 / 设置页。
+	# Music 是常驻单例（挂在 root 下，不进 current_scene），换场景不会断；
+	# 后面的页面再调一次同名 play 是空操作（见 music.gd 的幂等）。
+	Music.play(&"menu")
 
 	_fit_frame()                    # 先把窗体框摆成贴满屏幕：免得第一帧闪一下小窗
 	resized.connect(_fit_frame)     # 拖窗口 / 换分辨率时重算
