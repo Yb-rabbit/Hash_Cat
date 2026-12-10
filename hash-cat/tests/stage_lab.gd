@@ -9,6 +9,17 @@ extends SceneTree
 ## 实机看（真渲染、真节拍；不加 --hold 会演完就退）：
 ##   godot --path . --script res://tests/stage_lab.gd -- --stage=headphones --hold
 ##
+## 实机看**真节奏**（一个演出时长都不改；道具节奏 / 时序只能这么看）：
+##   godot --path . --script res://tests/stage_lab.gd -- --stage=gum --real --hold
+##   godot --path . --script res://tests/stage_lab.gd -- --stage=headphones,sausage --real --hold
+##
+## **真触发**（摆一张牌到桌上 → 点它 → 规则 → 演出；验的是 house_game 那串分支接对没接对）：
+##   godot --path . --script res://tests/stage_lab.gd -- --stage=live --real --hold
+##   ⚠️ 这一段会真改这一局的规则状态（血 / 手牌 / 枪膛），所以它排在**最后一段**。
+## ⚠️ `godot` 没进 PATH 的机器（比如本机）把 `godot --path .` 换成 `.\tools\godot.cmd`：
+##    它自带 `-ExecutionPolicy Bypass` 并靠 `GODOT_PATH` 找 exe（直接跑 godot.ps1 会被
+##    Restricted 策略拦）。headless 冒烟同理：`.\tools\godot.cmd --headless --script …`。
+##
 ## 和 test_house3d 的分工：
 ##   test_house3d  = 整条流程必须通（回归底线，改完一律跑）
 ##   stage_lab     = 放大镜（哪一幕坏了只跑那一段，断言只属于它自己）
@@ -17,6 +28,10 @@ extends SceneTree
 ##       每一段自己负责把要验的东西造出来（不靠上一段的残留）。
 
 const HouseItems := preload("res://scripts/scene3d/house_items.gd")
+## 跨场景状态（`scripts/game_session.gd` 故意没有 class_name，用 preload 拿）：
+## 窗口里跑必须冒充「开始页已经选过经典」，否则屋里会先弹「经典 · 三局 / 无尽 ·
+## 不限局」那张卡挡在桌上（见 _initialize 的注释）。
+const GameSession = preload("res://scripts/game_session.gd")
 
 ## 阶段表。下标 + 1 = 命令行里的序号（--only=5 = deal）。
 const STAGES: Array[StringName] = [
@@ -42,6 +57,7 @@ const STAGES: Array[StringName] = [
 	&"crane",        ## 20 结算抬升：镜头慢慢抬到全景（10 秒；anim 关着 = 立刻到位）
 	&"tissue",       ## 21 对面擦了枪：那盏灯闪一下（不点灯排、不给颜色）
 	&"hiss",         ## 22 点对面那排牌：连点只哈一次（片段不许被拽回第 0 帧）
+	&"live",         ## 23 真触发：摆一张牌 → **点它** → 规则 → 演出（验接线，不验画面）
 ]
 
 var fails := 0
@@ -51,6 +67,10 @@ var fail_labels: Array[String] = []
 
 var _fast := true          ## 快跑（headless）：所有节拍只等一帧
 var _hold := false         ## 演完不退出（实机用）
+## `--real`：**一个演出时长都不改**（`_anim_on` 只开演、不压拍）—— 唯一按实机节奏跑的
+## 档，专门给人看「道具动画 / 时序对不对」。不加它就是快进（每拍压短 3~6 倍）。
+var _real := false
+
 var _only: Array = []      ## 空 = 全部；否则装 "名字" 或 "序号"
 ## --shot=路径：在「揭晓回调」那一刻（灯正亮着）顺手抓一张图。
 ## 只有实机（有窗口）有用 —— headless 抓不到画面，会直接跳过。
@@ -71,6 +91,11 @@ var _saved := {}
 func _initialize() -> void:
 	if not _parse():
 		return
+	# **别让屋里弹「经典 · 三局 / 无尽 · 不限局」那张卡**：那是 `house_game._wake_up()`
+	# 在「没人问过模式」时问的（窗口里才问；headless 里 `_skip_wake()` 自动跳过 —— 所以
+	# 以前只有窗口模式会撞上，一开就是一张卡挡在桌上）。冒充「开始页已经选过经典」。
+	GameSession.mode_picked = true
+	GameSession.mode = RunRules.Kind.CLASSIC
 	_run()
 
 
@@ -85,6 +110,8 @@ func _parse() -> bool:
 			return false
 		if s == "--hold":
 			_hold = true
+		elif s == "--real":
+			_real = true
 		elif s == "--fast":
 			_fast = true
 		elif s == "--slow":
@@ -99,6 +126,10 @@ func _parse() -> bool:
 			_shot = s.substr(7)
 		elif not s.begins_with("--"):
 			_only.append(s)
+	# `--real` 按真实时长走，而 headless 默认**不限帧** → 帧循环会把 CPU 吃满，
+	# 整台机器卡到看着像挂死（实测把机器拖住过一次）。没有 vsync 就把帧率钉在 60。
+	if _real and DisplayServer.get_name() == "headless":
+		Engine.max_fps = 60
 	return true
 
 
@@ -110,10 +141,13 @@ func _list() -> void:
 	print("  godot --headless --path . --script res://tests/stage_lab.gd -- --only=5,6")
 	print("  godot --headless --path . --script res://tests/stage_lab.gd -- --stage=deal_size")
 	print("  godot --path . --script res://tests/stage_lab.gd -- --stage=headphones --hold")
+	print("  godot --path . --script res://tests/stage_lab.gd -- --stage=gum --real --hold")
+	print("  godot --path . --script res://tests/stage_lab.gd -- --stage=live --real --hold")
 
 
 func _run() -> void:
-	print("== 恶猫转盘 · 阶段探针（%s）==" % ("headless 快跑" if _fast else "实机 慢放"))
+	print("== 恶猫转盘 · 阶段探针（%s%s）==" % [
+		"headless 快跑" if _fast else "实机 慢放", " · --real 真节奏" if _real else ""])
 	var packed := load("res://scenes/HOUSE3D.tscn") as PackedScene
 	_check(packed != null, "场景可加载")
 	if packed == null:
@@ -143,7 +177,14 @@ func _run() -> void:
 			continue
 		print("")
 		print("-------- %d/%d  %s --------" % [i + 1, STAGES.size(), nm])
+		# **实物先上桌**：这一段演的是哪件道具，桌上就得有那件（演完收走）。
+		# 只调 presenter 的话桌子是空的 —— 看到的是"镜头和灯在动"，看不出演的是谁。
+		var it := _item_for(nm)
+		if not it.is_empty():
+			_cards.call("set_hand", int(it[0]), [str(it[1])])
 		await _run_stage(nm)
+		if not it.is_empty():
+			_cards.call("clear_all")
 
 	_finish()
 
@@ -197,6 +238,23 @@ func _wanted(i: int, name: String) -> bool:
 	return false
 
 
+## 这一段该在桌上摆哪件道具：`[哪一侧, id]`，空数组 = 这一段没有实物可摆。
+##
+## 为什么要有：道具段演的是**桌上那张牌**，只调 presenter 的话桌子是空的 ——
+## 看到的是"镜头和灯在动"，看不出演的是哪一件（用户原话：「全程无实物演出」）。
+## 侧别按**用它的那一方**算：纸巾是猫擦枪（猫用）、黄油是你用（被跳过的是猫）。
+func _item_for(name: String) -> Array:
+	match name:
+		"gloves": return [Rules.PLAYER, "gloves"]
+		"headphones": return [Rules.PLAYER, "headphones"]
+		"sausage": return [Rules.PLAYER, "sausage"]
+		"gum": return [Rules.PLAYER, "gum"]
+		"red_cross": return [Rules.PLAYER, "red_cross"]
+		"butter": return [Rules.PLAYER, "butter"]
+		"tissue": return [Rules.AI, "tissue"]
+	return []
+
+
 func _run_stage(name: String) -> void:
 	match name:
 		"entry": await _stage_entry()
@@ -221,6 +279,7 @@ func _run_stage(name: String) -> void:
 		"crane": await _stage_crane()
 		"tissue": await _stage_tissue()
 		"hiss": await _stage_hiss()
+		"live": await _stage_live()
 		_: _check(false, "未知阶段：%s" % name)
 
 
@@ -247,6 +306,11 @@ func _wait_frames(n: int) -> void:
 func _anim_on(patch := {}) -> void:
 	_saved.clear()
 	_saved["anim"] = _pres.get("anim")
+	if _real:
+		# --real：只把演出打开，**一个数都不改**。这一段本来就是给人看节奏的，
+		# 压了拍就不是实机了（gum 嚼 0.85→0.25 / 手套停 2.2→0.35 全在这些 patch 里）。
+		_pres.set("anim", true)
+		return
 	for k in patch.keys():
 		_saved[k] = _pres.get(k)
 		_pres.set(k, patch[k])
@@ -339,6 +403,12 @@ func _all_energies() -> Array:
 	return out
 
 
+## 真节奏（`--real`）下这几段的**墙钟**预算得放大：原值是按「快进节拍」定的，
+## 用真时长跑 headless 冒烟会被自己的超时判成假失败。
+func _wall(ms: int) -> int:
+	return int(float(ms) * (6.0 if _real else 1.0))
+
+
 func _check(cond: bool, label: String) -> void:
 	checks += 1
 	if cond:
@@ -361,10 +431,14 @@ func _finish() -> void:
 		for s in fail_labels:
 			print("  ✗ " + s)
 	print("检查 %d 项，失败 %d 项（跳过 %d 项）" % [checks, fails, skips])
-	if fails != 0 or not _hold:
+	## headless 里 `--hold` 没有窗口可关 → 必须照退，否则进程永远挂着。
+	if not _hold or DisplayServer.get_name() == "headless":
 		quit(0 if fails == 0 else 1)
-	else:
-		print("--hold：演完了，窗口留着（关掉窗口即退出）")
+		return
+	## 窗口模式：**有失败也留窗**。以前 fails != 0 就直接 quit —— 于是「真有问题的那一段」
+	## 恰恰是你看不着的那一段（先报错、再关窗）。失败清单上面已经打过了。
+	print("--hold：演完了，窗口留着（关掉窗口即退出）%s" % (
+		"   ⚠ 上面有失败，命令行本该以 1 退出" if fails != 0 else ""))
 
 
 # ---------------------------------------------------------------- ① 进门 / 落座
@@ -748,7 +822,7 @@ func _stage_headphones() -> void:
 
 	var saw_phones := false
 	var t0 := Time.get_ticks_msec()
-	while not done[0] and Time.get_ticks_msec() - t0 < 15000:
+	while not done[0] and Time.get_ticks_msec() - t0 < _wall(15000):
 		if _rig.get_node_or_null("PhonesCloseup") != null:
 			saw_phones = true
 		await process_frame
@@ -948,7 +1022,7 @@ func _stage_seen() -> void:
 	_pres.present_seen_private(Rules.AI)
 	var jumped := false
 	var t0 := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < 1600:
+	while Time.get_ticks_msec() - t0 < _wall(1600):
 		if absf(_lamp_energy(0) - base) > 0.01:
 			jumped = true
 		await process_frame
@@ -981,7 +1055,7 @@ func _stage_empty() -> void:
 	_pres.present_empty_table()
 	var moved := false
 	var t0 := Time.get_ticks_msec()
-	while not done[0] and Time.get_ticks_msec() - t0 < 15000:
+	while not done[0] and Time.get_ticks_msec() - t0 < _wall(15000):
 		if not _rig.global_transform.is_equal_approx(start):
 			moved = true
 		await process_frame
@@ -1225,3 +1299,116 @@ func _stage_hiss() -> void:
 	_game.set("_busy", saved_busy)
 	_game.set("_dealing", saved_dealing)
 	cat.call("play_idle")
+
+
+# ---------------------------------------------------------------- ㉓ 真触发（点牌 → 规则 → 演出）
+
+## 这一段验的是**接线**，不是画面：把牌真摆到桌上、把 battle 摆成「轮到你、这张能用」，
+## 然后调**游戏自己的入口** `_on_card_clicked(slot, id)`（`house_game.gd:1204` ——
+## `HouseCards.card_clicked` 信号挂的就是它）。它会自己走
+## `b.use_item()` → house_game 里那串 `if id == …` 分支 → `present_*`。
+##
+## 为什么非要有这一段：⑩~⑬、⑱⑲㉑ 那些道具段都是**直接调 presenter**，参数是探针手挑的
+## （手套写死 EXPIRED、耳机写死第 3 发、黄油写死糊猫那侧）—— house_game 里那串分支
+## 一条都没走。于是「演出本身对不对」验到了，「这张牌会不会演、演的是哪一幕」没验到。
+## 这一段补的就是后半句。
+##
+## ⚠️ 它会**真的改这一局的规则状态**（血量 / 手牌 / 枪膛 / 已知）。所以：
+##   · 排在**最后一段**（序号 23）；
+##   · 每件道具用之前都重新摆一次（`_rig_live`）；
+##   · 大红叉放最后 —— 它可能把弹匣弹空 → 规则层自动重装 + 换局。
+func _stage_live() -> void:
+	var b = _game.call("_battle")
+	if b == null:
+		_check(false, "live：拿不到 Battle（_battle() 返回 null）")
+		return
+	print("  live：走的是 _on_card_clicked（真触发），不是直接调 presenter")
+	var fired: Array = []
+	var on_step := func(sid: StringName) -> void:
+		fired.append(sid)
+	_pres.step_finished.connect(on_step)
+
+	# 背景刚演完「轮到你」那一下交接（`present_handoff` 也占 `_busy`）。等它落定再点第一张 ——
+	# 否则第一下会被 house_game 自己的闸门挡掉（"用牌被挡：正在演 busy=true"），
+	# 后面每一件就都"过了"，只有第一件假失败（实测踩到过）。
+	await _live_wait_idle()
+
+	## [牌, 该演的那一幕]。空串 = 这一侧**本来就不该出戏**：你自己擦枪只有底部 flash_item
+	## 亮一下（house_game.gd:1253 那条注释），presenter 不该被叫起来。
+	var plan := [
+		[Rules.GLOVES, &"gloves"],
+		[Rules.HEADPHONES, &"headphones"],
+		[Rules.SAUSAGE, &"sausage"],
+		[Rules.BUTTER, &"butter"],
+		[Rules.GUM, &"gum"],
+		[Rules.TISSUE, &""],
+		[Rules.RED_CROSS, &"red_cross"],
+	]
+	for row in plan:
+		var id := str(row[0])
+		var want: StringName = row[1]
+		fired.clear()
+		_rig_live(b, id)
+		_cards.call("set_hand", Rules.PLAYER, [id])
+		var slot := int(_cards.call("slot_of", Rules.PLAYER, id))
+		if slot < 0:
+			_check(false, "live/%s：牌没摆到桌上（slot_of = -1）" % id)
+			continue
+		# **不 await**：真流程里这是 `card_clicked` 信号打进来的，没有任何人等它。
+		_game.call("_on_card_clicked", slot, id)
+		await process_frame
+		# `use_item()` 在第一个 await 之前就同步 erase 了 —— 所以「牌没了」= 真走到了规则层。
+		# 被挡住（正在演 / 不是你的选择阶段）时它会 shake 然后 return，牌还在。
+		_check(not (b.items[Rules.PLAYER] as Array).has(id),
+			"live/%s：点牌走到了规则层（use_item 真的吃掉了这张）" % id)
+		var idle := await _live_wait_idle()
+		_check(idle, "live/%s：这一拍演完自己放开了（_busy / _dealing 归位）" % id)
+		if want != &"":
+			_check(fired.has(want),
+				"live/%s：该演的这一幕真的起来了（step_finished = %s）" % [id, str(fired)])
+		else:
+			_check(fired.is_empty(),
+				"live/%s：这一侧不该出戏（presenter 一幕都没起，实得 %s）" % [id, str(fired)])
+
+	_pres.step_finished.disconnect(on_step)
+	await _wait_frames(2)
+
+
+## 把 battle 摆成「轮到你、这张牌能用」——**只造前置条件**，判断还是规则层自己做
+## （`Battle.item_usable()` 的闸门一个都没绕过，`use_item()` 里那串 match 也原样跑）。
+##
+## 每一条都对着 `item_usable()` 的某一个闸门（`battle.gd:321`）：
+##   通用四条：state / current / 手里有这张 / 枪膛里还有薄荷
+##   单张：手套 已经知道这一条 · 口香糖 满血 · 纸巾 这一枪已经擦过 · 黄油 对方已被围 · 耳机 没有未知
+func _rig_live(b, id: String) -> void:
+	b.state = Rules.State.ACTION_SELECT
+	b.current = Rules.PLAYER
+	b.items[Rules.PLAYER] = [id]
+	# 通用闸门 ④：枪膛里得还有薄荷（大红叉连着弹会一路把它走光）
+	if int(b.chamber_index) >= (b.chamber as Array).size():
+		b.chamber_index = maxi(0, int(b.chamber_index) - 1)
+	# 手套：得「还不知道这一条」
+	b.knows_current[Rules.PLAYER] = false
+	b.known_suit[Rules.PLAYER] = -1
+	# 口香糖：得「掉过血」（满血嚼不了）
+	b.hp[Rules.PLAYER] = mini(1, int(b.hp_max))
+	# 纸巾：得「这一枪还没擦过」
+	b.sawed[Rules.PLAYER] = false
+	# 黄油：得「对面还没被围过」
+	b.buttered[Rules.AI] = false
+	b.skip_next[Rules.AI] = false
+	# 耳机：得「还有没听过的」→ 清掉自己那本私知（chamber 本身一个字不动）
+	(b.known_pos[Rules.PLAYER] as Dictionary).clear()
+
+
+## 等这一拍演完：`_busy` 和 `_dealing` 都归位。
+##
+## 用**墙钟**而不是帧数：`--real` 下真节奏的大红叉（弹空 → 自动重装 + 重新发牌）要好几秒，
+## 按帧数给的预算在真节奏里会不够（见 `_wall()` 的注释）。
+func _live_wait_idle() -> bool:
+	var t0 := Time.get_ticks_msec()
+	while (bool(_game.get("_busy")) or bool(_game.get("_dealing"))) \
+			and Time.get_ticks_msec() - t0 < _wall(9000):
+		await process_frame
+	return not (bool(_game.get("_busy")) or bool(_game.get("_dealing")))
+

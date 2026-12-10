@@ -368,6 +368,15 @@ signal step_finished(id: StringName)
 @export_range(0.10, 3.00, 0.01) var phones_hold := 0.55
 ## 撤走用多久（秒）。
 @export_range(0.05, 1.50, 0.01) var phones_out := 0.25
+## 贴镜模型的**俯仰**（度）—— 耳机 glb 是**平躺着**的导入姿态（罩杯朝天，桌上也是躺的），
+## 直接贴到脸前看到的是"躺着的一个东西"（用户原话：「耳机方向不对」）。
+##   **−90 = 立起来、罩杯朝玩家（默认）**；0 = 原来的躺姿。
+## ⚠️ 实测 **+90 是上下颠倒的**（2026-12-10，用户看了一眼就说"颠倒了"）——
+##    这个数是绕 X 转，正负差 180°，别想当然。
+@export_range(-180.0, 180.0, 1.0) var phones_pitch_deg := -90.0
+## 贴镜模型的**偏转**（度）。模型正面是 +Z（见 assets/items/README.md「+Z 朝玩家」），
+## 贴到镜头前本来就朝着你，所以默认 0；想"歪着戴"再调这个数。
+@export_range(-180.0, 180.0, 1.0) var phones_yaw_deg := 0.0
 
 
 @export_group("黄油（抹在分数上，一直留到那一次围困被消费）")
@@ -1527,6 +1536,9 @@ func _phones_closeup() -> void:
 	_rig.add_child(node)
 	if phones_scale > 0.0 and not is_equal_approx(phones_scale, 1.0):
 		node.scale = node.scale * phones_scale
+	# 站好朝向：glb 是**平躺**的（罩杯朝天），绕 X 立起来罩杯才朝玩家 ——
+	# 不转的话贴到脸前的就是"躺着的一个东西"（用户原话：耳机方向不对）。
+	node.rotation_degrees = Vector3(phones_pitch_deg, phones_yaw_deg, 0.0)
 	var near := Vector3(0.0, -0.05, -phones_near)     ## 终：贴在眼前
 	if not anim:
 		node.position = near
