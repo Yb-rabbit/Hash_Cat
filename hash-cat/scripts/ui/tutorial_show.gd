@@ -142,16 +142,16 @@ const BEATS := [
 	{"op": "say", "text": "两条薄荷：一条新鲜，一条过期",
 		"small": "数量公开，顺序你猜"},
 	{"op": "load", "suit": [FRESH, EXPIRED]},
-	{"op": "say", "text": "押一条。押中了，这条归你"},
+	{"op": "say", "text": "你来押一条。押中了，这条归你"},
 	{"op": "peek"},
 	{"op": "say", "text": "看好：新鲜的留给自己，过期的推给对方"},
 	{"op": "fire", "who": CAT, "target": CAT, "suit": FRESH},
-	{"op": "say", "text": "真新鲜 —— 我的回合还在。",
+	{"op": "say", "text": "真新鲜 —— 而且我的回合还在",
 		"small": "运气好，没掉分"},
 	{"op": "fire", "who": CAT, "target": CAT, "suit": EXPIRED},
 	{"op": "say", "text": "吃到过期的，掉一分，换猫",
 		"small": "明明没做错坏事喵"},
-	{"op": "say", "text": "该你了。"},
+	{"op": "say", "text": "该你了"},
 	{"op": "load", "suit": [FRESH, EXPIRED]},
 	{"op": "aim", "only": "self"},
 	{"op": "say", "text": "对，新鲜的就得这样大口大口撕咬……"},
@@ -169,9 +169,9 @@ const BEATS := [
 	{"op": "aim", "only": "self", "gun": true},
 	# 世界跟着这一枪塌掉：机箱淡出、红漫上来压成黑，之后台面上一个字都不留。
 	{"op": "dissolve"},
-	{"op": "say", "text": "本喵什么时候说过实话喵？", "small": "这一发，记下了", "shake": true},
+	{"op": "say", "text": "哦呀，本喵什么时候说过实话喵？", "small": "这一发，记下了", "shake": true},
 	# 最后一句和前面两句同款：逐字形抖（黑底上只剩这点动静）
-	{"op": "say", "text": "噢，我难道真的是一只很坏的小猫咪吗……", "shake": true},
+	{"op": "say", "text": "我难道真的是一只很坏的小猫咪吗……", "shake": true},
 	{"op": "end"},
 ]
 
@@ -412,7 +412,7 @@ func _op_roll(gen: int) -> void:
 	if serial_label != null:
 		serial_label.text = "#%d" % n
 	_clear_choices()
-	await _say_line("#%d 校验通过。" % n)
+	await _say_line("#%d 校验通过，已放行" % n)
 
 
 func _op_load(beat: Dictionary, gen: int) -> void:
@@ -430,8 +430,8 @@ func _op_load(beat: Dictionary, gen: int) -> void:
 ## 押一条：你点一条，猫点另一条，一起掀开（顺序是藏着的，这就是本项目的规则）。
 func _op_peek(gen: int) -> void:
 	_clear_choices()
-	var a := _make_chip("①", Vector2(112, 64))
-	var b := _make_chip("②", Vector2(112, 64))
+	var a := _make_chip("这个", Vector2(112, 64))
+	var b := _make_chip("要它", Vector2(112, 64))
 	a.pressed.connect(_pick_value.bind(0))
 	b.pressed.connect(_pick_value.bind(1))
 	var mine: int = await _wait_pick(gen)
