@@ -442,10 +442,15 @@ func _stream(name: StringName) -> AudioStream:
 	var found: AudioStream = null
 	for ext in EXTS:
 		var path: String = DIR + str(name) + "." + ext
-		if not FileAccess.file_exists(path):
-			continue
+		# ⚠️ 这里**不能**用 FileAccess.file_exists() 先探盘：导出后 .ogg/.wav 是以
+		# 「导入产物 + remap 指针」打进 pck 的，原路径那个"文件"在包里根本不存在 →
+		# file_exists 恒为 false → 每首曲子都在这里被 continue 掉，**导出版整段静音**
+		#（编辑器里文件真在盘上，所以这么写在本机永远看不出来）。
+		# ResourceLoader.exists() 走 remap，编辑器 / 导出两边都对；而「文件丢进目录、
+		# 但还没导入」它照样是 false（见 test_house3d.gd ⑧d 的注释）——
+		# 所以原来那次磁盘探测不但多余，还是导出版静音的唯一原因。
 		if not ResourceLoader.exists(path):
-			continue          # 文件在盘上，但编辑器还没导入它
+			continue
 		found = load(path) as AudioStream
 		if found != null:
 			break
