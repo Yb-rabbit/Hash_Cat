@@ -938,6 +938,24 @@ func _stage_gum() -> void:
 	_check(_hp_text(Rules.PLAYER) == "2" and int(_board.hp_of(Rules.PLAYER)) == 2,
 		"gum：「?」之后落回原数，真相从头到尾没变过")
 
+	# **落回之后必须「收干净」** —— 玩家报的「血量从『?』变回数字时卡在某一帧没更新完毕」
+	# 就是这里：以前那条 tween 只把「?」冲大到 1.6×，**没有任何一步把它收回去**，
+	# 于是数字是换回来了，却带着 1.6× 的尺寸停在那儿（颜色同理：tween 被杀在半路会留残留）。
+	# 断言只读 text 是抓不到的 —— 必须连 scale / modulate 一起验。
+	await _wait_frames(40)                      ## 落回动画 0.16s，多给几帧
+	var rest_arr: Array = _board.get("_label_rest_scale")
+	var on_arr: Array = _board.get("_label_turn_on")
+	var lbs_arr: Array = _board.get("_labels")
+	var pidx := Rules.PLAYER
+	var lb_p := lbs_arr[pidx] as Label3D
+	var want_mod: Color = _board.call("_turn_label_color", bool(on_arr[pidx]))
+	_check(lb_p.scale.is_equal_approx(rest_arr[pidx] as Vector3),
+		"gum：落回之后尺寸回到基准（%.2f× vs 基准 %.2f×）" % [
+			lb_p.scale.x / maxf((rest_arr[pidx] as Vector3).x, 0.0001), (rest_arr[pidx] as Vector3).x])
+	_check(lb_p.modulate.is_equal_approx(want_mod),
+		"gum：落回之后颜色回到「轮到谁」的那档（实得 %s）" % str(lb_p.modulate))
+	_check(_hp_text(Rules.PLAYER) == "2", "gum：收干净之后数字还是 2（没被收成空/问号）")
+
 	# 实机抓图（--shot=）：让「?」停在板子上拍一张 —— 字形 / 红色 / 大小只能看图。
 	if _shot != "":
 		var dir = _pres.get("_dir")

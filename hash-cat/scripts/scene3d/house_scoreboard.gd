@@ -575,8 +575,14 @@ func hp_unknown(side: int, hp_after: int, hold := 0.55) -> void:
 	tw.tween_property(lb, "scale", rest * 1.6, 0.06) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_interval(hold)
+	# 落回这一拍要做**两件事**：换回真数 + **把尺寸和颜色收回去**。
+	# 以前只有前者 —— 「?」冲大到 1.6× 之后就再没人管它了，数字换回来时带着 1.6× 的
+	# 尺寸定在那儿（玩家报的「从『?』变回数字卡在某一帧没更新完毕」就是这个）。
+	# 三步同一拍起步，读起来是「举着的问号落下来、落下来的时候已经是真数了」。
 	tw.tween_callback(func() -> void: lb.text = str(_hp[idx]))
-	tw.parallel().tween_property(lb, "modulate", _turn_label_color(lit), 0.18)
+	tw.parallel().tween_property(lb, "scale", rest, 0.16) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.parallel().tween_property(lb, "modulate", _turn_label_color(lit), 0.16)
 	_label_tw[idx] = tw
 
 
@@ -608,11 +614,22 @@ func roll_hp(side: int, to: int, dur := 0.35) -> void:
 
 
 ## 把某一侧数字的弹跳 tween 掐掉（同一个数字上不许两条 tween fighting）。
+##
+## **掐完要把「动效残留」清零**：tween 被杀在半路上，它写到一半的尺寸/颜色不会自己回来
+## ——「?」那一跳就会把数字留在 1.6× 的放大态，或者停在问号的红色上。
+## 所以这里顺手按「基准尺寸 + 轮到时该有的颜色」复位；谁要改数字，先过这一道就干净了。
 func _kill_label_tw(idx: int) -> void:
 	if idx < _label_tw.size():
 		var old = _label_tw[idx]
 		if old is Tween and (old as Tween).is_valid():
 			(old as Tween).kill()
+		_label_tw[idx] = null
+	if idx >= _labels.size():
+		return
+	var lb: Label3D = _labels[idx]
+	lb.scale = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
+	var lit := bool(_label_turn_on[idx]) if idx < _label_turn_on.size() else true
+	lb.modulate = _turn_label_color(lit)
 
 
 # ---------------------------------------------------------------- 局号（正中间）
@@ -734,14 +751,13 @@ func pop_hp(side: int, amount := 1.8) -> void:
 	if not lb.visible or _hp[idx] <= 0:
 		return
 	var base: Vector3 = _label_rest_scale[idx] if idx < _label_rest_scale.size() else lb.scale
-	var rest_mod := _turn_label_color(bool(_label_turn_on[idx]) if idx < _label_turn_on.size() else true)
-	var flash := lb.modulate.lightened(0.7)
+	# 先掐上一条、顺便把残留清干净（尺寸/颜色），再从这里起跳 ——
+	# 以前是「先算 flash、再掐」，起点可能停在半路的亮色/放大态上。
+	_kill_label_tw(idx)
+	var rest_mod := lb.modulate
+	var flash := rest_mod.lightened(0.7)
 	flash.a = 1.0
 	lb.scale = base
-	if idx < _label_tw.size():
-		var old = _label_tw[idx]
-		if old is Tween and (old as Tween).is_valid():
-			(old as Tween).kill()
 	var tw := create_tween()
 	tw.tween_property(lb, "scale", base * maxf(amount, 1.0), 0.06) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
