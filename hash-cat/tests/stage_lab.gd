@@ -161,6 +161,19 @@ func _run() -> void:
 	await process_frame
 	_bind(g)
 
+	# **初始化即禁用坦克**（和 test_house3d 的 ㉔ 是同一对断言 —— 放在这儿是为了 `--stage=entry
+	# --real --hold` 手跑时第一眼就能看到）。Battle 一建好就是 ACTION_SELECT / current = PLAYER，
+	# 而 `_busy` 只由 `_begin_round` 置位，所以第 1 局从进屋、运镜、读合同到开局之前这一段是
+	# **敞开的**：点坦克 → 环亮、炮管抬起，再点环就真开炮，而那时装填还没演、手里一张道具都没有。
+	# 玩家原话：「坦克在合同签署之前没有『初始化』禁止使用，运镜过程中就点到坦克」。
+	_check(int(_game.rounds_started) == 0, "坦克：前提，这一段还在第 1 局开局之前")
+	_check(bool(_game.get("_busy")), "坦克：进屋第一帧就 _busy = true（初始化即禁用，不是等 _begin_round）")
+	_game.call("_on_tank_pressed")
+	_check(not bool(_game.get("_armed")) and not bool(_hud.call("is_armed")),
+		"坦克：合同签之前点它 → 不亮环、不接这一下")
+	if bool(_game.get("_armed")):
+		_game.call("_set_idle", false)      ## 闸门要是破了，别把后面几段带坏
+
 	# 背景：让流程自己走到第 1 局发完牌，之后每一段只验自己那一幕。
 	# （第 1 局的牌是 0 张 —— 规则如此，所以它不会和后面的段落抢桌子。）
 	_check(await _wait_until(func() -> bool: return int(_game.rounds_started) >= 1, 5400),

@@ -254,6 +254,20 @@ func _ready() -> void:
 	# 真正的淡入在 _await_entry 开头（读完就把标记清掉，一次性）。
 	if (GameSession.from_tutorial or _mode_from_boot) and _hud != null:
 		_hud.set_blackout(1.0, 0.0)
+	# **初始化即禁用坦克**（不是等 `_begin_round` 才立闸）。
+	#
+	# Battle 一建好就是 ACTION_SELECT / current = PLAYER（见 `_begin_round` 顶上那段注释），
+	# 而 `_busy` 声明时是 false、**只在 `_begin_round` 里那一句才置 true** —— 于是第 1 局从
+	# 进屋、运镜、醒来一直走到合同签完这一段，`_on_tank_pressed()` 四道闸全过：环亮、炮管抬到
+	# 待发，再点环就**真开炮**。而那时装填还没演、手里一张道具都没有，这一炮还会自己走完
+	# `_after_shot`（可能再发一次牌 / 直接 `_round_over`），跟还在 await 的 `_begin_round` 抢戏。
+	# 玩家原话：「坦克在合同签署之前没有『初始化』禁止使用，玩家在可能运镜过程中就点到坦克」。
+	#
+	# 合同期间另有 `_hud.set_blocked(true)` 吃点击，但那只从「纸摆上桌」开始；**纸摆出来之前**
+	# 和「没有合同」两条路上没有别的东西挡着，所以闸门必须在这儿就立。
+	# 释放点是现成的：`_begin_round` 每局都跑，它在开头接着 `_busy = true`，
+	# 到 `_after_placement()` 才把 `_busy` / `_dealing` 一起复位 —— 换局、救回重打都不会焊死。
+	_busy = true
 	_await_entry()
 
 

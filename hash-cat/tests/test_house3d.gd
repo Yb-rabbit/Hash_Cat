@@ -66,6 +66,25 @@ func _run() -> void:
 	_g = game
 	var flow: MatchFlow = game.match_flow
 	_check(flow != null and flow.battle != null, "开局就有 Battle")
+
+	# ---------------- ㉔ 进屋第一帧：坦克闸门就得立着
+	# Battle 一建好就是 ACTION_SELECT / current = PLAYER（就是 ㉓ 那段抱怨的漏洞），而 `_busy`
+	# 声明为 false、只由 `_begin_round` 置位 —— 第 1 局要走到「合同签完 → _begin_round」才立闸。
+	# 于是**进屋 / 运镜 / 读合同这几十秒**点坦克四道闸全过：环亮、炮管抬起，再点环就真开炮，
+	# 而那时装填还没演、手里一张道具都没有，这一炮还会自己走完 _after_shot（可能再发一次牌 /
+	# 直接 _round_over），跟还在 await 的 _begin_round 抢戏。
+	# 玩家原话：「坦克在合同签署之前没有『初始化』禁止使用，玩家在可能运镜过程中就点到坦克」。
+	# ㉓ 那对断言只覆盖「_begin_round **之后**」（换局），这一对补的是「_begin_round **之前**」。
+	_check(int(game.rounds_started) == 0, "㉔ 前提：这一段还在第 1 局开局之前（rounds_started = 0）")
+	_check(game._busy, "㉔ 进屋第一帧就 _busy = true（初始化即禁用，不是等 _begin_round）")
+	game._on_tank_pressed()
+	_check(not game._armed and not bool(hud.get("_armed")),
+		"㉔ 合同签之前点坦克：不亮环、不接这一下")
+	if game._armed:
+		# 闸门要是破了（这一版就是这么被抓住的）：把环和炮口收干净，别把后面几段带坏。
+		# **别调 `_on_target_canceled()`** —— 它走 `_set_idle(true)`，会提前说 aim_hint / your_turn，
+		# 把「摆完牌才说教学」那几条断言的时机一起搅乱（实测踩到过：第 87 行那条跟着假红）。
+		game.call("_set_idle", false)
 	var board: HouseScoreboard = g.get_node("Scoreboard")
 
 	# ---------------- ① 开局：板子初始化 → 装填
