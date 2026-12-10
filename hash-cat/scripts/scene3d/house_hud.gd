@@ -126,13 +126,23 @@ const OVERLAY_NOTE_TEXT := "是时候试试鱼干加薄荷了！"
 @export_group("坦克")
 ## 坦克车体节点（点它的屏幕范围 = 激活）。
 @export var tank_node: NodePath = ^"../Room/TANK_Root"
-## 可点半径（米，按屏幕投影换算成像素；够大点不着、够小点不着）。
+## 可点矩形的**外扩余量（像素）**，给手抖留的。
+##
+## 为什么是「矩形 + 余量」而不是「圆 + 半径」：圆心只能取 `TANK_Root.global_position`，
+## 而那个原点在**履带底面**（= 桌面），车体 ×1.3 之后中心还比它高 6.4 cm、半宽 0.237 m；
+## 0.09 的圆只盖住车底中间一小块，车两侧 / 炮塔 / 炮管全在圈外 —— 测试的同学报
+## 「坦克点选范围太有限」。而圆又**不能简单调大**：0.13 那版会盖住第 8 格牌的角
+## （老 bug「选不到第八个格子」，见 tank_radius 那段）。矩形跟着车体轮廓走，
+## 横宽竖窄，正好绕开那一排牌。
+@export_range(0.0, 40.0, 1.0) var tank_hit_pad_px := 6.0
+## **兜底**半径（米，按屏幕投影换算成像素）：只有拿不到车体网格、或车体有角跑到镜头
+## 后面（投影会翻折）时才退回这个圆。正常情况下判定走 `tank_rect()`。
 ##
 ## **别再往回调大**：这个圆是**屏幕上的圆**，盖住牌就变成「点牌 → 激活坦克」。
 ## 实测（一次性探针，视口 1280×1280）：坦克圆心离第 8 格牌的**右后角**只有 154 px，
 ## 而 0.13 × 车体缩放 1.3 投出来是 157.5 px —— 那一个角正好落进圆里，
 ## 玩家点第 8 格牌时炮塔就抬起来了（玩家报的「选不到第八个格子」）。
-## 0.09 投出 109 px，离牌角留 45 px（29%）余量；车体本身在屏幕上够大，点车不受影响。
+## 0.09 投出 109 px，离牌角留 45 px（29%）余量。
 @export_range(0.03, 0.5, 0.01) var tank_radius := 0.09
 
 @export_group("信息卡（顶栏三行）")
@@ -1527,7 +1537,87 @@ func _cancel_target() -> void:
 
 
 ## 屏幕上这一点在坦克的可点范围内吗。
+##
+## 判定 = 「车体真实包围盒的屏幕矩形（含 `tank_hit_pad_px` 余量）」里有没有这一点。
+## 拿不到网格 / 有角跑到镜头后面时才退回老那个屏幕圆（`tank_radius`）。
 func in_tank(screen: Vector2) -> bool:
+	var r := tank_rect()
+	if r.has_area():
+		return r.has_point(screen)
+	return _in_tank_circle(screen)
+
+
+## 车体在屏幕上的可点矩形（已含 `tank_hit_pad_px`）。空 Rect2 = 这个办法用不了。
+##
+## 八个角都是**车体自己**的包围盒角（`_tank_local_box`），所以转炮塔、车体缩放、
+## 镜头推拉都不用重调任何数字 —— 这一点和老那个「半径写死 0.09」是本质区别。
+func tank_rect() -> Rect2:
+	var tank := get_node_or_null(tank_node) as Node3D
+	if tank == null or not tank.is_inside_tree():
+		return Rect2()
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return Rect2()
+	var box := _tank_local_box(tank)
+	if box.size == Vector3.ZERO:
+		return Rect2()
+	var xf := tank.global_transform
+	var r := Rect2()
+	var first := true
+	for i in 8:
+		var w: Vector3 = xf * box.get_endpoint(i)
+		if cam.is_position_behind(w):
+			return Rect2()          ## 有角在镜头后面：投影会翻折，退回圆更安全
+		var sp := cam.unproject_position(w)
+		if first:
+			r = Rect2(sp, Vector2.ZERO)
+			first = false
+		else:
+			r = r.expand(sp)
+	if not r.has_area():
+		return Rect2()
+	r = r.grow(tank_hit_pad_px)
+	# 远处 / 正侧看时别缩成一条线：至少留 18px 见方（和老圆的最小半径一个量级）。
+	var min_side := 18.0
+	if r.size.x < min_side:
+		r = r.grow_individual((min_side - r.size.x) * 0.5, 0.0, (min_side - r.size.x) * 0.5, 0.0)
+	if r.size.y < min_side:
+		r = r.grow_individual(0.0, (min_side - r.size.y) * 0.5, 0.0, (min_side - r.size.y) * 0.5)
+	return r
+
+
+## 车体在它自己局部空间里的包围盒（所有 MeshInstance3D 子节点的并集）。
+##
+## **只量一次就缓存**：炮塔转起来之后测出来的盒子会跟着歪，可点范围就会「忽大忽小」——
+## 那不是玩家想要的。第一次见到什么姿态就按那个姿态算（正常是待机姿势）。
+var _tank_box := AABB()
+var _tank_box_ok := false
+
+func _tank_local_box(tank: Node3D) -> AABB:
+	if _tank_box_ok:
+		return _tank_box
+	var inv := tank.global_transform.affine_inverse()
+	var first := true
+	for n in tank.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var rel := inv * mi.global_transform
+		var lb := mi.mesh.get_aabb()
+		for i in 8:
+			var p: Vector3 = rel * lb.get_endpoint(i)
+			if first:
+				_tank_box = AABB(p, Vector3.ZERO)
+				first = false
+			else:
+				_tank_box = _tank_box.expand(p)
+	_tank_box_ok = not first
+	return _tank_box
+
+
+## 兜底：老那个「屏幕圆」（圆心 = TANK_Root 原点 = 履带底面）。
+## 只有拿不到网格时才走这里 —— 它盖不住上半车身，别当主力用。
+func _in_tank_circle(screen: Vector2) -> bool:
 	var tank := get_node_or_null(tank_node) as Node3D
 	if tank == null or not tank.is_inside_tree():
 		return false

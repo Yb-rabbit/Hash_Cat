@@ -108,6 +108,38 @@ func _run() -> void:
 	_check(hud.once_said(&"pick_target"), "开局教学：点车之后说了「已调整至最蓬松状态……」")
 	game._on_target_canceled()
 
+	# ---------------- ㉕ 点选范围 = 车体真实轮廓（不是车底那个小圆）
+	# 旧版：圆心 = `TANK_Root` 的原点（**履带底面 = 桌面**），半径 0.09 × 1.3 = 0.117 m；
+	# 而车体 ×1.3 之后半宽 0.237 m、中心还比原点高 6.4 cm —— 车两侧 / 炮塔 / 炮管全在圈外，
+	# 测试的同学报「坦克点选范围太有限」。可圆又**不能调大**：半径 0.24 m 会往下鼓到牌排上
+	# （老 bug「选不到第八个格子」）。所以改成「车体包围盒 → 屏幕矩形」：横宽竖窄，正好绕开。
+	var tk_rect: Rect2 = hud.call("tank_rect")
+	_check(tk_rect.has_area() and tk_rect.size.x > 60.0,
+		"坦克点选：车体矩形算得出来（%.0f×%.0f px）" % [tk_rect.size.x, tk_rect.size.y])
+	_check(hud.in_tank(tk_rect.get_center()), "坦克点选：车体中心可点")
+	_check(hud.in_tank(tk_rect.position + Vector2(3.0, 3.0)),
+		"坦克点选：车体左上角可点（旧圆这里点不着）")
+	_check(hud.in_tank(tk_rect.end - Vector2(3.0, 3.0)),
+		"坦克点选：车体右下角可点（旧圆这里点不着）")
+	_check(not hud.in_tank(tk_rect.get_center() + Vector2(0.0, -(tk_rect.size.y * 0.5 + 80.0))),
+		"坦克点选：离开车体 80px 就不接（放宽也有度）")
+	# 老 bug 的护栏：任何一个牌位都不能落进车体矩形（否则点牌 = 抬炮塔）
+	var tk_cam := g.get_viewport().get_camera_3d()
+	var tk_cards := g.get_node_or_null("CardsView")
+	var tk_hits := 0
+	var tk_near := 1e9
+	for k in 8:
+		var tk_xf: Transform3D = tk_cards.call("_slot_xf", Rules.PLAYER, k)
+		var tk_sp := tk_cam.unproject_position(tk_xf.origin)
+		if hud.in_tank(tk_sp):
+			tk_hits += 1
+		var tk_dx := maxf(maxf(tk_rect.position.x - tk_sp.x, tk_sp.x - tk_rect.end.x), 0.0)
+		var tk_dy := maxf(maxf(tk_rect.position.y - tk_sp.y, tk_sp.y - tk_rect.end.y), 0.0)
+		tk_near = minf(tk_near, Vector2(tk_dx, tk_dy).length())
+	_check(tk_hits == 0,
+		"坦克点选：8 个牌位一个都不在车体矩形里（守住「选不到第八格」）")
+	_check(tk_near > 40.0, "坦克点选：最近的牌位离车体还有 %.0f px（不是擦边）" % tk_near)
+
 	# ---------------- ④ 弹药盒：子弹竖立在槽位上
 	var stage: Dictionary = flow.battle.stage_info()
 	var n_fresh := int(stage.get("fresh", 0))
