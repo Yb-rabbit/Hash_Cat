@@ -399,6 +399,20 @@ signal step_finished(id: StringName)
 ## 故障持续多久（秒）—— 玩家察觉"它动了手脚"的唯一窗口。
 @export_range(0.2, 5.0, 0.05) var seen_hold := 1.6
 
+@export_group("对面擦了枪（纸巾）：那盏灯闪一下")
+## 擦枪改的是**下一枪**（+1 伤害），当场什么都不发生 —— 它没有「此刻」可演。
+## 所以借对面那盏追光闪一下，替它说一句「接下来这一枪会更疼」：
+##   · 不点灯排（那里是公开弹药信息的位置，擦枪不在灯排上）
+##   · 不给颜色（擦完是什么弹一点没变）
+##   · 1.5 ≈ 亮到一倍半：和开炮的 2.2 拉开距离（一个是枪响，一个是磨刀）
+@export_range(1.0, 3.0, 0.05) var tissue_flash := 1.5
+## 冲上去用多久（秒）。
+@export_range(0.0, 0.30, 0.01) var tissue_flash_in := 0.06
+## 落回来用多久（秒）。比开炮慢一档 —— 它不是「砰」，是「一下」。
+@export_range(0.05, 1.5, 0.01) var tissue_flash_out := 0.45
+## 这一拍再停多久（秒）：闪完留一点余味，玩家才记得住「它擦过枪了」。
+@export_range(0.0, 2.0, 0.01) var tissue_hold := 0.25
+
 
 @export_group("瞄准")
 ## 炮口指向哪台镜头：打玩家 → player 机位，打猫 → opponent 机位（id 就是 Director 里的镜头名）。
@@ -1185,14 +1199,22 @@ func present_turn(side: int) -> void:
 		_board.set_turn(side)
 
 
-## 换手那一拍：**"对手也有动作"的另一半就在这儿**。
+## 换手那一拍：**「对手也有动作」的另一半就在这儿**。
 ##
 ## 没有猫的模型、没有手臂、没有枪（glb 里只有一把空椅子和一台玩具坦克），
-## 所以"它动手了"只能靠四件事同时发生：
+## 所以「它动手了」只能靠三件事同时发生：
 ##   1. 视线：抬头 + 后仰（从桌面抬到对面）/ 轮到你时回座位 —— 全程连续，不切
 ##   2. 铃：那一侧的铃亮起并**摇一下**
-##   3. 车：炮塔**慢慢**转向那一侧（"它把这台车接过去了"）—— 这才是对手回合缺的动画
-##   4. 台词（house_game 里那句「我。」）
+##   3. 台词（house_game 里那句「我。」）
+##
+## ★ **这里不碰炮塔**（玩家原话：「不抢第一步，玩家看到的是猫在用道具时坦克
+##   不朝向任何一方即可」）。以前一换到猫就 aim_to(_seat_point(AI))：炮口慢慢
+##   扫向对面 —— 于是每次轮到猫，**第一个动的永远是车**，读起来像「车替猫先
+##   动手了」；而且那把炮指着的正是猫自己的座位，语义也说不通（真要打谁，
+##   present_fire 里会自己指过去）。
+##   现在只做一件事：**收回零位**（水平、朝模型正面）= 「没在瞄任何人」。
+##   上一枪结尾 present_fire 已经起过一次 rest()，所以这里多数时候是空调用
+##   （_resting 挡着：不另起缓动，也不多等）。
 func present_handoff(side: int) -> void:
 	step_started.emit(&"handoff")
 	if _board != null:
@@ -1203,15 +1225,9 @@ func present_handoff(side: int) -> void:
 	else:
 		await _look(0.0, handoff_lean_back, 0.0, handoff_look_up, handoff_t)
 		if _turret != null:
-			# 慢着转过去（时长按角度算，缓入缓出）—— "它把这台车接过来了"，
-			# 不是雷达炮扫过去。传 -1 = 让炮塔自己按角度定。
-			await _turret.aim_to(_seat_point(side))
+			await _turret.rest()         # 零位 = 不指任何人（见上面 ★）
 	step_finished.emit(&"handoff")
 
-
-## 某一侧「座位」的位置：用那一侧自己的机位当坐标，不自己编数字。
-func _seat_point(side: int) -> Vector3:
-	return _aim_point_for(side)
 
 ## 口香糖：低头看牌 → 上下嚼几下 → 抬头看计分板 → 数字涨上去（或者跳个「?」）。
 ##
@@ -1650,6 +1666,31 @@ func present_seen_private(side: int) -> void:
 	if _board != null:
 		_board.lamps_rest()
 	step_finished.emit(&"seen")
+
+## 对面擦了枪（纸巾）：对面那盏灯闪一下。
+##
+## 为什么需要这一拍：擦枪改的是**下一枪**（+1 伤害），当场什么都不变 ——
+## 以前 3D 里这条**零反馈**（`_ai_turn` 的 else 分支只 `_sync_hp(false)`），
+## 玩家只会觉得「它那一回合什么都没干，然后突然挨了两点」。
+##
+## 为什么借对面那盏追光，而不是灯排 / 计分板：
+##   · 灯排是**公开弹药信息**的位置，擦枪不在那上面 —— 点亮任何一颗都是撒谎；
+##   · 计分板在演血量和围困，这一枪还没打，那里没有东西可改；
+##   · 那盏灯本来就是「那一刻的主角」脸上的灯（开炮 / 命中都靠它说事），
+##     磨刀也属于那一刻 —— 同一个语言最省，但**分量要低**（1.5，开炮是 2.2）。
+##
+## 只给对面：玩家自己擦枪，那张牌底部已经亮过（`_hud.flash_item`），
+## 而且你知道自己在干什么 —— 需要被提醒的只有「对面擦了枪」。
+func present_tissue(side: int) -> void:
+	if side != Rules.AI:
+		return
+	step_started.emit(&"tissue")
+	print("[3d] 对面擦了枪（下一枪 +1 伤害）：对面那盏灯闪一下")
+	_cat_pulse(tissue_flash, tissue_flash_in, tissue_flash_out)
+	await _tick(tissue_hold)
+	if not anim:
+		cat_restore_now()        # 快跑 / 自检：_cat_pulse 关着 anim 会停在顶上，不许留欠账
+	step_finished.emit(&"tissue")
 
 
 ## 血量变化（规则层算好再传进来；这里不扣血、不判断生死）。

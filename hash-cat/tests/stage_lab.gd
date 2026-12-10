@@ -40,6 +40,8 @@ const STAGES: Array[StringName] = [
 	&"red_cross",    ## 18 大红叉：盒子开缝退出这一发（灯排亮真色 → 熄灭）
 	&"butter",       ## 19 黄油：糊在被跳过那一方的分数上，直到围困被消费才化掉
 	&"crane",        ## 20 结算抬升：镜头慢慢抬到全景（10 秒；anim 关着 = 立刻到位）
+	&"tissue",       ## 21 对面擦了枪：那盏灯闪一下（不点灯排、不给颜色）
+	&"hiss",         ## 22 点对面那排牌：连点只哈一次（片段不许被拽回第 0 帧）
 ]
 
 var fails := 0
@@ -217,6 +219,8 @@ func _run_stage(name: String) -> void:
 		"red_cross": await _stage_red_cross()
 		"butter": await _stage_butter()
 		"crane": await _stage_crane()
+		"tissue": await _stage_tissue()
+		"hiss": await _stage_hiss()
 		_: _check(false, "未知阶段：%s" % name)
 
 
@@ -660,11 +664,19 @@ func _stage_turn() -> void:
 	_check(int(_board.get("_turn")) == Rules.PLAYER, "turn：铃 / 数字亮在你这一侧")
 	_check(not _rig.moving(), "turn：交接完镜头停稳了")
 	var seat: Transform3D = _rig.global_transform
+	# 换手**不碰炮塔**（玩家原话：「不抢第一步，玩家看到的是猫在用道具时坦克不朝向任何一方即可」）。
+	var tz = _pres.get("_turret")
+	var yaw0 := 0.0
+	if tz != null:
+		yaw0 = float(tz.call("yaw"))
 	await _pres.present_handoff(Rules.AI)
 	await _wait_frames(2)
 	_check(int(_board.get("_turn")) == Rules.AI, "turn：换到猫那一侧，铃跟着换")
 	var dp: float = (_rig.global_transform.origin - seat.origin).length()
 	_check(dp > 0.02, "turn：换到对面确实动了镜头（位移 %.3f m）" % dp)
+	if tz != null:
+		_check(absf(float(tz.call("yaw")) - yaw0) < 0.02,
+			"turn：换手时炮塔一动没动（%.3f rad 保持零位 = 不指任何一方）" % yaw0)
 
 
 # ---------------------------------------------------------------- ⑧ 开炮
@@ -1108,3 +1120,108 @@ func _rounds_shown(ammo) -> int:
 		if mi != null and mi.visible:
 			n += 1
 	return n
+
+# ---------------------------------------------------------------- ㉑ 对面擦了枪
+
+## 纸巾是唯一「当场什么都不发生」的道具（它改的是**下一枪**）——
+## 以前 3D 里对猫这条**零反馈**，玩家只能看见「它那回合好像什么都没干」。
+## 现在借对面那盏追光闪一下，这条断言钉住三件事：
+##   ① 灯**真的闪了**（不闪 = 玩家永远不知道它擦了枪）
+##   ② 闪完回到基准（欠着 = 下一次开炮的 2.2 被这一下顶掉，就看不出是「砰」）
+##   ③ 灯排 / 镜头一动不动（擦枪不在公开弹药信息上，不该点亮任何一颗灯）
+func _stage_tissue() -> void:
+	_anim_on({"tissue_hold": 0.60, "tissue_flash": 1.5,
+		"tissue_flash_in": 0.02, "tissue_flash_out": 0.12})
+	_board.clear_lamps()
+	for i in 4:
+		_board.lamp_on(i, Rules.Suit.FRESH)
+	var base := float(_pres.call("cat_energy_now"))
+	var scale0 := _lamps_scale()
+	var states0 := str(_board.get("_lamp_state"))
+	var lit0 := int(_board.lit_count())
+	var xf0: Transform3D = _rig.global_transform
+
+	_pres.present_tissue(Rules.AI)
+	var flashed := await _wait_until(func() -> bool:
+		return float(_pres.call("cat_energy_now")) > base + 0.01, 240)
+	_check(flashed, "tissue：对面那盏灯确实闪了一下（基准 %.2f → 峰值 %.2f）"
+		% [base, float(_pres.call("cat_energy_now"))])
+	await _wait_until(func() -> bool:
+		return absf(float(_pres.call("cat_energy_now")) - base) < 0.01, 600)
+	_check(absf(float(_pres.call("cat_energy_now")) - base) < 0.01,
+		"tissue：闪完回到基准（不留提亮欠账）")
+	_check(_rig.global_transform.is_equal_approx(xf0), "tissue：镜头一动不动")
+	_check(_lamps_scale() == scale0 and str(_board.get("_lamp_state")) == states0
+		and int(_board.lit_count()) == lit0,
+		"tissue：灯排一颗都没被点（擦枪不是公开弹药信息）")
+	_anim_restore()
+
+
+# ---------------------------------------------------------------- ㉒ 点对面那排牌
+
+## 连点对面那排牌：**只哈一次**。
+##
+## 以前每一下点击都 `anim.play(HISS)` —— 那是把片段**拽回第 0 帧**，而 Hiss 全长 2.63 s，
+## 于是连点时它永远停在开头鼓起来那一下（看着像动画坏了，其实一次都没播完）；
+## 声音也跟着叠：`Sfx.MIN_GAP` 只有 0.04 s，2.66 s 的 receive_foe 能叠五六条 =「一直哈气」。
+##
+## 四条断言，缺一条这套防抖就漏：
+##   ① 第一下真开演（hiss() 返回 true）
+##   ② 第二下被吃掉（false），且片段位置没被按回 0
+##   ③ 只有真开演那一下放音效（连点不叠长尾）
+##   ④ 演出中（_busy）点它整条不吃 —— Hiss 会顶掉开炮 / 倒地那几支动画
+func _stage_hiss() -> void:
+	var cat = _game.get("_cat")
+	_check(cat != null, "hiss：猫在场上")
+	if cat == null:
+		return
+	var anim := cat.get("anim") as AnimationPlayer
+	_check(anim != null, "hiss：猫身上接了 AnimationPlayer")
+	if anim == null:
+		return
+	var saved_busy = _game.get("_busy")
+	var saved_dealing = _game.get("_dealing")
+	_game.set("_busy", false)
+	_game.set("_dealing", false)
+	# 前面的阶段可能把它打趴下了（Hiss 从站姿开始，躺着会被拽起来）
+	if bool(cat.call("is_down")):
+		var tw = cat.call("get_up")
+		if tw is Tween:
+			await (tw as Tween).finished
+	cat.call("play_idle")
+	await _wait_frames(2)
+
+	_check(bool(cat.call("hiss")), "hiss：点它的牌 → 真的开演")
+	await _wait_frames(4)
+	var mid := anim.current_animation_position
+	_check(mid > 0.001, "hiss：片段在往前走（%.3f s）" % mid)
+	_check(not bool(cat.call("hiss")), "hiss：连点被吃掉（正在哈 = 不重播）")
+	_check(anim.current_animation_position + 0.001 >= mid,
+		"hiss：连点没把片段拽回第 0 帧（%.3f → %.3f s）"
+		% [mid, anim.current_animation_position])
+
+	# 音效只跟着「真开演」走（house_game._on_cat_annoyed 里那一句 if）
+	cat.call("play_idle")
+	await _wait_frames(2)
+	if Sfx.has_sound(&"receive_foe"):
+		var n0 := Sfx.played_count()
+		await _game.call("_on_cat_annoyed", 0)
+		var n1 := Sfx.played_count()
+		_check(n1 == n0 + 1, "hiss：第一下放一声 receive_foe（+%d）" % (n1 - n0))
+		await _game.call("_on_cat_annoyed", 0)
+		_check(Sfx.played_count() == n1,
+			"hiss：连点不再叠第二条（2.66 s 的长尾叠起来就是一锅嗡）")
+	else:
+		_skip("hiss：没有 receive_foe 这个音效文件，音效那两条跳过")
+
+	# 演出中（_busy）：整条不吃 —— 哈气会把开炮 / 倒地 / 换弹那几支动画顶掉
+	cat.call("play_idle")
+	await _wait_frames(1)
+	_game.set("_busy", true)
+	await _game.call("_on_cat_annoyed", 0)
+	_check(str(anim.current_animation) != "Hiss",
+		"hiss：演出中（_busy）点它 → 不抢戏（片段仍是 %s）" % str(anim.current_animation))
+
+	_game.set("_busy", saved_busy)
+	_game.set("_dealing", saved_dealing)
+	cat.call("play_idle")

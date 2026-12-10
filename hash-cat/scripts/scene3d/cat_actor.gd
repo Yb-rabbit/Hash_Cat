@@ -11,6 +11,8 @@ extends Node3D
 ##   var cat := CAT.new()          # CAT = preload("res://scripts/scene3d/cat_actor.gd")
 ##   add_child(cat)                # _ready 自己找坐垫 → 落座 → 播 Idle
 ##   cat.hiss()                    # 播一遍哈气，播完自动回 Idle
+##                                 # 正在哈时再调 = 什么都不做（返回 false）——
+##                                 # 重播会把片段拽回第 0 帧，见 争议.md 三十
 ##   cat.play_idle()               # 强行回 Idle
 ##
 ## 模型：assets/cat/HashCat_VoxelCat_v1.glb
@@ -267,6 +269,11 @@ func _spawn() -> void:
 	for n in [IDLE, HISS]:
 		if not anim.has_animation(n):
 			push_warning("[cat] 片段缺失 %s（实际有：%s）" % [n, ", ".join(anim.get_animation_list())])
+
+	# 片段播完自己收账：`_hissing` 以前**只置不清**（播完了它还是 true），
+	# 于是谁也别想拿它查重 —— 而 hiss() 的闸就是 is_hissing()。见 争议.md 三十。
+	if not anim.animation_finished.is_connected(_on_anim_finished):
+		anim.animation_finished.connect(_on_anim_finished)
 
 	# glb 里各部件的位移/旋转/缩放全写在动画通道里（导出器丢了静态 TRS），
 	# 所以必须先套上 Idle 的第 0 帧，量到的才是真猫；否则量到的是散架状态。
@@ -1065,9 +1072,35 @@ func play_idle() -> void:
 	anim.play(IDLE)
 
 
-func hiss() -> void:
+## 现在正在哈气吗（Hiss 片段正在播）。`hiss()` 靠它查重 —— 见那里的注释。
+## 看的是播放器的真实状态，不是 `_hissing` 那个标记（标记要靠 _on_anim_finished 收账）。
+func is_hissing() -> bool:
+	return anim != null and anim.current_animation == HISS and anim.is_playing()
+
+
+## 片段播完 → `_hissing` 落回 false（挂线在 _setup 里，见那一处的注释）。
+func _on_anim_finished(name: StringName) -> void:
+	if name == HISS:
+		_hissing = false
+
+
+## 哈一口气。**返回 false = 这一下没演**（已经在哈 / 正躺着 / 没这个片段）——
+## 调用方据此决定配不配音（house_game._on_cat_annoyed）。
+##
+## ⚠️ 不许无条件重播：`anim.play(HISS)` 会把片段**拽回第 0 帧**，而 Hiss 全长 2.63 s。
+##   玩家连点对面那排牌时，以前每一句 play() 都把它按回开头 —— 现象是「一直在哈气，
+##   但那只猫永远停在开头鼓起来那一下」：看着像动画坏了，其实一次都没播完过。
+##   同一次连点还会把 2.66 s 的 receive_foe 叠五六条（Sfx.MIN_GAP 只有 0.04 s）。
+##   两条都靠这里的 false 收口，见 争议.md 三十。
+func hiss() -> bool:
 	if anim == null or not anim.has_animation(HISS):
-		return
+		return false
+	# 躺在地上时 Hiss 会把它从躺姿里**直接拽起来**（视觉跳变）。
+	# 复活走 stand_up(true)：先爬起来、站稳、再哈 —— 两条路不能混。
+	if _down:
+		return false
+	if not _loop_hiss and is_hissing():
+		return false
 	_hissing = true
 	reset_look()          # 正在探身时被点牌：先回静止，不留半截姿势
 	var a := anim.get_animation(HISS)
@@ -1076,6 +1109,7 @@ func hiss() -> void:
 	anim.play(HISS)
 	if not _loop_hiss:
 		anim.queue(IDLE)          # 哈完自己回 Idle
+	return true
 
 
 ## 调试用：idle ↔ hiss 无限循环切换，方便对着看两段动画。

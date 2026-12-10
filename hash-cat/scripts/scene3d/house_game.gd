@@ -1251,6 +1251,8 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	#   大红叉 → 弹掉这一发：**公开动作**（盒子退出 + 灯排亮真色再灭，present_red_cross）
 	#   黄油   → 糊在**对方**的分数上，一直留到它那一回合真被跳过（present_butter）
 	#   纸巾   → 只加下一枪的伤害，没有"此刻"可演 —— 唯一走纯兜底的那张
+	#            **对面**擦枪有演出（present_tissue 借那盏灯闪一下）；
+	#            你这边有底部的 flash_item，已经够了
 	if id == Rules.GUM and _pres != null:
 		_busy = true                     # 演出这两三秒不许再点牌
 		await _pres.present_gum(Rules.PLAYER, func() -> void: _sync_hp(true),
@@ -1338,9 +1340,19 @@ func _on_card_clicked(slot: int, id: String) -> void:
 
 ## 点了猫那一排的牌：它该生气了 —— 真会哈气（猫自己的 Hiss 片段，播完自己回 Idle）。
 ## 声音另外挂：receive_foe 2.658s ≈ Hiss 2.63s，两条一起收尾。
+##
+## **查重分两层**（见 争议.md 三十）：
+##   · 演员层 `cat_actor.hiss()`：正在哈 → 返回 false，**不重播**。重播 = `anim.play()`
+##     把片段拽回第 0 帧，连点时就永远停在开头那一下（看着像动画坏了）。
+##   · 这一层：① 正在演（_busy / 发牌）时整条吃掉 —— Hiss 会把开炮 / 倒地 / 换弹那几支
+##     动画顶掉；② **只在真开演（hiss() 返回 true）时才放声音**，否则连点会把
+##     同一句 2.66 秒的音效叠五六条（`Sfx.MIN_GAP` 只有 0.04 s，挡不住它）。
 func _on_cat_annoyed(_slot: int) -> void:
-	if _cat != null:
-		_cat.call("hiss")
+	if _cat == null:
+		return
+	if _busy or _dealing:
+		return
+	if bool(_cat.call("hiss")):
 		Sfx.play(&"receive_foe", 0.0, 1.0)
 
 
@@ -1468,6 +1480,12 @@ func _ai_turn() -> void:
 						# （亮度乱跳，不给颜色、不给位置、不碰尺寸）。
 						# 零音频场景里，这是玩家唯一能察觉"它看了牌"的通道。
 						await _pres.present_seen_private(Rules.AI)
+						if gen != _gen:
+							return
+					elif item_id == Rules.TISSUE and _pres != null:
+						# 它擦了枪（下一枪 +1 伤害）：当场什么都没变 —— 借对面那盏灯闪一下，
+						# 提醒「接下来这一枪更疼」。玩家自己擦枪不走这条（那张牌底部已经亮过）。
+						await _pres.present_tissue(Rules.AI)
 						if gen != _gen:
 							return
 					_sync_hp(false)
