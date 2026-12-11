@@ -67,7 +67,27 @@ signal slot_hovered(slot: int)
 ## 卡相对标记方块的缩放：1 = 和标记块一样大。
 @export_range(0.2, 3.0, 0.01) var card_scale := 1.0
 ## 抬离桌面多少米（防和桌布打架）。
+##
+## ⚠️ 它同时是**悬停发光框**的高度（_slot_xf），所以不许改成负数：
+##   框沉进桌面就看不见了。要让道具贴地请用 sink。
 @export_range(0.0, 0.02, 0.001) var lift := 0.002
+
+## 落位时让道具**沉进桌面**多少米。0 = 和原来一样悬在 lift 高度上。
+##
+## 为什么需要它：lift 是从「标记方块原点 = 桌面」量起的
+## （HouseSlots 全部 16 格 + PILE_CENTER 都是 y 0.7510），而 7 个 glb 的原点
+## 又都严格落在底面（实测 AABB min.y = 0），所以道具底面正好悬在桌面上方 2 mm。
+## 这点缝本来该由 SSAO 的接触暗部吃掉 —— 但 Compatibility 渲染器**不支持 SSAO**
+## （HOUSE3D.tscn 里的 ssao_enabled = true 是死设置），桌面和道具之间于是只剩
+## 方向阴影，2 mm 就成了一条亮带：看着像悬浮，光在底部「缺了个口」。
+## 沉进几何体比补 SSAO 便宜：相交的边界本身就是那条「接触线」。
+##
+## 1.5 mm 的依据：薄件（火腿肠高 0.019、大红叉圆盘 0.0062）不会缺边，
+## 厚件（纸巾 0.128）只切掉 1%，任何机位都看不出来。往深调别超过 0.004。
+##
+## ⚠️ 只给**牌**用（_card_xf / fan_transforms）。_slot_xf() 一行都不许加，
+##    原因见上面 lift 的注释。
+@export_range(0.0, 0.012, 0.0005) var sink := 0.0035
 
 @export_group("中间散牌（你自己的手牌）")
 ## 相邻两张的间距 = 卡宽 × 这个倍数。1.6 = 紧凑一手牌；嫌散调小、嫌挤调大。
@@ -297,7 +317,7 @@ func _card_xf(side: int, i: int, id: String) -> Transform3D:
 	var pts: Array = HouseSlots.NEAR if side == SIDE_PLAYER else HouseSlots.FAR
 	if i < 0 or i >= pts.size():
 		return Transform3D.IDENTITY
-	var p: Vector3 = pts[i] + Vector3(0.0, lift, 0.0)
+	var p: Vector3 = pts[i] + Vector3(0.0, lift - sink, 0.0)
 	var yaw: float = HouseSlots.CARD_YAW_DEG
 	yaw += HouseSlotYaw.yaw_for(id, i, side == SIDE_AI)
 	return Transform3D(Basis(Vector3.UP, deg_to_rad(yaw)), p)
@@ -358,7 +378,7 @@ func fan_transforms(n: int, widest := -1.0) -> Array[Transform3D]:
 		var z := center.z + _sample(zs, t) * pile_wobble
 		out.append(Transform3D(
 			Basis(Vector3.UP, deg_to_rad(yaw)),
-			Vector3(x, center.y + lift, z)))
+			Vector3(x, center.y + lift - sink, z)))
 	return out
 
 

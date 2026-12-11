@@ -109,18 +109,19 @@ body_text = "一、免责声明
 [node name="Lights" type="Node3D" parent="." unique_id=1845236608]
 
 [node name="MainSpot" type="SpotLight3D" parent="Lights" unique_id=1205973437]
-transform = Transform3D(0.5239859, -0.851208, -0.029724836, 3.0510106e-09, -0.034899496, 0.9993908, -0.8517268, -0.5236668, -0.018286843, 0, 2.355, 0)
+transform = Transform3D(-0.66262007, 0.7484994, 0.026138172, -3.0510103e-09, -0.03489949, 0.9993908, 0.7489556, 0.6622164, 0.023125108, 0, 2.355, 0)
 light_color = Color(0.88489354, 0.8697675, 0.85333276, 1)
 light_energy = 0.387
+light_specular = 0.4
 shadow_enabled = true
 shadow_bias = 0.04
 shadow_normal_bias = 0.5
 shadow_opacity = 0.8
 shadow_blur = 0.0
 spot_range = 12.0
-spot_attenuation = 0.3
+spot_attenuation = 0.5
 spot_angle = 48.6
-spot_angle_attenuation = 1.2745587
+spot_angle_attenuation = 1.0352639
 
 [node name="FillSpot" type="SpotLight3D" parent="Lights" unique_id=1774070998]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 2.5, 1.4)
@@ -133,11 +134,12 @@ spot_angle_attenuation = 0.5
 [node name="CatSpot" type="SpotLight3D" parent="Lights" unique_id=1610733440]
 transform = Transform3D(1, 0, 0, 0, 0.434, 0.9009, 0, -0.9009, 0.434, 0, 2.1, -0.62)
 light_color = Color(1, 0.9402, 0.8697, 1)
-light_energy = 0.5
+light_energy = 0.4
 light_indirect_energy = 0.0
-spot_range = 1.6
+spot_range = 1.7
 spot_attenuation = 0.8
 spot_angle = 36.01
+spot_angle_attenuation = 0.5
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=203441455]
 environment = SubResource("Environment_81fc6")
@@ -227,7 +229,6 @@ bell_ai = NodePath("../Room/CM_Root/CM_Bell_R")
 hp_label_player = NodePath("HpPlayer")
 hp_label_ai = NodePath("HpAi")
 energy_lit = 1.0
-private_boost = 1.02
 energy_dim = 0.8
 energy_bell_on = 0.9
 lamp_scale = 1.3
@@ -268,11 +269,11 @@ omni_range = 0.45
 [node name="Presenter" type="Node" parent="." unique_id=157495070]
 script = ExtResource("6_ph")
 room_energy_default = 1.2
-room_energy_night = 0.3
+room_energy_night = 0.2
 ambient_default = 0.55
-ambient_night = 0.4
-cat_energy_default = 0.8
-cat_energy_night = 0.4
+ambient_night = 0.2
+cat_energy_default = 0.4
+cat_energy_night = 0.2
 pile_hold = 3.4
 yellow_hold = 1.6
 empty_table_hold = 0.9

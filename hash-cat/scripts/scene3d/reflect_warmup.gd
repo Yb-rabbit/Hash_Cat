@@ -15,6 +15,30 @@ extends ReflectionProbe
 ## 桌面 116 → 44、墙裙 124 → 61、上墙 103 → 55（看起来像灯全灭了），
 ## 而且和拍得准不准无关（黑图 / 正常图都是这个数）。
 
+## ⚠️ 同类的「渲染器不支持」清单 —— 2026-12 排查「道具在桌上漂浮」时确认的，
+##    别再回 HOUSE3D.tscn 里调这几行，调了不会有任何反应：
+##
+##    · SSR   ：Compatibility 没有。引擎启动直接报
+##              "Screen-space reflections (SSR) are only available when using
+##               the Forward+ renderer."
+##    · SSAO  ：Compatibility 也没有。ssao_enabled / ssao_radius / ssao_intensity
+##              三项被**静默忽略**（连警告都没有，所以特别容易误导人）。
+##
+##    后果：桌面和道具之间**没有任何接触暗部**，只剩聚光灯投的方向阴影。凡是靠
+##    阴影「贴地」的东西都会显得浮着 —— 道具原本悬在桌面上方 2 mm
+##    （house_cards.gd 的 lift），那条亮缝就是这么来的，看着像悬浮。
+##    补偿办法也写在 house_cards.gd：sink（沉进桌面 1.5 mm，让几何体的相交边界
+##    代替 SSAO 那一圈暗部）。
+##
+##    真要开这两项得把 project.godot 的 rendering_method 改成 forward_plus，
+##    但全场亮度会整体变一档（glow 散光 + SSAO 压暗 + SSR 都活过来），
+##    灯排 energy_lit / 弹药盒 emission / tonemap_exposure 全部要重新调。
+##    **别为了一个缝去动它。**
+##
+##    HOUSE3D.tscn 里这几行旁边也有同样的说明，但 Godot 编辑器一保存 .tscn
+##    就会把手写注释整个丢掉（ResourceSaver 按内存重序列化，不保留原文）——
+##    所以真正的「永久版」在这里，别只依赖那份。
+
 ## 连拍多少帧。12 帧 ≈ 0.2 s（60 fps），肉眼看不见；
 ## 抓图工具默认等 0.35 s 才截，来得及。
 @export var warmup_frames: int = 12
