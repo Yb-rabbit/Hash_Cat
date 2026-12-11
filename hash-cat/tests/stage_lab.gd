@@ -75,6 +75,14 @@ var _only: Array = []      ## 空 = 全部；否则装 "名字" 或 "序号"
 ## --shot=路径：在「揭晓回调」那一刻（灯正亮着）顺手抓一张图。
 ## 只有实机（有窗口）有用 —— headless 抓不到画面，会直接跳过。
 var _shot := ""
+## --shot2=路径：**第二次**揭晓回调再抓一张。
+##
+## 为什么需要它：`--shot` 只抓第一张（抓完就清空），而火腿肠的 `_stage_sausage`
+## 第一段是 knew<0 → 灯是中性的白（设计如此：翻转是双射，给颜色 = 白送一次手套），
+## 第二段才是 knew>=0 → 翻成新色（红）。只用 `--shot` 永远拍到的是那张白灯，
+## 看着像「过期色改了但火腿肠没跟着改」—— 其实红色在第二段。
+## 两个一起给：`--shot=a.png --shot2=b.png` → 第一段 a、第二段 b。
+var _shot2 := ""
 
 var _root: Node = null
 var _game = null
@@ -122,6 +130,8 @@ func _parse() -> bool:
 		elif s.begins_with("--stage="):
 			for part in s.substr(8).split(",", false):
 				_only.append(str(part).strip_edges())
+		elif s.begins_with("--shot2="):
+			_shot2 = s.substr(8)
 		elif s.begins_with("--shot="):
 			_shot = s.substr(7)
 		elif not s.begins_with("--"):
@@ -378,6 +388,8 @@ func _probe_into(into: Dictionary) -> void:
 	print("[LAB] 采样 energies=%s priv=%s" % [str(_all_energies()), str(into["priv"])])
 	if _shot != "":
 		_grab.call_deferred()
+	elif _shot2 != "":
+		_grab2.call_deferred()
 
 
 ## 抓一张「灯正亮着」的图（--shot=）。异步跑，靠后面那几拍 await 把帧推下去。
@@ -386,6 +398,20 @@ func _grab() -> void:
 		return
 	var path := _shot
 	_shot = ""
+	await _save_shot(path)
+
+
+## 第二次揭晓回调抓图（火腿肠第二段：翻成新色那一刻）。
+func _grab2() -> void:
+	if _shot2 == "":
+		return
+	var path := _shot2
+	_shot2 = ""
+	await _save_shot(path)
+
+
+## 真正落盘那一步。headless 抓不到画面 → 直接跳过（不留半张坏图）。
+func _save_shot(path: String) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	for i in 3:
@@ -397,7 +423,6 @@ func _grab() -> void:
 		return
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	print("[shot] %s → %s" % [path, "ok" if img.save_png(path) == OK else "fail"])
-
 
 ## 第 i 颗灯现在的自发光颜色（私知到底给没给颜色，只能看这个）。
 func _lamp_color(i: int) -> Color:
