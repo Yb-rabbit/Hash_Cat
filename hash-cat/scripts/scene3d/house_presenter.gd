@@ -354,7 +354,7 @@ signal step_finished(id: StringName)
 ## 唯一的手段是**亮度**（和颜色）：不放大、不抖动。
 ## 玩家反馈过「灯被搞得一直动、看不懂」—— 尺寸变化读不出信息，
 ## 只会让人觉得灯在报错。
-@export_range(1.0, 4.0, 0.05) var private_gain := 1.9
+@export_range(1.0, 4.0, 0.05) var private_gain := 1.35
 
 
 @export_group("耳机：道具贴镜")
@@ -479,6 +479,31 @@ signal step_finished(id: StringName)
 ## `present_reload()` 那条路（切 CamAmmo）开盖之后停多久。-1 = 沿用 lid_hold（4.0）。
 @export_range(-1.0, 12.0, 0.1) var ammo_hold := -1.0
 
+@export_group("弹药盒 · 盒身材质（Compatibility 下金属会黑）")
+## 盒身是 glb 里的 MAT_CanAlu：**metallicFactor 字段缺失 = glTF 规范默认 1.0**、无贴图。
+## 金属的漫反射≈0，能量全在镜面反射上 —— Compatibility 关掉 SSR 后拿不到反射就是一块黑
+##（reflect_warmup.gd 记过：黑 cubemap 时弹药盒反射只有 13.1/255），ACES 再把暗部一压
+## 就更看不见。所以降成「半金属漆面」，让光走 albedo 漫反射：**不依赖探针**。
+## 这些值在 `_ready` 里转发给 HouseAmmo —— 那个节点是**运行时 new 出来的**，编辑器里
+## 点不到它，所以面板只能挂在这里（和上面 `ammo_hold` 一个道理）。
+@export var ammo_restyle := true
+## 盒身（盒壁 / 盖 / 底盘）：军灰绿。
+@export var ammo_body_color := Color(0.29, 0.32, 0.27)
+## 盒身金属度。**不是** 0.4 —— 那是「有反射源」的量级；0.15 = 85% 走漫反射。
+@export_range(0.0, 1.0, 0.01) var ammo_body_metallic := 0.05
+@export_range(0.0, 1.0, 0.01) var ammo_body_roughness := 0.45
+## 内衬：模型里是近黑 (0.006)，开盖时一片黑洞，提一点看得到底。
+@export var ammo_inset_color := Color(0.055, 0.06, 0.05)
+@export_range(0.0, 1.0, 0.01) var ammo_inset_roughness := 0.75
+## 卡扣 / 铰链：五金件，留一点金属感（它们不和「大面」抢观感）。
+@export var ammo_hardware_color := Color(0.42, 0.44, 0.46)
+@export_range(0.0, 1.0, 0.01) var ammo_hardware_metallic := 0.55
+@export_range(0.0, 1.0, 0.01) var ammo_hardware_roughness := 0.35
+## 自发光补偿：Compatibility 下 SSR / GI / 探针都指望不上，金属面会塌成死黑。
+## 一点点 emission 把「环境反射本该给的能量」补回来，压在 glow 阈值（1.3）以下不冒光。
+@export_range(0.0, 1.0, 0.01) var ammo_body_emission := 0.15
+@export_range(0.0, 1.0, 0.01) var ammo_hardware_emission := 0.10
+
 @export_group("大红叉（盒子开缝 → 退出这一发 → 灯排熄灭）")
 ## 灯排那一颗先亮出**真色**、停多久，再熄灭（秒）。
 ## 亮是「这一发是什么」（公开：规则层 use_item 直接返回 suit，日志照写），
@@ -562,6 +587,19 @@ func _ready() -> void:
 	_ammo = AmmoScript.new()
 	_ammo.name = "Ammo"
 	_ammo.anim = anim        # 关掉演出时盖子也要瞬开瞬合（headless 自检用）
+	# 盒身观感：Ammo 是运行时建的、编辑器里点不到，面板在上面那组，这里转发进去
+	#（必须在 add_child 之前赋值 —— _ready 里 _resolve 会立刻重刷材质）
+	_ammo.restyle = ammo_restyle
+	_ammo.body_color = ammo_body_color
+	_ammo.body_metallic = ammo_body_metallic
+	_ammo.body_roughness = ammo_body_roughness
+	_ammo.inset_color = ammo_inset_color
+	_ammo.inset_roughness = ammo_inset_roughness
+	_ammo.hardware_color = ammo_hardware_color
+	_ammo.hardware_metallic = ammo_hardware_metallic
+	_ammo.hardware_roughness = ammo_hardware_roughness
+	_ammo.body_emission = ammo_body_emission
+	_ammo.hardware_emission = ammo_hardware_emission
 	add_child(_ammo)
 
 ## 演出过程中按任意键 / 点一下 = 跳过当前这一停。

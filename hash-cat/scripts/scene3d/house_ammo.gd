@@ -26,7 +26,8 @@ extends Node3D
 ## 盒子里看到的是**配比**（几蓝几红），不是顺序（谁在第几发）—— 颜色是打乱的，不泄题。
 ##
 ## 规矩：不搬桌子上的东西、不改 glb、不加子节点；只动已有零件的 transform / visible /
-## material_override。找不到零件就整体降级成「什么都不做」（打印一行原因，绝不崩）。
+## material_override / surface override 材质。找不到零件就整体降级成「什么都不做」
+##（打印一行原因，绝不崩）。
 
 ## 盒子根（其余零件都按名字在它下面找）。
 @export var box_path: NodePath = ^"../Room/AMMO_BOX_Root"
@@ -88,6 +89,35 @@ extends Node3D
 ## 过期（实弹）—— 同上。
 @export var expired_color := Color(1.0, 0.36, 0.3)
 
+## 盒身材质 —— **真正的面板在 Presenter 的「弹药盒 · 盒身材质」组**：
+## 这个节点是运行时 `AmmoScript.new()` 建出来的，编辑器里点不到，所以参数挂在
+## Presenter 上、`_ready` 里转发进来。下面这些只是「没被转发时的兜底值」。
+##
+## glb 里盒身是 MAT_CanAlu：**metallicFactor 字段缺失 = glTF 规范默认 1.0**、无贴图。
+## 金属的漫反射≈0，能量全在镜面反射上 —— Compatibility 关掉 SSR 后拿不到反射就是
+## 一块黑（reflect_warmup.gd 记过：黑 cubemap 时弹药盒反射只有 13.1/255），ACES 再把
+## 暗部一压就更看不见。所以这里降成「半金属漆面」，让光走 albedo 漫反射：
+## **不依赖探针**，任何 tonemap 下都站得住。
+var restyle := true
+## 盒身（盒壁 / 盖 / 底盘）：军灰绿。
+var body_color := Color(0.29, 0.32, 0.27)
+## 盒身金属度。**不是** 0.4 —— 那是「有反射源」的量级；0.15 = 85% 走漫反射。
+var body_metallic := 0.05
+var body_roughness := 0.45
+## 自发光补偿：Compatibility 拿不到 SSR / GI / 探针反射，纯 metallic 的面会塌成死黑。
+## 给一点点 emission，把「环境反射本该给的那部分能量」补回来 —— 不依赖任何后处理，
+## 数值压在 glow 阈值（1.3）以下，不会冒光。0 = 关。
+var body_emission := 0.06
+## 内衬：模型里是近黑 (0.006)，开盖时一片黑洞，提一点看得到底。
+var inset_color := Color(0.055, 0.06, 0.05)
+var inset_roughness := 0.75
+## 卡扣 / 铰链：五金件，留一点金属感（它们不和「大面」抢观感）。
+var hardware_color := Color(0.42, 0.44, 0.46)
+var hardware_metallic := 0.55
+var hardware_roughness := 0.35
+## 五金件的自发光补偿（比盒身略强：面积小，要靠它说「这是金属」）。
+var hardware_emission := 0.10
+
 var _rounds: Array[MeshInstance3D] = []
 var _slots: Array[Node3D] = []
 ## 每发子弹**在 glb 里的原始 transform**（节点带 x 偏移，网格自带 y/z 偏移）。
@@ -105,6 +135,8 @@ var _loaded := 0
 ## 已经被大红叉弹掉几发。`_rounds` 是按 `_arrange` 的填充次序摆的
 ## （第 0 发在最靠镜头、最靠中间的槽位），所以「下一个要弹的」就是 `_rounds[_popped]`。
 var _popped := 0
+## 盒身重刷过没有（`_resolve` 会重试，别每次都 duplicate 一遍材质）。
+var _styled := false
 
 
 func _ready() -> void:
@@ -166,6 +198,7 @@ func _resolve() -> void:
 	if _rounds.is_empty():
 		return
 	_lid = box.get_node_or_null(lid_name) as Node3D
+	_restyle_box(box)
 	# 两种材质直接从模型上取（用户调好的亮度和质感，比我新建的贴场景）。
 	# 1 号是实弹（红）、5 号是空包（蓝）—— 这是 Blender 里的分配，dump 出来的，别猜。
 	_live_mat = _mat_of(_rounds[0])
@@ -199,6 +232,77 @@ func _flat(c: Color) -> StandardMaterial3D:
 	m.roughness = 0.42
 	m.metallic = 0.05
 	return m
+
+
+## 盒身重刷：把 glb 里那身「纯金属」降成能看见的漆面。
+##
+## **只碰盒身零件**（盒壁 / 盖 / 底盘 / 卡扣 / 铰链 / 内衬）：`AMMO_ROUND_*` 一个像素
+## 都不动 —— 子弹那两个材质 MAT_Shell_Live（红）/ MAT_Shell_Blank（蓝）是**玩法信息**
+##（盒子里几蓝几红 = 配比，见 `_live_mat` / `_blank_mat`，stage_lab 就在数这个），
+## 而且它们本来 metallic = 0、根本不黑，刷成金属黄铜等于把「这一发是新鲜还是过期」
+## 抹掉，纯属自伤。
+##
+## 用 surface 级 override 而不是节点级：子弹的节点级 `material_override` 是
+## `_arrange` / `eject_round` 的地盘（红 / 蓝），盒子零件用 surface 级互不干扰；
+## 万一场景里已经有人给某个零件挂了节点级 override（它压过 surface 级），那就改它。
+func _restyle_box(box: Node3D) -> void:
+	if not restyle or _styled:
+		return
+	_styled = true
+	var n := 0
+	for child in box.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var nm := String(mi.name).to_lower()
+		if "round" in nm:
+			continue
+		var already := mi.material_override
+		if already is StandardMaterial3D:
+			var d := (already as StandardMaterial3D).duplicate() as StandardMaterial3D
+			_tune_box_mat(d, nm)
+			mi.material_override = d
+			n += 1
+			continue
+		for i in mi.mesh.get_surface_count():
+			var src := mi.get_active_material(i)
+			if not (src is StandardMaterial3D):
+				continue
+			var m := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
+			_tune_box_mat(m, nm)
+			mi.set_surface_override_material(i, m)
+			n += 1
+	print("[ammo] 盒身重刷 %d 个面（metallic %.2f / roughness %.2f）" % [n, body_metallic, body_roughness])
+
+
+## 按零件类别调一份材质。**有贴图就保留贴图**，只改金属度 / 粗糙度。
+func _tune_box_mat(m: StandardMaterial3D, nm: String) -> void:
+	if "inset" in nm:
+		if m.albedo_texture == null:
+			m.albedo_color = inset_color
+		m.metallic = 0.0
+		m.roughness = inset_roughness
+	elif "clasp" in nm or "hinge" in nm:
+		if m.albedo_texture == null:
+			m.albedo_color = hardware_color
+		m.metallic = hardware_metallic
+		m.roughness = hardware_roughness
+		_compensate(m, hardware_color, hardware_emission)
+	else:
+		if m.albedo_texture == null:
+			m.albedo_color = body_color
+		m.metallic = body_metallic
+		m.roughness = body_roughness
+		_compensate(m, body_color, body_emission)
+
+
+## 自发光补偿：见 body_emission 的注释。energy <= 0 时整段不生效（= 关掉）。
+func _compensate(m: StandardMaterial3D, c: Color, energy: float) -> void:
+	if energy <= 0.0:
+		return
+	m.emission_enabled = true
+	m.emission = c
+	m.emission_energy_multiplier = energy
 
 
 ## 静息：子弹全隐藏 + 姿态复位 + 材质还原，盖子合上。
