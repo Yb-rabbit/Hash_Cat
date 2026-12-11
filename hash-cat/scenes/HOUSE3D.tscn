@@ -21,9 +21,9 @@
 background_mode = 1
 background_color = Color(0.180392, 0.180392, 0.2, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.54902, 0.529412, 0.47451, 1)
-ambient_light_energy = 0.45
-tonemap_mode = 4
+ambient_light_color = Color(0.3419571, 0.32700536, 0.28521058, 1)
+ambient_light_energy = 0.8
+tonemap_mode = 3
 tonemap_exposure = 0.68
 ssr_enabled = true
 ssr_max_steps = 48
@@ -86,6 +86,7 @@ camera_path = NodePath("../Cameras/CamFire")
 
 [node name="Contract" type="Node3D" parent="Props" unique_id=1004821321]
 script = ExtResource("14_contract")
+paper_color = Color(0.8851216, 0.8427162, 0.71636516, 1)
 title_text = "RED HASH NOTICE"
 body_text = "一、免责声明
 你已被困于底层校验协议。你不是实体，想不被彻底抹除？证明你的值，足够硬。
@@ -97,33 +98,35 @@ body_text = "一、免责声明
 [node name="Lights" type="Node3D" parent="." unique_id=1845236608]
 
 [node name="MainSpot" type="SpotLight3D" parent="Lights" unique_id=1205973437]
-transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 2.355, 0)
+transform = Transform3D(-0.99619466, 0.087102726, 0.003041691, -3.0510106e-09, -0.03489949, 0.9993908, 0.08715582, 0.9955878, 0.03476669, 0, 2.355, 0)
 light_color = Color(0.88489354, 0.8697675, 0.85333276, 1)
-light_energy = 0.4
-light_indirect_energy = 5.122
+light_energy = 0.387
 shadow_enabled = true
-shadow_bias = 0.05
-shadow_opacity = 0.85
-shadow_blur = 3.0
-spot_range = 15.0
-spot_angle = 48.31
+shadow_bias = 0.04
+shadow_normal_bias = 0.5
+shadow_opacity = 0.8
+shadow_blur = 0.0
+spot_range = 12.0
+spot_attenuation = 0.2
+spot_angle = 48.0
+spot_angle_attenuation = 1.2745587
 
 [node name="FillSpot" type="SpotLight3D" parent="Lights" unique_id=1774070998]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 2.5, 1.4)
 light_color = Color(0.36471134, 0.36471146, 0.3647113, 1)
-light_energy = 2.0
-spot_range = 4.0
-spot_angle = 51.07
+light_energy = 0.6
+spot_range = 3.0
+spot_angle = 50.0
 spot_angle_attenuation = 0.5
 
 [node name="CatSpot" type="SpotLight3D" parent="Lights" unique_id=1610733440]
 transform = Transform3D(1, 0, 0, 0, 0.434, 0.9009, 0, -0.9009, 0.434, 0, 2.1, -0.62)
 light_color = Color(1, 0.9402, 0.8697, 1)
-light_energy = 1.1
+light_energy = 0.5
 light_indirect_energy = 0.0
-spot_range = 1.9
+spot_range = 1.6
 spot_attenuation = 0.8
-spot_angle = 39.0
+spot_angle = 36.01
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=203441455]
 environment = SubResource("Environment_81fc6")
@@ -212,6 +215,9 @@ bell_player = NodePath("../Room/CM_Root/CM_Bell_L")
 bell_ai = NodePath("../Room/CM_Root/CM_Bell_R")
 hp_label_player = NodePath("HpPlayer")
 hp_label_ai = NodePath("HpAi")
+energy_lit = 1.0
+energy_dim = 0.8
+energy_bell_on = 0.9
 lamp_scale = 1.3
 
 [node name="HpPlayer" type="Label3D" parent="Scoreboard" unique_id=921567664]
@@ -250,10 +256,11 @@ omni_range = 0.45
 [node name="Presenter" type="Node" parent="." unique_id=157495070]
 script = ExtResource("6_ph")
 room_energy_default = 1.2
-room_energy_night = 0.7
+room_energy_night = 0.3
+ambient_default = 0.55
+ambient_night = 0.4
 cat_energy_default = 0.8
 cat_energy_night = 0.4
-intro_dim = 0.75
 pile_hold = 3.4
 yellow_hold = 1.6
 empty_table_hold = 0.9
