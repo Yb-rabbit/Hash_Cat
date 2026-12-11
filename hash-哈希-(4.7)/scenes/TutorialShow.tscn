@@ -1,0 +1,215 @@
+[gd_scene format=3 uid="uid://ckfkf6bo5n5g4"]
+
+[ext_resource type="Script" uid="uid://b62d7wcrvubtc" path="res://scripts/ui/tutorial_show.gd" id="1_script"]
+[ext_resource type="Theme" uid="uid://8ivikct3ddu7" path="res://theme/tutorial.tres" id="2_theme"]
+[ext_resource type="PackedScene" uid="uid://m0gjit1t7cvm" path="res://scenes/HOUSE3D.tscn" id="3_game"]
+
+[node name="TutorialShow" type="Control" unique_id=164551230]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+script = ExtResource("1_script")
+type_speed = 14.0
+line_hold = 2.7
+game_scene = ExtResource("3_game")
+
+[node name="Background" type="ColorRect" parent="." unique_id=1743534066]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.0470588, 0.0392157, 0.027451, 1)
+
+[node name="Center" type="MarginContainer" parent="." unique_id=2033383344]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 48
+theme_override_constants/margin_top = 40
+theme_override_constants/margin_right = 48
+theme_override_constants/margin_bottom = 40
+
+[node name="Machine" type="PanelContainer" parent="Center" unique_id=624719210]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"Machine"
+
+[node name="Body" type="VBoxContainer" parent="Center/Machine" unique_id=296751973]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="TopBar" type="HBoxContainer" parent="Center/Machine/Body" unique_id=24280476]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Plate" type="Label" parent="Center/Machine/Body/TopBar" unique_id=989275937]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Plate"
+text = "猫用轮盘仪 · 双席型 MK-0"
+
+[node name="Serial" type="Label" parent="Center/Machine/Body/TopBar" unique_id=146903476]
+layout_mode = 2
+theme_type_variation = &"Amber"
+text = "#—"
+
+[node name="Screen" type="PanelContainer" parent="Center/Machine/Body" unique_id=1209281348]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 2
+theme_type_variation = &"Screen"
+
+[node name="ScreenBox" type="VBoxContainer" parent="Center/Machine/Body/Screen" unique_id=799858564]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="Seats" type="HBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox" unique_id=345292528]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="PSeat" type="PanelContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats" unique_id=1817994852]
+custom_minimum_size = Vector2(190, 84)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"Seat"
+
+[node name="PBox" type="VBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats/PSeat" unique_id=1647899905]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="PWho" type="Label" parent="Center/Machine/Body/Screen/ScreenBox/Seats/PSeat/PBox" unique_id=1122249840]
+layout_mode = 2
+theme_type_variation = &"Amber"
+text = "你"
+
+[node name="PBar" type="HBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats/PSeat/PBox" unique_id=1784833349]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Mid" type="VBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats" unique_id=137300899]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 6
+alignment = 1
+
+[node name="Round" type="Label" parent="Center/Machine/Body/Screen/ScreenBox/Seats/Mid" unique_id=1801754124]
+layout_mode = 2
+theme_type_variation = &"Amber"
+text = "第 1 局"
+horizontal_alignment = 1
+
+[node name="CSeat" type="PanelContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats" unique_id=1845247003]
+custom_minimum_size = Vector2(190, 84)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"Seat"
+
+[node name="CBox" type="VBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats/CSeat" unique_id=606350210]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="CWho" type="Label" parent="Center/Machine/Body/Screen/ScreenBox/Seats/CSeat/CBox" unique_id=1589183659]
+layout_mode = 2
+theme_type_variation = &"Amber"
+text = "猫"
+
+[node name="CBar" type="HBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox/Seats/CSeat/CBox" unique_id=1000300257]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Spacer" type="Control" parent="Center/Machine/Body/Screen/ScreenBox" unique_id=917835533]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="Chambers" type="HBoxContainer" parent="Center/Machine/Body/Screen/ScreenBox" unique_id=403053702]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+alignment = 1
+
+[node name="Say" type="PanelContainer" parent="Center/Machine/Body" unique_id=764376617]
+custom_minimum_size = Vector2(0, 84)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"Say"
+
+[node name="SayText" type="RichTextLabel" parent="Center/Machine/Body/Say" unique_id=1026027785]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"SayText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="Choices" type="HBoxContainer" parent="Center/Machine/Body" unique_id=803060982]
+custom_minimum_size = Vector2(0, 66)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="Hint" type="Label" parent="Center/Machine/Body" unique_id=978821369]
+layout_mode = 2
+theme_type_variation = &"Small"
+text = "点击任意处继续"
+horizontal_alignment = 1
+
+[node name="Void" type="ColorRect" parent="." unique_id=381780940]
+modulate = Color(1, 1, 1, 0)
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.02, 0.0156863, 0.0117647, 1)
+
+[node name="Solo" type="CenterContainer" parent="." unique_id=1033717924]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="SoloText" type="RichTextLabel" parent="Solo" unique_id=155731141]
+custom_minimum_size = Vector2(880, 0)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"SoloText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+
+[node name="Flash" type="ColorRect" parent="." unique_id=651287356]
+modulate = Color(1, 1, 1, 0)
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2

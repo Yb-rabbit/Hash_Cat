@@ -1,0 +1,7 @@
+[gd_scene format=3 uid="uid://ctcueoojgv8uk"]
+
+[ext_resource type="Script" uid="uid://b2tducxh5r4lk" path="res://scripts/scene3d/house_hud.gd" id="1_hud"]
+
+[node name="HouseHud3D" type="CanvasLayer" unique_id=1087548383]
+layer = 5
+script = ExtResource("1_hud")

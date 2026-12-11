@@ -99,19 +99,19 @@ body_text = "一、免责声明
 [node name="MainSpot" type="SpotLight3D" parent="Lights" unique_id=1205973437]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 2.355, 0)
 light_color = Color(0.88489354, 0.8697675, 0.85333276, 1)
-light_energy = 8.0
+light_energy = 0.4
 light_indirect_energy = 5.122
 shadow_enabled = true
 shadow_bias = 0.05
 shadow_opacity = 0.85
 shadow_blur = 3.0
 spot_range = 15.0
-spot_angle = 74.02
+spot_angle = 48.31
 
 [node name="FillSpot" type="SpotLight3D" parent="Lights" unique_id=1774070998]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 2.5, 1.4)
 light_color = Color(0.36471134, 0.36471146, 0.3647113, 1)
-light_energy = 6.0
+light_energy = 2.0
 spot_range = 4.0
 spot_angle = 51.07
 spot_angle_attenuation = 0.5
@@ -119,7 +119,7 @@ spot_angle_attenuation = 0.5
 [node name="CatSpot" type="SpotLight3D" parent="Lights" unique_id=1610733440]
 transform = Transform3D(1, 0, 0, 0, 0.434, 0.9009, 0, -0.9009, 0.434, 0, 2.1, -0.62)
 light_color = Color(1, 0.9402, 0.8697, 1)
-light_energy = 3.0
+light_energy = 1.1
 light_indirect_energy = 0.0
 spot_range = 1.9
 spot_attenuation = 0.8
@@ -249,10 +249,11 @@ omni_range = 0.45
 
 [node name="Presenter" type="Node" parent="." unique_id=157495070]
 script = ExtResource("6_ph")
-room_energy_default = 4.0
-room_energy_night = 2.3
-cat_energy_default = 2.0
-cat_energy_night = 1.8
+room_energy_default = 1.2
+room_energy_night = 0.7
+cat_energy_default = 0.8
+cat_energy_night = 0.4
+intro_dim = 0.75
 pile_hold = 3.4
 yellow_hold = 1.6
 empty_table_hold = 0.9

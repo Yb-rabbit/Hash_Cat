@@ -1,8 +1,8 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://di4jluww0sqbk"]
 
-[ext_resource type="Script" path="res://scripts/ui/cat_watch.gd" id="1_script"]
+[ext_resource type="Script" uid="uid://cx7m2cwgufaue" path="res://scripts/ui/cat_watch.gd" id="1_script"]
 
-[node name="CatWatch" type="Control"]
+[node name="CatWatch" type="Control" unique_id=1754353337]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0

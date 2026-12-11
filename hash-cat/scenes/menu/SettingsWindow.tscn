@@ -1,10 +1,10 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene format=3 uid="uid://cm1bu7nxvsd16"]
 
-[ext_resource type="Theme" path="res://theme/start_menu.tres" id="1_theme"]
+[ext_resource type="Theme" uid="uid://bgr4p6we2bnqn" path="res://theme/start_menu.tres" id="1_theme"]
 
 [sub_resource type="ButtonGroup" id="BG_display"]
 
-[node name="SettingsWindow" type="Control"]
+[node name="SettingsWindow" type="Control" unique_id=1689176888]
 visible = false
 layout_mode = 3
 anchors_preset = 15
@@ -14,7 +14,7 @@ grow_horizontal = 2
 grow_vertical = 2
 theme = ExtResource("1_theme")
 
-[node name="Backdrop" type="ColorRect" parent="."]
+[node name="Backdrop" type="ColorRect" parent="." unique_id=1701881778]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -23,7 +23,7 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0, 0, 0, 0.55)
 
-[node name="Center" type="CenterContainer" parent="."]
+[node name="Center" type="CenterContainer" parent="." unique_id=2075662679]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -32,44 +32,44 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Panel" type="PanelContainer" parent="Center"]
+[node name="Panel" type="PanelContainer" parent="Center" unique_id=644398268]
 custom_minimum_size = Vector2(560, 0)
 layout_mode = 2
 
-[node name="Body" type="VBoxContainer" parent="Center/Panel"]
+[node name="Body" type="VBoxContainer" parent="Center/Panel" unique_id=1685219890]
 layout_mode = 2
 theme_override_constants/separation = 18
 
-[node name="TitleBar" type="HBoxContainer" parent="Center/Panel/Body"]
+[node name="TitleBar" type="HBoxContainer" parent="Center/Panel/Body" unique_id=1703442721]
 layout_mode = 2
 theme_override_constants/separation = 12
 alignment = 1
 
-[node name="WindowTitle" type="Label" parent="Center/Panel/Body/TitleBar"]
+[node name="WindowTitle" type="Label" parent="Center/Panel/Body/TitleBar" unique_id=1484177095]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_type_variation = &"SubHeading"
 text = "设置"
 
-[node name="CloseButton" type="Button" parent="Center/Panel/Body/TitleBar"]
+[node name="CloseButton" type="Button" parent="Center/Panel/Body/TitleBar" unique_id=424202114]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(44, 40)
 layout_mode = 2
 theme_type_variation = &"IconButton"
 text = "×"
 
-[node name="DisplayRow" type="HBoxContainer" parent="Center/Panel/Body"]
+[node name="DisplayRow" type="HBoxContainer" parent="Center/Panel/Body" unique_id=535451164]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="DisplayLabel" type="Label" parent="Center/Panel/Body/DisplayRow"]
+[node name="DisplayLabel" type="Label" parent="Center/Panel/Body/DisplayRow" unique_id=452333441]
 custom_minimum_size = Vector2(72, 0)
 layout_mode = 2
 theme_type_variation = &"Field"
 text = "画面"
 vertical_alignment = 1
 
-[node name="WindowedButton" type="Button" parent="Center/Panel/Body/DisplayRow"]
+[node name="WindowedButton" type="Button" parent="Center/Panel/Body/DisplayRow" unique_id=687859511]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(112, 44)
 layout_mode = 2
@@ -79,7 +79,7 @@ toggle_mode = true
 button_group = SubResource("BG_display")
 text = "窗口化"
 
-[node name="FullscreenButton" type="Button" parent="Center/Panel/Body/DisplayRow"]
+[node name="FullscreenButton" type="Button" parent="Center/Panel/Body/DisplayRow" unique_id=1026844581]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(112, 44)
 layout_mode = 2
@@ -89,26 +89,26 @@ toggle_mode = true
 button_group = SubResource("BG_display")
 text = "全屏"
 
-[node name="DisplayStatus" type="Label" parent="Center/Panel/Body"]
+[node name="DisplayStatus" type="Label" parent="Center/Panel/Body" unique_id=1288039607]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(560, 0)
 layout_mode = 2
 theme_type_variation = &"Status"
 autowrap_mode = 3
 
-[node name="MusicRow" type="HBoxContainer" parent="Center/Panel/Body"]
+[node name="MusicRow" type="HBoxContainer" parent="Center/Panel/Body" unique_id=543809054]
 layout_mode = 2
 theme_override_constants/separation = 12
 alignment = 1
 
-[node name="MusicLabel" type="Label" parent="Center/Panel/Body/MusicRow"]
+[node name="MusicLabel" type="Label" parent="Center/Panel/Body/MusicRow" unique_id=1922537596]
 custom_minimum_size = Vector2(72, 0)
 layout_mode = 2
 theme_type_variation = &"Field"
 text = "音乐"
 vertical_alignment = 1
 
-[node name="MusicSlider" type="HSlider" parent="Center/Panel/Body/MusicRow"]
+[node name="MusicSlider" type="HSlider" parent="Center/Panel/Body/MusicRow" unique_id=587746916]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(220, 0)
 layout_mode = 2
@@ -117,7 +117,7 @@ size_flags_vertical = 4
 step = 5.0
 value = 80.0
 
-[node name="MusicValue" type="Label" parent="Center/Panel/Body/MusicRow"]
+[node name="MusicValue" type="Label" parent="Center/Panel/Body/MusicRow" unique_id=964029400]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(48, 0)
 layout_mode = 2
@@ -126,19 +126,19 @@ text = "80"
 horizontal_alignment = 2
 vertical_alignment = 1
 
-[node name="SfxRow" type="HBoxContainer" parent="Center/Panel/Body"]
+[node name="SfxRow" type="HBoxContainer" parent="Center/Panel/Body" unique_id=584850958]
 layout_mode = 2
 theme_override_constants/separation = 12
 alignment = 1
 
-[node name="SfxLabel" type="Label" parent="Center/Panel/Body/SfxRow"]
+[node name="SfxLabel" type="Label" parent="Center/Panel/Body/SfxRow" unique_id=1178437645]
 custom_minimum_size = Vector2(72, 0)
 layout_mode = 2
 theme_type_variation = &"Field"
 text = "音效"
 vertical_alignment = 1
 
-[node name="SfxSlider" type="HSlider" parent="Center/Panel/Body/SfxRow"]
+[node name="SfxSlider" type="HSlider" parent="Center/Panel/Body/SfxRow" unique_id=1572692659]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(220, 0)
 layout_mode = 2
@@ -147,7 +147,7 @@ size_flags_vertical = 4
 step = 5.0
 value = 80.0
 
-[node name="SfxValue" type="Label" parent="Center/Panel/Body/SfxRow"]
+[node name="SfxValue" type="Label" parent="Center/Panel/Body/SfxRow" unique_id=343723162]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(48, 0)
 layout_mode = 2

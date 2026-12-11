@@ -1,9 +1,9 @@
-[gd_scene load_steps=5 format=3 uid="uid://1ydx0eh2tlkt"]
+[gd_scene format=3 uid="uid://1ydx0eh2tlkt"]
 
 [ext_resource type="Script" uid="uid://dia715lleb4jx" path="res://scripts/ui/terminal_boot.gd" id="1_script"]
 [ext_resource type="Theme" uid="uid://bnc262vktujoc" path="res://theme/terminal_boot.tres" id="2_theme"]
 [ext_resource type="PackedScene" uid="uid://m0gjit1t7cvm" path="res://scenes/HOUSE3D.tscn" id="3_game"]
-[ext_resource type="PackedScene" path="res://scenes/menu/CatWatch.tscn" id="4_cat"]
+[ext_resource type="PackedScene" uid="uid://di4jluww0sqbk" path="res://scenes/menu/CatWatch.tscn" id="4_cat"]
 
 [node name="TerminalBoot" type="Control" unique_id=1055415243]
 layout_mode = 3
@@ -28,10 +28,10 @@ sfx_slider = NodePath("SettingsLayer/Center/Card/Body/SfxRow/SfxSlider")
 music_value = NodePath("SettingsLayer/Center/Card/Body/MusicRow/MusicValue")
 sfx_value = NodePath("SettingsLayer/Center/Card/Body/SfxRow/SfxValue")
 frame = NodePath("Center")
+cat = NodePath("Center/Window/CatWatch")
 type_speed = 20.0
 line_pause = 0.6
 game_scene = ExtResource("3_game")
-cat = NodePath("Center/Window/CatWatch")
 
 [node name="Background" type="ColorRect" parent="." unique_id=1559549032]
 layout_mode = 1
@@ -156,7 +156,7 @@ layout_mode = 2
 theme_type_variation = &"TermTitle"
 text = "内容纯属虚构，切勿真实模仿！"
 
-[node name="CatWatch" parent="Center/Window" instance=ExtResource("4_cat")]
+[node name="CatWatch" parent="Center/Window" unique_id=916836530 instance=ExtResource("4_cat")]
 layout_mode = 2
 
 [node name="SettingsLayer" type="Control" parent="." unique_id=798290044]

@@ -1,0 +1,34 @@
+config_version=5
+
+[application]
+
+config/name="HASH_哈希 (4.7)"
+config/description="miao"
+run/main_scene="res://scenes/menu/TerminalBoot.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
+config/icon="uid://dwrl0ytf5188t"
+
+[audio]
+
+buses/default_bus_layout="res://audio/default_bus_layout.tres"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/subwindows/embed_subwindows=false
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[gui]
+
+theme/custom="res://theme/cat_theme.tres"
+theme/custom_font="res://assets/font/LXGWNEOXIHEI.TTF"
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
+
+[rendering]
+
+rendering_device/driver.windows="d3d12"

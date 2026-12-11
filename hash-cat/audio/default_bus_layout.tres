@@ -1,8 +1,4 @@
-[gd_resource type="AudioBusLayout" format=3]
-
-; 三条总线：Master ← Music / SFX。设置页的两个滑块分别拧 Music 和 SFX，
-; 现在游戏里还没有任何声音，等加音乐 / 音效时把 AudioStreamPlayer.bus 设成
-; "Music" 或 "SFX" 就自动受控，不用再动设置代码。
+[gd_resource type="AudioBusLayout" format=3 uid="uid://ntyjvjd7uaux"]
 
 [resource]
 bus/1/name = &"Music"

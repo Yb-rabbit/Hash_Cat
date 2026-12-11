@@ -1,0 +1,63 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" uid="uid://cvojlkatr8w0f" path="res://scripts/ui/start_menu.gd" id="1_menu"]
+[ext_resource type="Theme" uid="uid://bgr4p6we2bnqn" path="res://theme/start_menu.tres" id="2_theme"]
+[ext_resource type="PackedScene" path="res://scenes/Main.tscn" id="3_game"]
+[ext_resource type="PackedScene" path="res://scenes/menu/MainPage.tscn" id="4_main"]
+[ext_resource type="PackedScene" path="res://scenes/menu/ModePage.tscn" id="5_mode"]
+[ext_resource type="PackedScene" path="res://scenes/menu/SettingsWindow.tscn" id="6_settings"]
+
+[node name="StartMenu" type="Control" unique_id=2026840463]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+script = ExtResource("1_menu")
+main_page = NodePath("Layout/MainPage")
+mode_page = NodePath("Layout/ModePage")
+settings_window = NodePath("SettingsWindow")
+start_button = NodePath("Layout/MainPage/StartButton")
+settings_button = NodePath("Layout/MainPage/SettingsButton")
+quit_button = NodePath("Layout/MainPage/QuitButton")
+accept_button = NodePath("Layout/ModePage/ModeRow/AcceptCard")
+decline_button = NodePath("Layout/ModePage/ModeRow/DeclineCard")
+close_settings_button = NodePath("SettingsWindow/Center/Panel/Body/TitleBar/CloseButton")
+windowed_button = NodePath("SettingsWindow/Center/Panel/Body/DisplayRow/WindowedButton")
+fullscreen_button = NodePath("SettingsWindow/Center/Panel/Body/DisplayRow/FullscreenButton")
+music_slider = NodePath("SettingsWindow/Center/Panel/Body/MusicRow/MusicSlider")
+sfx_slider = NodePath("SettingsWindow/Center/Panel/Body/SfxRow/SfxSlider")
+game_scene = ExtResource("3_game")
+
+[node name="Background" type="ColorRect" parent="." unique_id=1961041393]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.070588, 0.07451, 0.101961, 1)
+
+[node name="Layout" type="MarginContainer" parent="." unique_id=592439238]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 64
+theme_override_constants/margin_top = 64
+theme_override_constants/margin_right = 64
+theme_override_constants/margin_bottom = 64
+
+[node name="MainPage" parent="Layout" instance=ExtResource("4_main")]
+layout_mode = 2
+
+[node name="ModePage" parent="Layout" instance=ExtResource("5_mode")]
+layout_mode = 2
+
+[node name="SettingsWindow" parent="." instance=ExtResource("6_settings")]
+visible = false
+layout_mode = 1

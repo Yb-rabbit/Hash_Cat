@@ -13,8 +13,10 @@ config_version=5
 config/name="HASH_哈希"
 config/description="miao"
 run/main_scene="res://scenes/menu/TerminalBoot.tscn"
-config/features=PackedStringArray("4.7", "Forward Plus")
+config/features=PackedStringArray("4.8", "Forward Plus")
+boot_splash/image="uid://rnkgw8y7xeul"
 config/icon="uid://dwrl0ytf5188t"
+boot_splash/minimum_display_time=30
 
 [audio]
 
@@ -40,3 +42,4 @@ theme/custom_font="res://assets/font/LXGWNEOXIHEI.TTF"
 [rendering]
 
 rendering_device/driver.windows="d3d12"
+renderer/rendering_method="gl_compatibility"

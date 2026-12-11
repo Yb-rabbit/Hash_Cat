@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://c7mhp1dlvevfu"]
+
+[ext_resource type="Script" uid="uid://bro4bxv86juwe" path="res://scripts/scene3d/hotpot_preview.gd" id="1_hotpot"]
+
+[node name="HotpotPreview" type="Node3D" unique_id=1874177273]
+script = ExtResource("1_hotpot")

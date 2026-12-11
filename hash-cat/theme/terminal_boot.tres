@@ -5,6 +5,7 @@
 [sub_resource type="SystemFont" id="SF_mono"]
 fallbacks = Array[Font]([ExtResource("1_cjk")])
 font_names = PackedStringArray("Consolas", "Cascadia Mono", "Menlo", "DejaVu Sans Mono", "monospace")
+subpixel_positioning = 0
 
 [sub_resource type="StyleBoxEmpty" id="SB_empty"]
 

@@ -1,8 +1,8 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://dvn3c6lv1dfos"]
 
-[ext_resource type="Theme" path="res://theme/start_menu.tres" id="1_theme"]
+[ext_resource type="Theme" uid="uid://bgr4p6we2bnqn" path="res://theme/start_menu.tres" id="1_theme"]
 
-[node name="Pill" type="Panel"]
+[node name="Pill" type="Panel" unique_id=1890526695]
 custom_minimum_size = Vector2(64, 26)
 offset_right = 64.0
 offset_bottom = 26.0
@@ -10,7 +10,7 @@ size_flags_vertical = 4
 theme = ExtResource("1_theme")
 theme_type_variation = &"PillPanel"
 
-[node name="Split" type="ColorRect" parent="."]
+[node name="Split" type="ColorRect" parent="." unique_id=703922548]
 layout_mode = 1
 anchors_preset = 8
 anchor_left = 0.5

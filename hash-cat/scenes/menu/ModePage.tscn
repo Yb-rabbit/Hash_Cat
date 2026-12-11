@@ -1,42 +1,42 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene format=3 uid="uid://bmev203lh4hc4"]
 
-[ext_resource type="Theme" path="res://theme/start_menu.tres" id="1_theme"]
+[ext_resource type="Theme" uid="uid://bgr4p6we2bnqn" path="res://theme/start_menu.tres" id="1_theme"]
 [ext_resource type="PackedScene" path="res://scenes/menu/Pill.tscn" id="2_pill"]
 
-[node name="ModePage" type="VBoxContainer"]
+[node name="ModePage" type="VBoxContainer" unique_id=816960458]
 visible = false
 theme = ExtResource("1_theme")
 theme_override_constants/separation = 20
 alignment = 1
 
-[node name="ModeTitle" type="Label" parent="."]
+[node name="ModeTitle" type="Label" parent="." unique_id=1531123863]
 layout_mode = 2
 theme_type_variation = &"Heading"
 text = "匹配请求"
 horizontal_alignment = 1
 
-[node name="InviteCard" type="PanelContainer" parent="."]
+[node name="InviteCard" type="PanelContainer" parent="." unique_id=344728581]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(640, 0)
 layout_mode = 2
 size_flags_horizontal = 4
 
-[node name="InviteRow" type="HBoxContainer" parent="InviteCard"]
+[node name="InviteRow" type="HBoxContainer" parent="InviteCard" unique_id=541019620]
 layout_mode = 2
 theme_override_constants/separation = 18
 alignment = 1
 
-[node name="Pill" parent="InviteCard/InviteRow" instance=ExtResource("2_pill")]
+[node name="Pill" parent="InviteCard/InviteRow" unique_id=1525523023 instance=ExtResource("2_pill")]
 layout_mode = 2
 
-[node name="InviteText" type="Label" parent="InviteCard/InviteRow"]
+[node name="InviteText" type="Label" parent="InviteCard/InviteRow" unique_id=1914641886]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_type_variation = &"Body"
 text = "某只猫发来一份【吴尽匹配】邀请"
 autowrap_mode = 3
 
-[node name="ModeHint" type="Label" parent="."]
+[node name="ModeHint" type="Label" parent="." unique_id=2064157375]
 custom_minimum_size = Vector2(640, 0)
 layout_mode = 2
 size_flags_horizontal = 4
@@ -46,19 +46,19 @@ text = "接受：局数不限，首轮 3 点生命，之后每轮 2~5 浮动，�
 horizontal_alignment = 1
 autowrap_mode = 3
 
-[node name="ModeRow" type="HBoxContainer" parent="."]
+[node name="ModeRow" type="HBoxContainer" parent="." unique_id=537713235]
 layout_mode = 2
 theme_override_constants/separation = 28
 alignment = 1
 
-[node name="AcceptCard" type="Button" parent="ModeRow"]
+[node name="AcceptCard" type="Button" parent="ModeRow" unique_id=1676533629]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(300, 72)
 layout_mode = 2
 theme_type_variation = &"ModeButton"
 text = "接受邀请"
 
-[node name="DeclineCard" type="Button" parent="ModeRow"]
+[node name="DeclineCard" type="Button" parent="ModeRow" unique_id=138603014]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(300, 72)
 layout_mode = 2

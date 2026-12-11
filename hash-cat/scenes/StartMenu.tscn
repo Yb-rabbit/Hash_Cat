@@ -1,8 +1,8 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene format=3 uid="uid://deyae3kpwecnv"]
 
 [ext_resource type="Script" uid="uid://cvojlkatr8w0f" path="res://scripts/ui/start_menu.gd" id="1_menu"]
 [ext_resource type="Theme" uid="uid://bgr4p6we2bnqn" path="res://theme/start_menu.tres" id="2_theme"]
-[ext_resource type="PackedScene" path="res://scenes/Main.tscn" id="3_game"]
+[ext_resource type="PackedScene" uid="uid://da3jovehv7jvn" path="res://scenes/Main.tscn" id="3_game"]
 [ext_resource type="PackedScene" path="res://scenes/menu/MainPage.tscn" id="4_main"]
 [ext_resource type="PackedScene" path="res://scenes/menu/ModePage.tscn" id="5_mode"]
 [ext_resource type="PackedScene" path="res://scenes/menu/SettingsWindow.tscn" id="6_settings"]
@@ -52,12 +52,11 @@ theme_override_constants/margin_top = 64
 theme_override_constants/margin_right = 64
 theme_override_constants/margin_bottom = 64
 
-[node name="MainPage" parent="Layout" instance=ExtResource("4_main")]
+[node name="MainPage" parent="Layout" unique_id=1894395971 instance=ExtResource("4_main")]
 layout_mode = 2
 
-[node name="ModePage" parent="Layout" instance=ExtResource("5_mode")]
+[node name="ModePage" parent="Layout" unique_id=1363052500 instance=ExtResource("5_mode")]
 layout_mode = 2
 
-[node name="SettingsWindow" parent="." instance=ExtResource("6_settings")]
-visible = false
+[node name="SettingsWindow" parent="." unique_id=89263883 instance=ExtResource("6_settings")]
 layout_mode = 1

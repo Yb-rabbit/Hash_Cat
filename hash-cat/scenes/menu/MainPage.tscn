@@ -1,29 +1,29 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://0k3mtswk7gaq"]
 
-[ext_resource type="Theme" path="res://theme/start_menu.tres" id="1_theme"]
+[ext_resource type="Theme" uid="uid://bgr4p6we2bnqn" path="res://theme/start_menu.tres" id="1_theme"]
 
-[node name="MainPage" type="VBoxContainer"]
+[node name="MainPage" type="VBoxContainer" unique_id=1300023168]
 theme = ExtResource("1_theme")
 theme_override_constants/separation = 16
 alignment = 1
 
-[node name="Title" type="Label" parent="."]
+[node name="Title" type="Label" parent="." unique_id=1490757644]
 layout_mode = 2
 theme_type_variation = &"Title"
 text = "HASH"
 horizontal_alignment = 1
 
-[node name="Tagline" type="Label" parent="."]
+[node name="Tagline" type="Label" parent="." unique_id=1011262423]
 layout_mode = 2
 theme_type_variation = &"Field"
 text = "哈希 · 你赢不过我你信不信"
 horizontal_alignment = 1
 
-[node name="Spacer" type="Control" parent="."]
+[node name="Spacer" type="Control" parent="." unique_id=1380266792]
 custom_minimum_size = Vector2(0, 28)
 layout_mode = 2
 
-[node name="StartButton" type="Button" parent="."]
+[node name="StartButton" type="Button" parent="." unique_id=228195541]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(320, 72)
 layout_mode = 2
@@ -31,7 +31,7 @@ size_flags_horizontal = 4
 theme_type_variation = &"MainButton"
 text = "开始游戏"
 
-[node name="SettingsButton" type="Button" parent="."]
+[node name="SettingsButton" type="Button" parent="." unique_id=452356426]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(320, 72)
 layout_mode = 2
@@ -39,7 +39,7 @@ size_flags_horizontal = 4
 theme_type_variation = &"MainButton"
 text = "设置"
 
-[node name="QuitButton" type="Button" parent="."]
+[node name="QuitButton" type="Button" parent="." unique_id=2024989937]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(320, 72)
 layout_mode = 2
