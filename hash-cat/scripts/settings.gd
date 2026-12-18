@@ -135,7 +135,9 @@ static func _enter_windowed() -> void:
 	var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
 	var want := _window_size_for(usable.size)
 	DisplayServer.window_set_size(want)
-	DisplayServer.window_set_position(usable.position + (usable.size - want) / 2)
+	# 居中：用 Vector2 浮点算再落回 Vector2i，免得整数除法丢掉小数（差半像素看不出来）。
+	var offset := Vector2(usable.size - want) / 2.0
+	DisplayServer.window_set_position(usable.position + Vector2i(offset))
 	last_mode = MODE_WINDOWED
 
 ## 想要 1280×720，但小屏（1366×768、任务栏占地方）上不能超出可用区。

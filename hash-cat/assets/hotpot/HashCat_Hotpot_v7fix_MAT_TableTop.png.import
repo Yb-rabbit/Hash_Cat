@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cry503fxo78u1"
 path.s3tc="res://.godot/imported/HashCat_Hotpot_v7fix_MAT_TableTop.png-a14eec900e6c933043c84b49f2f850a4.s3tc.ctex"
+path.etc2="res://.godot/imported/HashCat_Hotpot_v7fix_MAT_TableTop.png-a14eec900e6c933043c84b49f2f850a4.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/hotpot/HashCat_Hotpot_v7fix_MAT_TableTop.png"
-dest_files=["res://.godot/imported/HashCat_Hotpot_v7fix_MAT_TableTop.png-a14eec900e6c933043c84b49f2f850a4.s3tc.ctex"]
+dest_files=["res://.godot/imported/HashCat_Hotpot_v7fix_MAT_TableTop.png-a14eec900e6c933043c84b49f2f850a4.s3tc.ctex", "res://.godot/imported/HashCat_Hotpot_v7fix_MAT_TableTop.png-a14eec900e6c933043c84b49f2f850a4.etc2.ctex"]
 
 [params]
 

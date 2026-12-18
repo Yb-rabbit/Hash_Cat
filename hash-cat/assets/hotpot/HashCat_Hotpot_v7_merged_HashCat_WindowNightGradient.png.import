@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ctsml30ypn36i"
 path.s3tc="res://.godot/imported/HashCat_Hotpot_v7_merged_HashCat_WindowNightGradient.png-63230ccbe68ecff89a9d2eaaff1cae9a.s3tc.ctex"
+path.etc2="res://.godot/imported/HashCat_Hotpot_v7_merged_HashCat_WindowNightGradient.png-63230ccbe68ecff89a9d2eaaff1cae9a.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/hotpot/HashCat_Hotpot_v7_merged_HashCat_WindowNightGradient.png"
-dest_files=["res://.godot/imported/HashCat_Hotpot_v7_merged_HashCat_WindowNightGradient.png-63230ccbe68ecff89a9d2eaaff1cae9a.s3tc.ctex"]
+dest_files=["res://.godot/imported/HashCat_Hotpot_v7_merged_HashCat_WindowNightGradient.png-63230ccbe68ecff89a9d2eaaff1cae9a.s3tc.ctex", "res://.godot/imported/HashCat_Hotpot_v7_merged_HashCat_WindowNightGradient.png-63230ccbe68ecff89a9d2eaaff1cae9a.etc2.ctex"]
 
 [params]
 
