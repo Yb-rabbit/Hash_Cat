@@ -153,6 +153,17 @@ var _done_sent := false
 ## 「它被用掉了」，那是「它闪了一下就没了」。HouseGame 每次用牌之后都会
 ## `await _cards.await_used_idle()` 再换镜头（见 争议.md 十七）。
 var _used_playing := 0
+## 还在**飞进来**的牌的条数（`_spawn_in_slot` / `_fan_add` 的入场 tween，见 arriving_busy）。
+##
+## 为什么要有它：入场 tween 以前是发出去就没人管（不返回、不登记）——
+## 补来的牌还在半空，猫的下一拍已经拿 `card_at()` 的 `global_position` 当目标去够它
+## （那个位置还是「玩家桌子中间那堆」的起点），紧接着用牌又在同一条节点上再开
+## 使用态 tween 抢 transform / scale —— 读起来就是「补道具和使用道具黏在一块儿」。
+## HouseGame 每次 `_sync_hands(false)` 之后都得等它归零才准让下一拍动（见 争议.md 十七）。
+var _arriving := 0
+## 每张牌**当前那条搬运 tween**：instance_id → {tw, arriving, node}。
+## 后发的直接顶掉先发的：牌在半空被点走 / 被用掉时，不能两条 tween 抢同一个 transform。
+var _motion_tw: Dictionary = {}
 ## 多出来、留不住的牌（道具格已满）：只活在这一条数组里，骗不进 _slots / _fan，
 ## 所以 pending_count / hand_count / place / _wait_placed 一律看不见它们。
 var _overflow: Array = []
@@ -261,6 +272,7 @@ func clear_hand(side: int) -> void:
 	for i in PER_SIDE:
 		var node: Node3D = _slots[side][i]
 		if node != null and is_instance_valid(node):
+			_kill_motion(node)
 			node.queue_free()
 		_slots[side][i] = null
 
@@ -271,6 +283,14 @@ func clear_all() -> void:
 	clear_hand(SIDE_AI)
 	clear_fan()
 	_clear_overflow_now()
+	# 换局：还在飞的搬运 tween 也一起停掉（节点马上 queue_free，被顶掉的 tween
+	# 不会发 finished —— 留着 _arriving 就会永远不归零，_wait_cards_settled 卡死）。
+	for e in _motion_tw.values():
+		var tw = e.get("tw")
+		if tw != null and (tw as Tween).is_valid():
+			(tw as Tween).kill()
+	_motion_tw.clear()
+	_arriving = 0
 	# 换局：上一局还挂在 tween 上的「使用态」和「多出来的牌」一起清零。
 	# 节点已经被 queue_free，它们的 tween 不会再发 finished —— 计数留着就会永远不归零。
 	_used_playing = 0
@@ -395,6 +415,7 @@ func clear_fan() -> void:
 	for e in _fan:
 		var node: Node3D = e.node
 		if node != null and is_instance_valid(node):
+			_kill_motion(node)
 			node.queue_free()
 	_fan.clear()
 	_held = -1
@@ -428,7 +449,9 @@ func _fan_add(id: String) -> void:
 			n.name = "Fan_%02d_%s" % [i, str(e.id)]
 			_cards.add_child(n)
 		e["home"] = xfs[i]
-		_tween_to(n, _to_local(xfs[i]), fly_time, deal_step * float(i))
+		# arriving = true：这也是一条「飞进来」的入场 tween（玩家换弹补来的手牌），
+		# 和猫那排的补牌一起算进 arriving_busy()。
+		_tween_to(n, _to_local(xfs[i]), fly_time, deal_step * float(i), true)
 
 
 ## 猫那几张：从中间飞进它自己那一排（公开信息 —— 玩家看得见它拿到什么）。
@@ -533,6 +556,7 @@ func _clear_overflow_now() -> void:
 	for e in _overflow:
 		var node: Node3D = e.get("node")
 		if node != null and is_instance_valid(node):
+			_kill_motion(node)
 			node.queue_free()
 	_overflow.clear()
 
@@ -642,7 +666,8 @@ func _spawn_in_slot(side: int, id: String) -> Node3D:
 		if node == null:
 			return null
 		node.transform = _fit(node, _to_local(_fan_spot()))
-		_tween_to(node, _to_local(_card_xf(side, i, id)), fly_time)
+		# arriving = true：换弹补上来的这张还在飞（见 arriving_busy）。
+		_tween_to(node, _to_local(_card_xf(side, i, id)), fly_time, 0.0, true)
 		return node
 	return null
 
@@ -656,6 +681,7 @@ func _fan_spot() -> Transform3D:
 ## 直接把节点收掉（不走使用态）—— 清场 / 玩家还没搬上桌的那种。
 func _release(node) -> void:
 	if node != null and is_instance_valid(node):
+		_kill_motion(node)
 		(node as Node3D).queue_free()
 
 
@@ -763,6 +789,9 @@ func _consume_node(side: int, slot: int, quiet := false) -> String:
 ## "啪"一下就没了 —— 猫那边更是一点痕迹都不留，玩家只看到牌"少了一张"，
 ## 分不清是它用了、还是它扔了、还是自己看漏了。现在两边同一个动作语言。
 func _play_used_pose(node: Node3D, face: Node3D) -> void:
+	# 先顶掉这张牌还在跑的搬运 tween（飞入 / 抬起 / 入格）：不然它接着写 transform，
+	# 和下面那条 scale / position / rotation 的使用态 tween 抢同一个节点（牌在半空冲大、抖）。
+	_kill_motion(node)
 	if face != null:
 		face.transform = node.transform
 		face.name = str(node.name) + "_USED"
@@ -796,6 +825,7 @@ func _play_used_pose(node: Node3D, face: Node3D) -> void:
 func _shrink_out(node: Node3D, used := true) -> void:
 	if node == null or not is_instance_valid(node):
 		return
+	_kill_motion(node)
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(node, "scale", Vector3.ONE * 0.02, consume_time) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
@@ -869,16 +899,57 @@ func _first_free_slot() -> int:
 ##
 ## **必须走 _fit**：这里收到的位姿（卡位 / 散牌 / 抬手）只有朝向和位置（单位基），
 ## 直接写进去会把 node.scale 抹成 1 —— 牌的尺寸就退回 glb 的原始尺寸了。
-func _tween_to(node: Node3D, dst: Transform3D, t: float, delay := 0.0) -> void:
+##
+## 同一条节点上**后发的 tween 顶掉先发的**（_kill_motion）：牌还在飞就被点走 / 入格 /
+## 用掉时，两条 tween 不能同时写 transform。被顶掉的要是入场那条，_arriving 当场减回去。
+##
+## arriving = true：这条是「新牌飞进来」的入场 tween（_spawn_in_slot / _fan_add），
+## 计入 arriving_busy() —— HouseGame 要等它归零才准让下一拍动。
+func _tween_to(node: Node3D, dst: Transform3D, t: float, delay := 0.0, arriving := false) -> void:
 	if node == null or not is_instance_valid(node):
 		return
 	var to := _fit(node, dst)
+	_kill_motion(node)
 	if t <= 0.0 and delay <= 0.0:
 		node.transform = to
 		return
 	var tw := create_tween()
 	tw.tween_property(node, "transform", to, maxf(t, 0.01)) \
 		.set_delay(delay).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	var id := node.get_instance_id()
+	if arriving:
+		_arriving += 1
+	_motion_tw[id] = {"tw": tw, "arriving": arriving}
+	tw.finished.connect(_motion_done.bind(id))
+
+
+## 某张牌的搬运 tween 跑完了：把登记抹掉、入场计数减一。
+## 被 kill 掉的 tween 不会发 finished —— 那种情况由 _kill_motion 当场记账。
+func _motion_done(id: int) -> void:
+	var e = _motion_tw.get(id)
+	if e == null:
+		return
+	_motion_tw.erase(id)
+	if bool(e.get("arriving", false)):
+		_arriving = maxi(_arriving - 1, 0)
+
+
+## 顶掉某张牌当前那条搬运 tween（飞入 / 抬起 / 入格 / 发牌）。
+## 它是 _fan_add / _spawn_in_slot / pick / place / _drop_held 的 tween 与
+## 使用态（_play_used_pose / _shrink_out）之间**唯一的仲裁**：谁后说谁说了算。
+func _kill_motion(node: Node3D) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var id := node.get_instance_id()
+	var e = _motion_tw.get(id)
+	if e == null:
+		return
+	_motion_tw.erase(id)
+	var tw = e.get("tw")
+	if tw != null and (tw as Tween).is_valid():
+		(tw as Tween).kill()
+	if bool(e.get("arriving", false)):
+		_arriving = maxi(_arriving - 1, 0)
 
 
 ## 把位姿套到牌上，**保住它自己的缩放**。
@@ -1204,6 +1275,22 @@ func held_index() -> int:
 ## 桌上还有牌在演「被用掉」吗（使用态 + 缩没）。
 func used_busy() -> bool:
 	return _used_playing > 0
+
+
+## 还有牌**在空中飞进来**吗（`_spawn_in_slot` / `_fan_add` 的入场 tween）。
+##
+## **规矩和 used_busy 一样：牌演完，下一拍才准动。**
+## 猫在 `_ai_turn` 里换完弹是直接 `continue` 的：以前没人等它，下一拍立刻
+## `card_at()` 取到半空里那张（`global_position` 还是桌子中间的起点），
+## 紧接着 `use_item` 又在同一条节点上开使用态 —— 「补道具」和「用道具」黏成一段。
+## HouseGame 用 `_wait_cards_settled(gen)` 轮询它（见 争议.md 十七）。
+func arriving_busy() -> bool:
+	return _arriving > 0
+
+
+## 还在空中的牌有几张（日志用；判定用 arriving_busy()）。
+func arriving_count() -> int:
+	return _arriving
 
 ## 标记方块现在是藏着的吗（验「关掉显示」有没有生效）。
 func markers_hidden() -> bool:

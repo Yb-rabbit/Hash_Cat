@@ -230,9 +230,16 @@ func _test_run_rules() -> void:
 
 	# 无尽道具阶梯与装填曲线
 	_check(endless.items_for_round(1).size() == 4, "无尽第 1 轮 4 张")
-	_check(endless.items_for_round(3).size() == 5, "无尽第 3 轮 5 张")
-	_check(endless.items_for_round(5).size() == 6, "无尽第 5 轮 6 张")
-	_check(endless.items_for_round(7).size() == 7, "无尽第 7 轮全开")
+	_check(endless.items_for_round(2).size() == 5, "无尽第 2 轮 5 张")
+	_check(endless.items_for_round(3).size() == 6, "无尽第 3 轮 6 张")
+	_check(endless.items_for_round(4).size() == 7, "无尽第 4 轮全开")
+	_check(endless.items_for_round(1) == Rules.ITEM_BASE, "无尽第 1 轮只有基础四张")
+	_check(endless.items_for_round(2).has(Rules.RED_CROSS), "无尽第 2 轮先放大红叉")
+	_check(endless.items_for_round(3).has(Rules.HEADPHONES)
+		and not endless.items_for_round(3).has(Rules.SAUSAGE), "无尽第 3 轮上耳机、火腿肠还没到")
+	var endless_full: Array = endless.items_for_round(4)
+	_check(endless_full.has(Rules.RED_CROSS) and endless_full.has(Rules.HEADPHONES)
+		and endless_full.has(Rules.SAUSAGE), "无尽第 4 轮三张解锁牌全在")
 	_check(endless.chamber_min(1) == 2 and endless.chamber_max(1) == 8, "无尽第 1 轮装填 2~8")
 	_check(endless.chamber_min(7) == 5, "无尽第 7 轮装填下限抬到 5")
 	# 无尽仍是 2~4 的区间，且薄血轮次各多抽 1 张（脆局保护只留在无尽）
@@ -285,7 +292,7 @@ func _test_run_rules() -> void:
 	eb.start()
 	_check(eb.hp_max >= 2 and eb.hp_max <= 5, "无尽第 5 轮的血量在 2~5（实际 %d）" % eb.hp_max)
 	_check(eb.hp[0] == eb.hp_max and eb.hp[1] == eb.hp_max, "无尽双方同血、一起回满")
-	_check(eb.item_pool().size() == 6, "无尽第 5 轮道具池 6 张（实际 %d）" % eb.item_pool().size())
+	_check(eb.item_pool().size() == 7, "无尽第 5 轮道具池全开 7 张（实际 %d）" % eb.item_pool().size())
 	_check(eb.chamber_min() == 4, "无尽第 5 轮装填下限抬到 4")
 	_check(eb.chamber.size() >= eb.chamber_min() and eb.chamber.size() <= eb.chamber_max(),
 		"实际装填量落在本轮区间里（%d 条）" % eb.chamber.size())

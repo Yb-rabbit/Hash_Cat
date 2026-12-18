@@ -828,6 +828,27 @@ func _wait_used() -> void:
 		await get_tree().process_frame
 
 
+## 等「还在飞进来的牌」落位（`HouseCards.arriving_busy`）。
+##
+## **规矩和 _wait_used() 同一条：牌演完，下一拍才准动。**
+## 猫在 `_ai_turn` 里换完弹 `_sync_hands(false)` 之后是直接 continue 的（以前没人等）：
+## 下一拍立刻用 `card_at()` 取到的是**半空里那张**（`global_position` 还是「玩家桌子
+## 中间那堆」的起点），`use_beat` 让猫朝桌子中间去够牌；紧接着 `use_item` 又在同一条
+## 节点上开使用态 tween —— 「补道具」和「用道具」演成一段（玩家原话，见 争议.md 十七）。
+##
+## gen 只认当下的：等待期间换局就作废（和 _wait_placed 同一套代际规则）。
+func _wait_cards_settled(gen: int) -> void:
+	if _cards == null:
+		return
+	var t0 := _clock
+	var waited := false
+	while gen == _gen and is_inside_tree() and bool(_cards.call("arriving_busy")):
+		waited = true
+		await get_tree().process_frame
+	if waited and gen == _gen:
+		print("[3d] 等补牌落位 用时=%.2fs" % (_clock - t0))
+
+
 ## 等手牌全上桌。查状态、不信一次性信号 ——
 ## placement_done 是在 finish_placement() 里**同步**发出的，等我们挂上监听时早发过了，
 ## 那样 await 永远等不到（第 2 局就是这么卡死的：日志停在「发牌：中间 2 张」再无下文）。
@@ -1438,6 +1459,12 @@ func _ai_turn() -> void:
 		var d: Dictionary = Ai.next_decision(b, match_flow.rng)
 		if str(d.get("action", "")) == "item":
 			var item_id := str(d.get("item", ""))
+			# 兜底：拿牌位之前先等还在飞的牌落位（**必须在 card_at() 之前**，见下面
+			# _wait_cards_settled 的注释）。主路径在两处 _sync_hands(false) 之后已经等过，
+			# 这里再等一次是为了以后新加的补牌入口也不会漏。
+			await _wait_cards_settled(gen)
+			if gen != _gen:
+				return
 			# 猫的身体演出：先"找 → 定 → 探"到它自己要用的那张。
 			# **必须在 use_item 之前取证**：用掉之后这张就从 b.items 和桌上一起没了。
 			# 演出比规则慢，所以先取证再 await，规则调用原地不动。
@@ -1523,6 +1550,11 @@ func _ai_turn() -> void:
 					# 你的新牌散在中间（等你有空再摆），猫的飞进它那排的空位；
 					# 以前只同步猫那侧 → 你的新牌要等下次点牌才凭空长出来。
 					_sync_hands(false)
+					# **等新牌落位再进下一拍**：它这一拍可能马上又用一张（用道具不结束行动），
+					# 不等的话就是「补道具 + 用道具」演成一段（见 _wait_cards_settled）。
+					await _wait_cards_settled(gen)
+					if gen != _gen:
+						return
 				if b.state == Rules.State.ROUND_OVER:
 					Music.unduck_layer(&"focus", 0.0, Music.FOCUS_OUT)
 					break
@@ -1536,6 +1568,10 @@ func _ai_turn() -> void:
 		# 以前这条路**完全没人管** —— 你的新牌要等下次点牌才凭空长出来（见 争议.md 十七）。
 		if bool(res.get("reloaded", false)):
 			_sync_hands(false)
+			# 同上：补上来的牌先落位，它才能接着动（下一步可能就用刚补到的牌）或者交棒。
+			await _wait_cards_settled(gen)
+			if gen != _gen:
+				return
 		if b.state != Rules.State.ACTION_SELECT or b.current != Rules.AI:
 			break
 	if b.state == Rules.State.ROUND_OVER:

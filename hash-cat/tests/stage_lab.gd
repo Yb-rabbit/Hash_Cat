@@ -385,6 +385,7 @@ func _probe_into(into: Dictionary) -> void:
 	into["states"] = str(_board.get("_lamp_state"))
 	into["energy0"] = _lamp_energy(0)
 	into["color0"] = _lamp_color(0)
+	into["colors"] = _all_colors()
 	print("[LAB] 采样 energies=%s priv=%s" % [str(_all_energies()), str(into["priv"])])
 	if _shot != "":
 		_grab.call_deferred()
@@ -438,6 +439,14 @@ func _all_energies() -> Array:
 	var out: Array = []
 	for i in _board.lamp_count():
 		out.append(snappedf(_lamp_energy(i), 0.01))
+	return out
+
+
+## 全部灯的自发光颜色（虚弹私知给的是 fresh_private_color 还是 fresh_color，只能看这个）。
+func _all_colors() -> Array:
+	var out: Array = []
+	for i in _board.lamp_count():
+		out.append(_lamp_color(i))
 	return out
 
 
@@ -837,6 +846,26 @@ func _stage_gloves() -> void:
 		"gloves：演完回到「待打」档（不是熄灯 —— 熄了 first_lit 会跳过一发）")
 	_check(_board.first_lit() == 0, "gloves：第一发还是可点的那一颗")
 	_check(_lamps_scale() == scale0, "gloves：一颗灯的尺寸都没变（只许改亮度）")
+
+	# 第二段：**虚弹（新鲜）私知** —— 玩家报的「虚弹看不出是哪一发」。
+	# 以前私知的新染色走 fresh_color，一乘 1.525 就把 G/B 双双顶过 1.0 冲成冷白
+	# （和待打灯一个亮度）→ 现在走 fresh_private_color（更深的天蓝，见它的注释）。
+	# `--shot` = 上面那张（过期·红），`--shot2` = 这张（新鲜·蓝）。
+	var fresh_priv_c := _board.get("fresh_private_color") as Color
+	var fresh_pub_c := _board.get("fresh_color") as Color
+	var probe_f := {}
+	await _pres.present_gloves(Rules.PLAYER, Rules.Suit.FRESH,
+		func() -> void: _probe_into(probe_f))
+	var colors_f: Array = probe_f.get("colors", [])
+	_check(probe_f.get("priv", []) == [0],
+		"gloves：虚弹私知也只有第 1 发那一颗亮档（实得 %s）" % str(probe_f.get("priv", [])))
+	_check(not colors_f.is_empty() and (colors_f[0] as Color).is_equal_approx(fresh_priv_c),
+		"gloves：虚弹私知给的是 fresh_private_color（不是装填的 fresh_color —— 那个一乘私知能量就冲白）")
+	_check(not fresh_priv_c.is_equal_approx(fresh_pub_c),
+		"gloves：fresh_private_color 和 fresh_color 必须是两个色（防悄悄改回同一个）")
+	_check(_board.lamp_state(0) == HouseScoreboard.Lamp.NEUTRAL,
+		"gloves：虚弹私知演完也回「待打」档")
+	_check(_lamps_scale() == scale0, "gloves：虚弹私知一颗灯的尺寸都没变")
 	_anim_restore()
 
 
@@ -874,6 +903,26 @@ func _stage_headphones() -> void:
 	_check(_board.lamp_state(2) == HouseScoreboard.Lamp.NEUTRAL,
 		"headphones：演完第 3 发回「待打」档")
 	_check(_lamps_scale() == scale0, "headphones：一颗灯的尺寸都没变")
+
+	# 第二段：**虚弹（新鲜）私知** —— 玩家报的「虚弹」。
+	# 以前私知的新染色走 fresh_color，一乘 1.525 就冲成冷白（和待打灯一样亮）
+	# → 现在走 fresh_private_color（更深的天蓝，见它的注释）。
+	# `--shot` = 上面那张（过期·红），`--shot2` = 这张（新鲜·蓝）。
+	var fresh_priv_c := _board.get("fresh_private_color") as Color
+	var fresh_pub_c := _board.get("fresh_color") as Color
+	var probe_f := {}
+	await _pres.present_headphones(Rules.PLAYER, 1, Rules.Suit.FRESH,
+		func() -> void: _probe_into(probe_f))
+	var colors_f: Array = probe_f.get("colors", [])
+	_check(probe_f.get("priv", []) == [1],
+		"headphones：虚弹私知只有它点的那一颗（第 2 发）是私知亮档（实得 %s）" % str(probe_f.get("priv", [])))
+	_check(colors_f.size() > 1 and (colors_f[1] as Color).is_equal_approx(fresh_priv_c),
+		"headphones：虚弹私知给的是 fresh_private_color（不是装填的 fresh_color —— 那个一乘私知能量就冲白）")
+	_check(not fresh_priv_c.is_equal_approx(fresh_pub_c),
+		"headphones：fresh_private_color 和 fresh_color 必须是两个色（防悄悄改回同一个）")
+	_check(_board.lamp_state(1) == HouseScoreboard.Lamp.NEUTRAL,
+		"headphones：虚弹私知演完第 2 发回「待打」档")
+	_check(_lamps_scale() == scale0, "headphones：虚弹私知一颗灯的尺寸都没变")
 	_anim_restore()
 
 

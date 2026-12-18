@@ -54,8 +54,31 @@ const ROUND_EMPTY := "-"
 @export_range(0.0, 2.0, 0.01) var round_fade := 0.35
 
 @export_group("颜色")
-## 新鲜（空包弹）：冷蓝。
+## 新鲜（空包弹）：冷蓝。**装填 / 揭晓**用这个。
 @export var fresh_color := Color(0.42, 0.72, 1.0)
+## 私知点名的「新鲜」（手套 / 耳机 / 火腿肠）—— 和装填用的 fresh_color 分开。
+##
+## ⚠️ 为什么不能拿 fresh_color 去乘私知能量（2026-12-18，「虚弹私知灯看不出是哪一发」）：
+##   私知能量 = energy_lit(1.0) × gain(1.25) × private_boost(1.22) ≈ 1.525。
+##   fresh_color 的 G=0.72 / B=1.0 一乘就是 (0.64, 1.10, 1.53) —— **G、B 双双越过 1.0**，
+##   被 ACES（tonemap_mode 3，exposure 0.68）一起压进高光：上屏只剩「更白一点的冷白」，
+##   亮度和三颗待打灯（neutral × energy_dim）几乎一样，色相也只是从暖白偏到冷白，
+##   10mm 小球在 count 机位根本读不出来 —— 玩家压根不知道是哪一发。
+##   这是和 expired_color 同一条铁律的**镜像**：那边是 R 饱和后抬 G/B 就变浅橙；
+##   这边是 B 饱和、**G 本来就偏高**，一抬亮 → 泛白（越亮越白 = 降饱和）。
+##   实锤：stage_lab 的 _stage_gloves / _stage_headphones 一直只跑了 Suit.EXPIRED，
+##   这条路径从没被图验过（所以之前两轮修色没碰到它）。
+## 修法同 expired_color：**只动颜色、不动亮度档位** —— R/G 压低保住饱和度，B 单独顶着 1.525。
+##
+## 候选实测（同一个 count 机位：1 颗私知蓝 + 3 颗装填蓝，逐像素取最亮值）：
+##   fresh_private_color  上屏屏幕值       vs 装填蓝 (165,219,252) / 待打 (223,217,205)
+##   (0.10, 0.46, 1.00)   (150,211,255)   几乎一样（S 41% vs 35%）—— 第一版，玩家仍看不出
+##   (0.08, 0.30, 1.00)   (132,153,255)   明显更深的天蓝（S 48%、H 230° vs 203°）← **现在**
+##   (0.04, 0.16, 1.00)   (119, 83,255)   发紫（G<R，H≈255°）—— 会读成第三种花色
+##   (0.02, 0.05, 1.00)   (116, 38,255)   纯紫，不行
+## **G 再往下压就紫了**：R 有一层 ~120 的环境底噪（球面反光）压不掉，G 一低于它色相就偏紫。
+## 所以 G=0.30 是「仍读作蓝」的极限附近；S 最高也就 ~50%（对比私知红 73% 靠的是 G/B 贴 0）。
+@export var fresh_private_color := Color(0.08, 0.30, 1.0)
 ## 过期（实弹）：红。
 ##
 ## ⚠️ 这个色修过两轮，两轮的教训都记在这儿，别再重蹈：
@@ -469,7 +492,7 @@ func lamp_private(i: int, suit: int, gain := 1.9) -> void:
 	_kill_lamp_tw(i)
 	var color := neutral_color
 	if suit == Rules.Suit.FRESH:
-		color = fresh_color
+		color = fresh_private_color      ## 不是 fresh_color：那个一乘私知能量就冲白（见 fresh_private_color 注释）
 	elif suit == Rules.Suit.EXPIRED:
 		color = expired_color
 	var mat: StandardMaterial3D = _lamp_mats[i]

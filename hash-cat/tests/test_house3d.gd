@@ -666,6 +666,20 @@ func _run() -> void:
 		var m0 := mats[0] as StandardMaterial3D
 		_check(m0.emission.is_equal_approx(board.neutral_color),
 			"私知灯：suit < 0 时是中性白（香肠不知道结果 → 不显示蓝/红）")
+	# 虚弹（新鲜）私知：走 fresh_private_color，**不是** fresh_color ——
+	# fresh_color 的 G/B 一乘私知能量（≈1.525）双双越过 1.0，被 ACES 压白，
+	# 亮度和待打灯一样 → 玩家看不出是哪一发（2026-12-18，见 争议.md）。
+	board.lamp_private(0, Rules.Suit.FRESH, 1.9)
+	var fresh_priv_c := board.get("fresh_private_color") as Color
+	var fresh_pub_c := board.get("fresh_color") as Color
+	if mats.size() > 0:
+		var mf := mats[0] as StandardMaterial3D
+		_check(mf.emission.is_equal_approx(fresh_priv_c),
+			"私知灯：新鲜（虚弹）高亮用 fresh_private_color（不是装填的 fresh_color）")
+		_check(not fresh_priv_c.is_equal_approx(fresh_pub_c),
+			"私知灯：fresh_private_color 与 fresh_color 必须是两个色（防悄悄改回同一个）")
+		_check(mf.emission_energy_multiplier > float(board.get("energy_lit")),
+			"私知灯：新鲜高亮的能量仍高于装填档（亮度口径不变，改的只是颜色）")
 	board.lamps_rest()
 
 	# 对面用私知：整排灯**故障**（亮度乱跳），状态 / 亮灯数 / 尺寸一个都不许变
@@ -851,6 +865,60 @@ func _run() -> void:
 			"换弹：格子里还是原来那两个节点（不重建、不闪）")
 		_check(int(cv.call("pending_count")) == 1 and str(cv.call("fan_id_at", 0)) == "gloves",
 			"换弹：新拿到的那张散到中间（等你自己搬）")
+
+		# ---------------- ⑳½ 补牌还在飞：arriving_busy() + 后发 tween 顶掉先发的
+		# 玩家原话：「补道具跟用道具黏到一起」。根因：猫在 _ai_turn 里换完弹直接 continue，
+		# 下一拍立刻 card_at() 取到半空里那张（位置还是桌子中间的起点），紧接着用牌又在
+		# 同一条节点上开使用态 —— 两条 tween 抢同一张牌。3D 层给出 arriving_busy()，
+		# house_game 用 _wait_cards_settled() 拦到落位（见 争议.md 十七）。
+		cv.call("clear_all")
+		var fly_was = cv.get("fly_time")
+		cv.set("fly_time", 0.06)
+		cv.call("sync_hand", 1, ["gloves"], &"refill")
+		await process_frame
+		_check(bool(cv.call("arriving_busy")), "补牌：猫的新牌还在飞进来 → arriving_busy() 是 true")
+		var t_fly := Time.get_ticks_msec()
+		while bool(cv.call("arriving_busy")) and Time.get_ticks_msec() - t_fly < 3000:
+			await process_frame
+		_check(not bool(cv.call("arriving_busy")),
+			"补牌：飞完落位 → arriving_busy() 自己归零（不会卡住 _wait_cards_settled）")
+		cv.call("clear_all")
+		cv.call("sync_hand", 0, ["tissue"], &"refill")
+		await process_frame
+		_check(bool(cv.call("arriving_busy")), "补牌：你自己散到中间的新牌也算「还在飞」")
+		t_fly = Time.get_ticks_msec()
+		while bool(cv.call("arriving_busy")) and Time.get_ticks_msec() - t_fly < 3000:
+			await process_frame
+		# 半空中被用掉：使用态必须先顶掉还在飞的搬运 tween（否则两条抢 transform / scale）
+		cv.call("clear_all")
+		cv.set("fly_time", 0.5)
+		cv.call("sync_hand", 1, ["gloves"], &"refill")
+		await process_frame
+		_check(bool(cv.call("arriving_busy")) and cv.call("card_at", 1, 0) != null,
+			"抢占用例：新牌刚补上来，还在半空")
+		cv.call("sync_hand", 1, [], &"hold", 0)
+		await process_frame
+		_check(not bool(cv.call("arriving_busy")),
+			"抢占：半空被用掉 → 还在飞的搬运 tween 被顶掉（arriving_busy 当场归零，不留死账）")
+		# 同一条节点：后发的 _tween_to 必须顶掉先发的（先发那条不许再写 transform）
+		cv.call("clear_all")
+		cv.call("set_hand", 1, ["gloves"])
+		await process_frame
+		var nd: Node3D = cv.call("card_at", 1, 0)
+		if nd != null:
+			var home := nd.position
+			var far := Transform3D(Basis.IDENTITY, home + Vector3(0.4, 0.0, 0.0))
+			var back := Transform3D(Basis.IDENTITY, home)
+			cv.call("_tween_to", nd, far, 0.40)
+			await process_frame
+			cv.call("_tween_to", nd, back, 0.06)
+			var t_tw := Time.get_ticks_msec()
+			while Time.get_ticks_msec() - t_tw < 300:
+				await process_frame
+			_check(is_instance_valid(nd) and nd.position.distance_to(home) < 0.01,
+				"抢占：同一节点后发的 _tween_to 顶掉先发的（不再两条 tween 抢 transform）")
+		cv.call("clear_all")
+		cv.set("fly_time", fly_was)
 
 		# ---------------- ㉑ 道具格满：多出来的牌演完就没，且不进道具计算
 		cv.call("clear_all")

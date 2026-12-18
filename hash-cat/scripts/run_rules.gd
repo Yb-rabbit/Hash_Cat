@@ -92,11 +92,11 @@ func next_hp_preview(current_round: int) -> int:
 
 ## 本局道具池：4 张基础（攻 / 看 / 守 / 控）+ 按轮次解锁（大红叉 → 耳机 → 火腿肠）。
 ## 经典：空 → 4 → 7（第 1 局桌上一张道具都没有，先用薄荷分胜负）；
-## 无尽：4 → 5 → 6 → 7，每两轮加一张，第 7 轮起全开。
+## 无尽：4 → 5 → 6 → 7，每轮加一张，第 4 轮起全开（第一次「继续 / 收手」之后）。
 func items_for_round(i: int) -> Array:
 	var r: int = maxi(1, i)
 	if kind == Kind.ENDLESS:
-		var extra: int = clampi((r - 1) >> 1, 0, Rules.ITEM_UNLOCK.size())   ## `>> 1` 取半：`/ 2` 会被报 INTEGER_DIVISION
+		var extra: int = clampi(r - 1, 0, Rules.ITEM_UNLOCK.size())
 		return Rules.ITEM_BASE + Rules.ITEM_UNLOCK.slice(0, extra)
 	if r <= 1:
 		return []                                  ## 第 1 局：空桌
