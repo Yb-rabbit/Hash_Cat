@@ -1651,7 +1651,8 @@ func _cat_search_items() -> void:
 	# 目标：桌子中间偏它那一侧（没牌也要有个「它盯着的那一点」，探身才成立）
 	var target := Vector3(0.0, 0.751, -0.35)
 	if not row.is_empty():
-		target = row[row.size() / 2]
+		# 取中点：`>> 1` 而不是 `/ 2` —— 整数相除会被 GDScript 分析器报 INTEGER_DIVISION。
+		target = row[row.size() >> 1]
 	print("[cat] 找道具（回合收摊：扫 %d 个点 → 盯 %s）" % [scan.size(), target])
 	var beat: Tween = _cat.call("use_beat", scan, target)
 	if beat != null:

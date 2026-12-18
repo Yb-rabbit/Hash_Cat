@@ -96,7 +96,7 @@ func next_hp_preview(current_round: int) -> int:
 func items_for_round(i: int) -> Array:
 	var r: int = maxi(1, i)
 	if kind == Kind.ENDLESS:
-		var extra: int = clampi(int((r - 1) / 2), 0, Rules.ITEM_UNLOCK.size())
+		var extra: int = clampi((r - 1) >> 1, 0, Rules.ITEM_UNLOCK.size())   ## `>> 1` 取半：`/ 2` 会被报 INTEGER_DIVISION
 		return Rules.ITEM_BASE + Rules.ITEM_UNLOCK.slice(0, extra)
 	if r <= 1:
 		return []                                  ## 第 1 局：空桌
@@ -139,12 +139,12 @@ func cable_cut_at(i: int) -> int:
 func chamber_min(i: int) -> int:
 	if kind != Kind.ENDLESS:
 		return Rules.CHAMBER_MIN
-	return Rules.CHAMBER_MIN + clampi(int((maxi(1, i) - 1) / 2), 0, 3)
+	return Rules.CHAMBER_MIN + clampi((maxi(1, i) - 1) >> 1, 0, 3)
 
 func chamber_max(i: int) -> int:
 	if kind != Kind.ENDLESS:
 		return Rules.CHAMBER_MAX
-	var bump: int = [0, 1, 2, 4][clampi(int((maxi(1, i) - 1) / 2), 0, 3)]
+	var bump: int = [0, 1, 2, 4][clampi((maxi(1, i) - 1) >> 1, 0, 3)]
 	return Rules.CHAMBER_MAX + bump
 
 # ---------------------------------------------------------------- 预设
