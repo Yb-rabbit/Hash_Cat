@@ -129,12 +129,19 @@ var _blank_mat: Material = null     ## 空包（蓝）：模型里 AMMO_ROUND_5 
 var _box: Node3D = null
 var _lid_tw: Tween = null
 var _rng := RandomNumberGenerator.new()
-## 盒子里此刻摆着几发（`_arrange` 之后 = total；大红叉每弹一次 -1）。
+## 盒子里此刻摆着几发（`_arrange` 之后 = total；每开一枪 / 大红叉每弹一次 -1）。
 ## **和弹仓同源**：弹出去了就是没了，不是演出完又偷偷放回去。
 var _loaded := 0
-## 已经被大红叉弹掉几发。`_rounds` 是按 `_arrange` 的填充次序摆的
-## （第 0 发在最靠镜头、最靠中间的槽位），所以「下一个要弹的」就是 `_rounds[_popped]`。
-var _popped := 0
+## 盒子里**还立着**的那几发（下标进 `_rounds`，顺序 = `_arrange` 的填充次序：
+## 第 0 个在最靠镜头、最靠中间的槽位）。
+##
+## 每一发子弹只从这里被拿走，两个入口：
+##   · 开炮 —— `consume_round()`（静默：盒子盖着，不演）
+##   · 大红叉 —— `eject_round()`（开缝 → 抬出去 → 落下）
+## ⚠️ 它必须和计分板那排灯是同一个数：**灯灭一颗 = 盒子里少一颗**。
+##    以前只有大红叉会动盒子，开枪一发都不拿 ——「打了两枪再开红叉」时
+##    灯排剩 2 颗、盒子还立着 4 发，玩家一眼就看到两个数对不上（2026-12 实机反馈）。
+var _alive: Array[int] = []
 ## 盒身重刷过没有（`_resolve` 会重试，别每次都 duplicate 一遍材质）。
 var _styled := false
 
@@ -309,7 +316,7 @@ func _compensate(m: StandardMaterial3D, c: Color, energy: float) -> void:
 ## 没装弹的盒子看起来就该是空的、关着的。
 func reset() -> void:
 	_loaded = 0
-	_popped = 0
+	_alive.clear()
 	_kill_lid_tw()
 	for k in _rounds.size():
 		var r: MeshInstance3D = _rounds[k]
@@ -348,15 +355,14 @@ func present_sealed(total: int, fresh: int, expired: int) -> void:
 func eject_round(expired: bool) -> void:
 	if not ok():
 		return
-	if _popped >= _loaded:
-		print("[ammo] 大红叉：盒子里没有可弹的了（%d/%d），跳过" % [_popped, _loaded])
+	if _alive.is_empty():
+		print("[ammo] 大红叉：盒子里没有可弹的了（0/%d），跳过" % _loaded)
 		return
-	var r: MeshInstance3D = _rounds[_popped]
-	_popped += 1
+	var r: MeshInstance3D = _rounds[_alive.pop_front()]
 	Sfx.play(&"eject")               # 大红叉：盖子开一条缝 → 弹出一发
 	r.material_override = _live_mat if expired else _blank_mat
 	print("[ammo] 大红叉：弹出第 %d 颗（%s），盒子里还剩 %d" % [
-		_popped, "过期" if expired else "新鲜", maxi(_loaded - _popped, 0),
+		_loaded - _alive.size(), "过期" if expired else "新鲜", _alive.size(),
 	])
 	# ① 开**一条缝** —— 不是全开（全开是「装填」的姿态，见 lid_peek_deg）
 	await _lid_to(deg_to_rad(lid_peek_deg), peek_t)
@@ -382,6 +388,47 @@ func eject_round(expired: bool) -> void:
 	r.visible = false
 	# ④ 合缝（用 lid_close_t，不用 peek_t —— 合盖永远比开盖稳，也永远是同一种手感）
 	await _lid_to(0.0, lid_close_t)
+
+
+## 开炮那一发也要从盒子里拿走（**静默**：盒子在这一拍是合着的，不演、不出声）。
+##
+## **灯灭一颗 = 盒子里少一颗**。以前只有大红叉会动盒子、开枪一发都不拿 ——
+## 于是「打了两枪再开红叉」时灯排剩 2 颗、盒子还立着装填时的 4 发，
+## 玩家开缝那一下直接看到两个数对不上（2026-12 实机反馈）。
+##
+## expired = 这一发**公开**出来的真假（开炮揭晓 / 红叉公开，不是偷看规则层）：
+## 优先拿**同色**的那一颗，盒子的「打乱配比」才跟得上玩家自己算得出的那份
+## （3 蓝 1 红，打掉一发新鲜 → 剩下 2 蓝 1 红）。
+## 盒子里已经没有这个色了（火腿肠偷偷翻过等）就退回拿下一颗 ——
+## **绝不能「找不到同色就不拿」**：少拿一颗，就又和灯对不上了。
+##
+## 不提「第几发」：盒子摆的本来就是打乱的配比（见 eject_round 的同一段规矩）。
+## 返回：这一发真的拿掉了吗（盒子没铺过 / 已经空了 → false，调用方不用管）。
+func consume_round(expired := false) -> bool:
+	if not ok() or _alive.is_empty():
+		return false
+	var want: Material = _live_mat if expired else _blank_mat
+	var k := 0
+	for i in _alive.size():
+		if _rounds[_alive[i]].material_override == want:
+			k = i
+			break
+	var r: MeshInstance3D = _rounds[_alive[k]]
+	_alive.remove_at(k)
+	r.visible = false
+	return true
+
+
+## 静默重铺（不演盖子）：把盒子摆成「新弹匣的配比」，然后就停在那儿。
+##
+## 给 `present_load` 里**不演盒子**的那条路用（`show_box = false` /
+## `ammo_box_in_load = false`）：以前只有 `present_sealed` 会 `_arrange`，
+## 不演盒子的那几局盒子就一直停在旧配比上 —— 下一次大红叉一开缝，
+## 里面摆的还是上一个弹匣。
+func set_rounds(total: int, fresh: int, expired: int) -> void:
+	if not ok():
+		return
+	_arrange(total, fresh, expired)
 
 
 ## 开盖。
@@ -443,6 +490,7 @@ func _arrange(total: int, fresh: int, expired: int) -> void:
 		_stand(r, _slots[order[k]])
 		r.material_override = _blank_mat if tags[k] == 0 else _live_mat
 		r.visible = true
+		_alive.append(k)
 
 
 ## 槽位排序：前排优先（z 大 = 靠相机），同排从中间往两边（|x| 小的先）。

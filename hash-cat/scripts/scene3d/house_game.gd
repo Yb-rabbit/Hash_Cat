@@ -852,6 +852,12 @@ func _wait_placed(gen: int, serial: int) -> void:
 ## 这里**不重发牌**（牌已经在 `_fan` 里了），只把 `_dealing` 立起来等玩家搬完，
 ## 再交给 `_after_placement()` 接下一拍（它复位 `_dealing` / `_busy` 并 present_turn）。
 ## gen / serial 只认当下的：搬牌期间换局就作废，和 `_wait_placed()` 同一套代际规则。
+##
+## **领牌这一拍的说法和 `_deal()` / `_deal_refill()` 是同一套**：先把镜头交回你、
+## 铃 / 灯切到你这一侧（present_handoff → present_turn → `_turn_side`），**再**让你搬。
+## 以前这里少了这三句：猫把弹匣打空（或它用大红叉弹空）之后，灯还亮在它那侧、
+## 你却能拖自己的新牌，摆完才「叮」一下切过来 —— 玩家实测报「轮次切换和领道具期间
+## 有冲突、容易误会」。三条领牌入口必须同一套说法，别只对齐其中两条。
 func _await_hand_placed() -> void:
 	var gen := _gen
 	var serial := _deal_serial
@@ -861,6 +867,12 @@ func _await_hand_placed() -> void:
 	if _cards == null:
 		return
 	print("[3d] 补摆：中间 %d 张（换弹补来的）—— 搬完才轮到你" % int(_cards.call("pending_count")))
+	if _pres != null:
+		await _pres.present_handoff(Rules.PLAYER)
+		_pres.present_turn(Rules.PLAYER)
+	_turn_side = Rules.PLAYER
+	if gen != _gen or serial != _deal_serial:
+		return
 	_cards.set("interactive", true)
 	if _auto:
 		# 冒烟：没人搬，直接替你摆完（真跑的时候这里等你的手）。

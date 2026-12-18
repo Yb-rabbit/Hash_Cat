@@ -1136,6 +1136,9 @@ func present_load(total: int, fresh: int, expired: int, short := false,
 	_cue(on_arrive)
 	await _tick(load_in)
 	if _board == null:
+		# 没有计分板（降级）也要把盒子的账本对齐新弹匣 —— 见下面 set_rounds 的说明。
+		if use_ammo_box and _ammo != null and _ammo.ok() and total > 0:
+			_ammo.set_rounds(total, fresh, expired)
 		await _tick(0.1)
 		if _dir != null:
 			await _dir.play(&"player")
@@ -1145,6 +1148,12 @@ func present_load(total: int, fresh: int, expired: int, short := false,
 	var n_fresh := clampi(fresh, 0, n_total)
 	var n_expired := clampi(expired, 0, n_total - n_fresh)
 	_board.clear_lamps()
+	# 盒子**不演**的那条路（`show_box = false` / `ammo_box_in_load = false`）也要
+	# 把盒子对齐新弹匣（set_rounds：只摆、不开盖）。演的那条走下面的 present_sealed
+	# （它自己 `_arrange`）—— 不补这一句，盒子会一直停在上一局的配比上，
+	# 下一次大红叉开缝看到的是旧弹匣。
+	if not show_box and use_ammo_box and _ammo != null and _ammo.ok() and n_total > 0:
+		_ammo.set_rounds(n_total, n_fresh, n_expired)
 	await _tick(0.1)
 	var i := 0
 	for _k in n_fresh:
@@ -1847,6 +1856,11 @@ func present_fire(actor: int, victim: int, suit: int, hp_after: int,
 	await _tick(hit_t)
 	if _board != null and lamp >= 0:
 		_board.lamp_off(lamp)
+	# 这一发也从盒子里拿走（静默：盒子盖着，不演）。**灯灭一颗 = 盒子里少一颗** ——
+	# 以前只有大红叉动盒子、开炮一发都不拿，于是「打了几枪再开红叉」时
+	# 灯排 / 盒子两个数对不上（2026-12 实机反馈）。suit 是这一发公开出来的真假。
+	if _ammo != null and _ammo.ok():
+		_ammo.consume_round(suit == Rules.Suit.EXPIRED)
 	# ⑤ 落账。
 	if live and victim == Rules.PLAYER:
 		# 挨了实弹 = 黑幕里必须有声音（掉血也放）；只有真死那一下静着（见 wants_blackout_sound）。

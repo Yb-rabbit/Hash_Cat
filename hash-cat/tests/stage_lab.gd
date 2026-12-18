@@ -1194,6 +1194,9 @@ func _stage_crane() -> void:
 ##   ① 盒子**真的少了一发**（不是演完又偷偷放回去 —— 那等于这条信息作废）
 ##   ② 灯排那颗先亮出**真色**（规则层公开的），演完**熄灭**（= 被弹掉了）
 ##   ③ 盖子在演完之后**合回去**（开缝不是全开，也不能忘了合）
+## 外加一条 2026-12 实机补的（玩家报「盒子里的薄荷没实时更新、和灯对不上」）：
+##   ⓪ **开炮也要从盒子里拿走一发** ——「灯灭一颗 = 盒子里少一颗」，
+##      打完枪再开红叉时两个数必须是同一个（以前开炮压根不碰盒子）。
 ##
 ## **不检查「弹的是第几发」**：盒子里摆的是打乱的配比，它本来就不该知道顺序。
 ## 谁要是给 eject_round 加一个「第 K 发」参数，这条注释就是来拦它的 ——
@@ -1203,12 +1206,6 @@ func _stage_red_cross() -> void:
 	_check(ammo != null and bool(ammo.call("ok")), "red_cross：弹药盒接上了（盒子 + 槽位都找到）")
 	if ammo == null or not bool(ammo.call("ok")):
 		return
-	# present_reload 开盖之后停 ammo_hold 秒；默认 -1 = 沿用 lid_hold（4 秒）→ 测试里压到 0.05。
-	# `rc_yaw/rc_pitch` 这里特意填**非零**：默认 0 走的是「严格主视角」那条分支，
-	# 转头（`_look`）那条就永远没人测。填 −8 / −5 同时也让 `--shot` 抓出来的图
-	# 更接近「实机觉得读不清、于是把视线往盒子带一点」的真实用法。
-	_anim_on({"rc_reveal_t": 0.10, "rc_after": 0.10, "ammo_hold": 0.05,
-		"rc_yaw": -8.0, "rc_pitch": -5.0})
 	# 先按 4 发装好（3 新鲜 / 1 过期）—— 盒子要是空的，弹掉一发也没得看。
 	# 走 `present_reload` 只是为了**把盒子摆进槽位**（它会切 CamAmmo），
 	# 所以紧接着必须**回座位**：这一拍的真实构图是「主视角 + 盒子在右下 + 灯排在左」，
@@ -1222,17 +1219,47 @@ func _stage_red_cross() -> void:
 	_board.clear_lamps()
 	for i in 4:
 		_board.lamp_on(i, Rules.Suit.FRESH)
+	# ⓪ 先开一枪：**开炮也要从盒子里拿走一发**（灯灭一颗 = 盒子里少一颗）。
+	#    这一段以前只验大红叉，开炮根本没碰盒子 —— 于是「打了几枪再开红叉」时
+	#    盒子还立着装填时的发数、灯排已经少了几颗（玩家 2026-12 实机报「对不上」）。
+	#    放在开 anim 之前跑：快跑那套，一帧一个 _tick，不占时间。
+	_board.set_hp(Rules.PLAYER, 2)
+	_board.set_hp(Rules.AI, 2)
+	await _pres.present_fire(Rules.PLAYER, Rules.AI, Rules.Suit.FRESH, 2)
+	var after_shot := _rounds_shown(ammo)
+	_check(after_shot == before - 1,
+		"red_cross：开一枪也从盒子里拿走一发（%d → %d）" % [before, after_shot])
+	_check(after_shot == _board.lit_count(),
+		"red_cross：开完枪盒子里的发数 == 灯排还亮着的颗数（%d vs %d）" % [
+			after_shot, _board.lit_count()])
+	# present_reload 开盖之后停 ammo_hold 秒；默认 -1 = 沿用 lid_hold（4 秒）→ 测试里压到 0.05。
+	# `rc_yaw/rc_pitch` 这里特意填**非零**：默认 0 走的是「严格主视角」那条分支，
+	# 转头（`_look`）那条就永远没人测。填 −8 / −5 同时也让 `--shot` 抓出来的图
+	# 更接近「实机觉得读不清、于是把视线往盒子带一点」的真实用法。
+	_anim_on({"rc_reveal_t": 0.10, "rc_after": 0.10, "ammo_hold": 0.05,
+		"rc_yaw": -8.0, "rc_pitch": -5.0})
+	# ① 接在开枪后面开大红叉：从「3 发 / 3 颗灯」往下弹 —— 一致性就是这一条链。
 	var expired_c := _board.get("expired_color") as Color
+	var rc_lamp: int = int(_board.first_lit())   ## 打完那一枪，下一颗是第 2 颗（下标 1）
 	var probe := {}
 	await _pres.present_red_cross(Rules.PLAYER, Rules.Suit.EXPIRED,
-		func() -> void: _probe_into(probe))
+		func() -> void:
+			_probe_into(probe)
+			probe["rc_state"] = _board.lamp_state(rc_lamp)
+			probe["rc_color"] = _lamp_color(rc_lamp))
 	var after := _rounds_shown(ammo)
-	_check(after == before - 1,
-		"red_cross：盒子真的少了一发（%d → %d）" % [before, after])
-	_check((probe.get("color0", Color(0, 0, 0)) as Color).is_equal_approx(expired_c),
-		"red_cross：揭晓那一刻第 1 颗灯亮的是**真色**（过期 = 规则层公开的那一发）")
-	_check(_board.lamp_state(0) == HouseScoreboard.Lamp.OFF,
-		"red_cross：演完第 1 颗灯熄灭了（被弹掉，不是还挂着）")
+	_check(after == after_shot - 1,
+		"red_cross：盒子真的少了一发（%d → %d）" % [after_shot, after])
+	_check(after == _board.lit_count(),
+		"red_cross：演完盒子里的发数 == 灯排还亮着的颗数（%d vs %d）" % [
+			after, _board.lit_count()])
+	_check((probe.get("rc_color", Color(0, 0, 0)) as Color).is_equal_approx(expired_c),
+		"red_cross：揭晓那一刻亮的那颗是**真色**（过期 = 规则层公开的那一发）")
+	_check(int(probe.get("rc_state", -1)) == HouseScoreboard.Lamp.EXPIRED,
+		"red_cross：揭晓那一刻那颗灯已经亮成「过期」（实得 state=%d）"
+			% int(probe.get("rc_state", -1)))
+	_check(_board.lamp_state(rc_lamp) == HouseScoreboard.Lamp.OFF,
+		"red_cross：演完那颗灯熄灭了（被弹掉，不是还挂着）")
 	var lid := ammo.get("_lid") as Node3D
 	if lid != null:
 		_check(absf(lid.rotation.x) < 0.01, "red_cross：盖子在演完之后合回去了")

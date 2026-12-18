@@ -247,17 +247,25 @@ func _moment(node: Node, board) -> bool:
 		## 私知高亮那一拍（手套 / 耳机 / 火腿肠）—— 看"那颗更亮的"能不能一眼指出来。
 		"gloves":
 			return int(board.get("private_lit")) >= 0
-		## 大红叉：那一发已经弹出盒子（`_popped >= 1`）、灯排正亮出**真色**。
+		## 大红叉：那一发已经弹出盒子（盒子里比装填时少了）、灯排正亮出**真色**。
 		## 这一刻能同时看到「盒子里少了一发」和「灯上是哪个颜色」——
 		## 这一拍的全部信息就是这两件事能不能一眼对上。
+		##
+		## 不再看「第 0 颗灯」：开炮也会从盒子里拿走一发、也会熄灭最左边那颗灯
+		##（2026-12：灯灭一颗 = 盒子里少一颗），所以正在揭晓的是 `first_lit()` 那一颗。
 		"red_cross":
 			var prc := node.get_node_or_null("Presenter")
 			if prc == null:
 				return false
 			var arc = prc.get("_ammo")
-			if arc == null or int(arc.get("_popped")) < 1:
+			if arc == null:
 				return false
-			return int(board.call("lamp_state", 0)) != 0
+			var alive_rc: Array = arc.get("_alive")
+			if alive_rc == null or int(arc.get("_loaded")) <= 0 \
+					or alive_rc.size() >= int(arc.get("_loaded")):
+				return false
+			var lit_rc := int(board.call("first_lit"))
+			return lit_rc >= 0 and int(board.call("lamp_state", lit_rc)) != 0
 		## 刚进屋、黑幕还在渐亮（配 --from=boot 才有意义）。
 		## 有「醒来」那一拍时，这里看到的是纯黑压着「醒了？/这一桌：经典 · 三局」；
 		## 清掉之后只剩均匀渐亮，屏上没有任何字 —— 这就是"不晕"的证据。

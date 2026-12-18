@@ -184,6 +184,33 @@ func _run() -> void:
 		_check(n_blank == n_fresh and n_live == n_expired,
 			"颜色对得上配比（空包 %d / 实弹 %d）" % [n_blank, n_live])
 
+	# ---------------- ④½ 盒子跟着每一发走：灯灭一颗 = 盒子里少一颗
+	# 2026-12 实机：打了几枪再开大红叉，盒子里还立着装填时的发数 →「剩余数量对不上」。
+	# 根因是开炮从来不动盒子（只有大红叉的 eject_round 会拿）。这里钉住拿取本身：
+	# 优先拿同色、没有同色也必须拿、拿空之后再拿要安安静静地返回 false。
+	if ammo != null and ammo.ok():
+		await ammo.call("present_sealed", 4, 3, 1)
+		_check(_rounds_shown(ammo) == 4, "弹药盒：重铺 4 发（3 空包 / 1 实弹）")
+		var live0 := _live_shown(ammo)
+		_check(bool(ammo.call("consume_round", true)) and _rounds_shown(ammo) == 3,
+			"弹药盒跟着开炮：拿走一发实弹（剩 %d 发）" % _rounds_shown(ammo))
+		_check(live0 == 1 and _live_shown(ammo) == 0,
+			"弹药盒跟着开炮：拿的是**同色**那一颗（实弹 1 → %d）" % _live_shown(ammo))
+		_check(bool(ammo.call("consume_round", false)) and _rounds_shown(ammo) == 2,
+			"弹药盒跟着开炮：再拿一发空包（剩 %d 发）" % _rounds_shown(ammo))
+		# 盒子里已经没有实弹了 → 还说要拿实弹，也必须拿掉一颗（少拿就又和灯对不上）
+		ammo.call("consume_round", true)
+		_check(_rounds_shown(ammo) == 1,
+			"弹药盒跟着开炮：没有同色也照拿（剩 %d 发）" % _rounds_shown(ammo))
+		ammo.call("consume_round", false)
+		_check(_rounds_shown(ammo) == 0 and not bool(ammo.call("consume_round", false)),
+			"弹药盒跟着开炮：拿空之后再拿 → 静默 false（不报错、不刷日志）")
+		ammo.call("eject_round", true)      # 空了再弹：跳过，不许崩
+		_check(_rounds_shown(ammo) == 0, "弹药盒跟着开炮：空了之后大红叉也弹不出东西（不崩）")
+		ammo.call("set_rounds", chamber, n_fresh, n_expired)
+		_check(_rounds_shown(ammo) == chamber,
+			"弹药盒：set_rounds 静默对齐新弹匣（%d 发）" % _rounds_shown(ammo))
+
 	# ---------------- ② 第 1 局输掉 = 被救回来
 	var b0 = flow.battle
 	flow.on_round_ended({"winner": Rules.AI, "hp": [0, b0.hp_max], "hp_max": b0.hp_max})
@@ -879,6 +906,41 @@ func _run() -> void:
 		game.set("_busy", busy_was)
 		game.set("_dealing", dealing_was)
 
+	# ---------------- ㉑¾ 补摆：牌一交到你手上，灯就已经在你这一侧
+	# 玩家原话：「轮次切换与道具领取期间有冲突、容易误会」—— 猫把弹匣打空（或它用
+	# 大红叉弹空）之后灯还亮在它那侧，你已经能拖新牌了，摆完才「叮」一下切过来。
+	# 三条领牌入口（开局 `_deal` / 换弹 `_deal_refill` / 补给 `_await_hand_placed`）
+	# 必须是同一套说法：**先交接（镜头 + 灯 + 铃）→ 再让你搬**。
+	if cv != null and pres != null:
+		var b23: Battle = game.match_flow.battle
+		var st23: int = b23.state
+		var cur23: int = b23.current
+		var busy23: bool = bool(game.get("_busy"))
+		var deal23: bool = bool(game.get("_dealing"))
+		var turn23 = game.get("_turn_side")
+		b23.state = Rules.State.ACTION_SELECT
+		b23.current = Rules.PLAYER
+		game.set("_busy", true)
+		game.set("_dealing", true)
+		board.set_turn(Rules.AI)              # 装成「灯 / 交接都在猫那侧」
+		game.set("_turn_side", Rules.AI)
+		cv.call("clear_all")
+		cv.call("sync_hand", 0, ["gum"], &"fan")
+		game.call("_await_hand_placed")       # 不 await：等它把灯切过来
+		_check(await _wait_until(func() -> bool: return int(board.get("_turn")) == Rules.PLAYER, 240),
+			"补摆：牌交到你手上之前，灯已经切到你这一侧（不是摆完才切）")
+		_check(bool(cv.get("interactive")), "补摆：灯切过来的同一拍，牌是可以拖的")
+		cv.call("finish_placement")           # 测试里没人点：替玩家搬完
+		await _wait_until(func() -> bool: return not bool(game.get("_dealing")), 240)
+		cv.call("clear_all")
+		b23.state = st23
+		b23.current = cur23
+		game.set("_busy", busy23)
+		game.set("_dealing", deal23)
+		game.set("_turn_side", turn23)
+		board.set_turn(int(turn23) if int(turn23) >= 0 else -1)
+		game.call("_set_idle", false)
+
 	# ---------------- ㉒ 口香糖：谁嚼谁点头
 	# 玩家原话：「对面嚼口香糖，怎么我也跟着嚼」。镜头点头 = 你在嚼；它嚼的时候
 	# 只有它自己的头动，我们这边最多轻轻前探一点。
@@ -1192,6 +1254,29 @@ func _run() -> void:
 	_check(int(game.get("_endless_streak")) == 0, "无尽继续：问过就清零（下次要再赢三轮才会问）")
 
 	_finish()
+
+
+## 弹药盒此刻**露着**的发数（`_rounds` 里 visible 的那几发）。
+func _rounds_shown(ammo) -> int:
+	var rounds: Array = ammo.get("_rounds")
+	var n := 0
+	for r in rounds:
+		var mi := r as MeshInstance3D
+		if mi != null and mi.visible:
+			n += 1
+	return n
+
+
+## 弹药盒里**露着**的实弹（红）发数 —— 验「优先拿同色」那一条。
+func _live_shown(ammo) -> int:
+	var rounds: Array = ammo.get("_rounds")
+	var live = ammo.get("_live_mat")
+	var n := 0
+	for r in rounds:
+		var mi := r as MeshInstance3D
+		if mi != null and mi.visible and mi.material_override == live:
+			n += 1
+	return n
 
 
 ## 等「第 n 局开完」（house_game.rounds_started）。
