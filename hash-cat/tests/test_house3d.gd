@@ -211,6 +211,29 @@ func _run() -> void:
 		_check(_rounds_shown(ammo) == chamber,
 			"弹药盒：set_rounds 静默对齐新弹匣（%d 发）" % _rounds_shown(ammo))
 
+		# ④¾ 大红叉弹完，**盒里剩下的配比**也得对（2026-12-18 玩家报「剩余的薄荷还不对」）：
+		# 以前 eject_round 只弹 `_alive[0]`（最靠镜头那颗）再把它改色 —— 那颗要不是这次
+		# 公开的真假，剩下配比就错一位（3 空包 + 1 实弹弹掉实弹 → 盒里该剩 3 空包，却成了
+		# 2 空包 + 1 实弹）。修法：开缝前先跟同色那颗对调颜色。`_rng` 不固定种子 → 多铺几次防偶发。
+		var rc_bad := 0
+		var rc_n := 4
+		for _k in rc_n:
+			await ammo.call("present_sealed", 4, 3, 1)
+			await ammo.call("eject_round", true)          # 弹掉唯一那颗实弹
+			if not (_rounds_shown(ammo) == 3 and _live_shown(ammo) == 0):
+				rc_bad += 1
+		_check(rc_bad == 0,
+			"大红叉弹的是**同色**那一颗：3 空包 + 1 实弹里弹掉实弹 → 剩 3 空包（%d 次重铺里错 %d 次）" % [rc_n, rc_bad])
+		await ammo.call("present_sealed", 4, 2, 2)
+		await ammo.call("eject_round", false)             # 弹掉一发空包 → 实弹一颗没少
+		_check(_rounds_shown(ammo) == 3 and _live_shown(ammo) == 2,
+			"大红叉弹的是**同色**那一颗：2 空包 + 2 实弹里弹掉空包 → 剩 1 空包 + 2 实弹（实得实弹 %d）" % _live_shown(ammo))
+		await ammo.call("present_sealed", 3, 3, 0)        # 盒里一颗实弹都没有
+		await ammo.call("eject_round", true)
+		_check(_rounds_shown(ammo) == 2 and _live_shown(ammo) == 0,
+			"大红叉：盒里没有这个色也照弹（剩 %d 发，不崩）" % _rounds_shown(ammo))
+		ammo.call("set_rounds", chamber, n_fresh, n_expired)   # 还原给后面的段落
+
 	# ---------------- ② 第 1 局输掉 = 被救回来
 	var b0 = flow.battle
 	flow.on_round_ended({"winner": Rules.AI, "hp": [0, b0.hp_max], "hp_max": b0.hp_max})
@@ -1007,6 +1030,79 @@ func _run() -> void:
 		game.set("_dealing", deal23)
 		game.set("_turn_side", turn23)
 		board.set_turn(int(turn23) if int(turn23) >= 0 else -1)
+		game.call("_set_idle", false)
+
+	# ---------------- ㉑⅞ 大红叉弹空弹匣：新道具散在中间等你搬（不许自己飞进格子）
+	# 玩家原话：「道具在装填后刷新出来，然后立刻补充进了前面的格子，而玩家在那时候
+	# 没有任何操作」。根因：`_on_card_clicked` 拿 `b.use_item()` **之后**的 b.items
+	# 去 sync_hand —— 大红叉弹出最后一发时规则层当场 `_load()` 重装，新道具已经
+	# 进了 b.items，那次 sync 走 to_fan=false → `_spawn_in_slot` 把新牌直接补进
+	# 格子（日志「换弹发牌：中间新增 0 张」），补摆那一步整个被跳过；这条路还漏了
+	# `await _play_load(true)`（灯排 / 盒子停在旧弹匣上）。修之前这一段必红。
+	if cv != null and pres != null:
+		var bR: Battle = game.match_flow.battle
+		var sv_state: int = bR.state
+		var sv_cur: int = bR.current
+		var sv_items: Array = [bR.items[0].duplicate(), bR.items[1].duplicate()]
+		var sv_chamber: Array = bR.chamber.duplicate()
+		var sv_idx: int = bR.chamber_index
+		var sv_hp: Array = bR.hp.duplicate()
+		var sv_rules = bR.rules
+		var sv_busy: bool = bool(game.get("_busy"))
+		var sv_deal: bool = bool(game.get("_dealing"))
+		var sv_turn = game.get("_turn_side")
+		game.call("_set_idle", false)
+		cv.call("clear_all")
+		await process_frame                   # 等 queue_free 真的收走旧牌（同帧重建会同名 → 被 Godot 加后缀）
+		board.clear_lamps()
+		bR.rules = null                        # 默认道具池（当前那一局的池子可能是空的）
+		bR.state = Rules.State.ACTION_SELECT
+		bR.current = Rules.PLAYER
+		bR.chamber = [Rules.Suit.FRESH]        # 只剩最后一发
+		bR.chamber_index = 0
+		bR.items[Rules.PLAYER] = ["gum", "red_cross"]
+		bR.items[Rules.AI] = []
+		bR.last_discarded = [[], []]
+		game.set("_busy", false)
+		game.set("_dealing", false)
+		cv.call("sync_hand", 0, ["gum", "red_cross"], &"hold")   # 两张已经摆好（第 0 / 1 格）
+		await process_frame
+		_check(int(cv.call("hand_count", 0)) == 2 and int(cv.call("pending_count")) == 0,
+			"大红叉前提：两张已经摆好，中间没有待搬的牌")
+		game.call("_on_card_clicked", 1, "red_cross")
+		var t_rc := Time.get_ticks_msec()
+		var got_refill := false
+		while Time.get_ticks_msec() - t_rc < 8000:
+			if int(cv.call("pending_count")) > 0:
+				got_refill = true
+				break
+			await process_frame
+		_check(got_refill, "大红叉弹空 → 换弹后的新道具散到中间（pending_count > 0，没直接补进格子）")
+		var rc_hc: int = int(cv.call("hand_count", 0))
+		var rc_s0: String = str(cv.call("card_id_at", 0))
+		var rc_s1: String = str(cv.call("card_id_at", 1))
+		var rc_ids: Array = bR.items[Rules.PLAYER].duplicate()
+		_check(rc_hc == 1 and rc_s0 == "gum",
+			"大红叉弹空 → 格子里只剩原来那张（新牌没自己飞进去）[hand=%d s0=%s s1=%s 持有=%s]" % [
+				rc_hc, rc_s0, rc_s1, str(rc_ids)])
+		_check(board.lit_count() == bR.chamber.size(),
+			"大红叉弹空 → 装填演了：灯排换成新弹匣的 %d 发（修之前停在旧弹匣上）" % bR.chamber.size())
+		_check(bool(game.get("_dealing")),
+			"大红叉弹空 → 换弹发牌在等你搬（_dealing = true，没直接「轮到你」）")
+		cv.call("finish_placement")
+		await _wait_until(func() -> bool: return not bool(game.get("_dealing")), 600)
+		_check(not bool(game.get("_dealing")), "大红叉弹空 → 搬完之后才轮到你的手")
+		cv.call("clear_all")
+		bR.state = sv_state
+		bR.current = sv_cur
+		bR.items = sv_items
+		bR.chamber = sv_chamber
+		bR.chamber_index = sv_idx
+		bR.hp = sv_hp
+		bR.rules = sv_rules
+		game.set("_busy", sv_busy)
+		game.set("_dealing", sv_deal)
+		game.set("_turn_side", sv_turn)
 		game.call("_set_idle", false)
 
 	# ---------------- ㉒ 口香糖：谁嚼谁点头

@@ -352,15 +352,28 @@ func present_sealed(total: int, fresh: int, expired: int) -> void:
 ## 这一拍只说一件事：**盒子里少了一发，而且这一发是什么色是公开的**。
 ## expired 只决定这颗上什么色，来自规则层（`use_item` 直接返回
 ## `{"ejected": true, "suit": ...}`）—— 公开信息，不算泄题。
+##
+## **剩下那几颗的颜色配比必须还是对的**（和 `consume_round` 同一条不变式：
+## 3 蓝 1 红，弹掉一发过期之后盒里就该只剩 3 蓝）。最靠镜头那颗不一定正好是这个色 ——
+## 所以在开缝**之前**（盖子还合着，看不见）先跟「同色的那一颗」对调颜色，再把它弹出去：
+## 弹的仍是前排那颗（手感 / 动画不变），剩下的多重集 = 原配比 − 这一发公开的真假。
+## 盒里本来就没这个色（火腿肠偷偷翻过等）→ 只好把它改色再弹（没有更好的选择）。
 func eject_round(expired: bool) -> void:
 	if not ok():
 		return
 	if _alive.is_empty():
 		print("[ammo] 大红叉：盒子里没有可弹的了（0/%d），跳过" % _loaded)
 		return
+	var want: Material = _live_mat if expired else _blank_mat
+	var front: int = _alive[0]
+	if _rounds[front].material_override != want:
+		var j := _alive_of(expired)
+		if j >= 0:
+			# 对调：同色那颗换成前排原来的颜色（它留在盒里），前排那颗换成这次公开的真假
+			_rounds[_alive[j]].material_override = _rounds[front].material_override
+		_rounds[front].material_override = want
 	var r: MeshInstance3D = _rounds[_alive.pop_front()]
 	Sfx.play(&"eject")               # 大红叉：盖子开一条缝 → 弹出一发
-	r.material_override = _live_mat if expired else _blank_mat
 	print("[ammo] 大红叉：弹出第 %d 颗（%s），盒子里还剩 %d" % [
 		_loaded - _alive.size(), "过期" if expired else "新鲜", _alive.size(),
 	])
@@ -390,6 +403,18 @@ func eject_round(expired: bool) -> void:
 	await _lid_to(0.0, lid_close_t)
 
 
+## 盒子里**同色**的那一颗（`eject_round` / `consume_round` 共用的取法）。
+##
+## `_alive` 的顺序 = `_arrange` 的填充次序（前排优先、同排居中优先），所以第一个匹配
+## 就是「最靠镜头的那个颜色」。返回 `_alive` 里的下标；盒里没有这个色 → -1。
+func _alive_of(expired: bool) -> int:
+	var want: Material = _live_mat if expired else _blank_mat
+	for i in _alive.size():
+		if _rounds[_alive[i]].material_override == want:
+			return i
+	return -1
+
+
 ## 开炮那一发也要从盒子里拿走（**静默**：盒子在这一拍是合着的，不演、不出声）。
 ##
 ## **灯灭一颗 = 盒子里少一颗**。以前只有大红叉会动盒子、开枪一发都不拿 ——
@@ -407,12 +432,9 @@ func eject_round(expired: bool) -> void:
 func consume_round(expired := false) -> bool:
 	if not ok() or _alive.is_empty():
 		return false
-	var want: Material = _live_mat if expired else _blank_mat
-	var k := 0
-	for i in _alive.size():
-		if _rounds[_alive[i]].material_override == want:
-			k = i
-			break
+	var k := _alive_of(expired)
+	if k < 0:
+		k = 0            # 没有同色也照拿（见上面：少拿一颗就又和灯对不上）
 	var r: MeshInstance3D = _rounds[_alive[k]]
 	_alive.remove_at(k)
 	r.visible = false

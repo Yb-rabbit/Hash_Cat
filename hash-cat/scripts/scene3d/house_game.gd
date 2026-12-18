@@ -1265,6 +1265,11 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	# 并把被翻掉的那条从 known_pos 里删掉 —— 事后再问什么都问不到了。
 	var knew := int(b.known_suit[Rules.PLAYER])
 	var seen_keys: Array = b.known_pos[Rules.PLAYER].keys()
+	# 桌上该有哪些牌，要在 use_item **之前**拍快照：大红叉弹出最后一发时规则层当场
+	# `_load()` 重装，新道具直接进 b.items —— 拿「之后」的 b.items 去 sync 会走
+	# to_fan=false → `_spawn_in_slot`，新牌自己飞进格子（玩家原话「没让我搬就自己
+	# 进格子了」），`_deal_refill` 再 sync 时 `中间新增 0 张`、补摆那一步整个被跳过。
+	var items_before: Array = b.items[Rules.PLAYER].duplicate()
 	var res := b.use_item(id)
 	if not bool(res.get("ok", false)):
 		print("[3d] 这张现在用不了：%s" % str(res.get("reason", "")))
@@ -1282,7 +1287,13 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	Music.duck_layer(&"focus", Music.FOCUS_DB, Music.FOCUS_IN)
 	# 把**点的那一格**传下去：同 id 多张时，规则层 erase() 删数组第一个、视觉层按计数
 	# 抵到最右那张 —— 不传 slot 就是「点左边、右边消失」（见 _sync_diff 第 0 步）。
-	_cards.call("sync_hand", 0, b.items[Rules.PLAYER], _consume_layout(id), slot)
+	# 弹空 = 换弹：新到手的那几张**不在这里补**（它们要等装填演完、由下面 _deal_refill()
+	# 的 `_sync_hands(false)` 散到桌子中间等你自己搬）—— 这一拍只收走你点的这张。
+	var shown: Array = b.items[Rules.PLAYER]
+	if bool(res.get("reloaded", false)):
+		shown = items_before.duplicate()
+		shown.erase(id)
+	_cards.call("sync_hand", 0, shown, _consume_layout(id), slot)
 	# **桌上那张先演完，镜头才准动**：使用态 = 冲大 used_scale + 停 used_hold + 缩没。
 	# 不等它的话，下面 present_* 的第一件事就是 `_dir.play("count")` —— 牌还在冲大，
 	# 镜头已经转头去看计分机了，玩家根本看不清是哪张被用掉（见 争议.md 十七）。
@@ -1377,6 +1388,11 @@ func _on_card_clicked(slot: int, id: String) -> void:
 	if bool(res.get("reloaded", false)):
 		# 换弹 = 用牌这一拍已经演完了，压低到此为止（后面是装填，不是「用道具」）。
 		Music.unduck_layer(&"focus", 0.0, Music.FOCUS_OUT)
+		# 先演装填（和猫那条 `_ai_turn` 里的 `await _play_load(true)` 是同一套）：
+		# 以前这里直接跳去发牌 —— 灯排 / 弹药盒还停在旧弹匣上，新道具就凭空冒出来了。
+		await _play_load(true)
+		if gen != _gen:
+			return
 		_deal_refill()          ## 起协程、不 await：_busy 一直是 true，直到 _after_placement
 		return
 	Music.unduck_layer(&"focus", 0.0, Music.FOCUS_OUT)
@@ -1490,6 +1506,10 @@ func _ai_turn() -> void:
 				var beat: Tween = _cat.call("use_beat", scan, target)
 				if beat != null:
 					await beat.finished
+			# 同玩家那侧：use_item **之前**的快照。大红叉弹出最后一发时规则层当场
+			# `_load()` 重装、新道具已经在 b.items 里 —— 拿它去 sync 会让新牌在装填
+			# 演完之前就飞进猫那排（下面装填后的 `_sync_hands(false)` 才是它该出现的地方）。
+			var ai_before: Array = b.items[Rules.AI].duplicate()
 			var used := b.use_item(item_id)
 			if bool(used.get("ok", true)):
 				# ★ 专注压低：猫用道具这一整段让开 3dB（比玩家浅一档 —— 它没有镜头推进，
@@ -1499,7 +1519,11 @@ func _ai_turn() -> void:
 				# 猫用掉一张：走和玩家**同一条路**（收走那一张 + 使用态动画），
 				# 不再 set_hand 全量重建（那样会闪、会双份、还没有 used 过渡）。
 				if _cards != null:
-					_cards.call("sync_hand", 1, b.items[Rules.AI], _consume_layout(item_id), card_slot)
+					var ai_shown: Array = b.items[Rules.AI]
+					if bool(used.get("reloaded", false)):
+						ai_shown = ai_before.duplicate()
+						ai_shown.erase(item_id)
+					_cards.call("sync_hand", 1, ai_shown, _consume_layout(item_id), card_slot)
 					# **桌上那张先演完，镜头才准动**（和玩家那一侧同一条规矩）：
 					# 否则它嚼口香糖 / 弹大红叉的时候，那张牌还在冲大。
 					await _wait_used()

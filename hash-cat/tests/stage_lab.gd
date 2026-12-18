@@ -1302,6 +1302,11 @@ func _stage_red_cross() -> void:
 	_check(after == _board.lit_count(),
 		"red_cross：演完盒子里的发数 == 灯排还亮着的颗数（%d vs %d）" % [
 			after, _board.lit_count()])
+	# 弹掉的必须是**同色**那一颗（2026-12-18 玩家报「剩余的薄荷还不对」）：
+	# 这一拍之前盒里是 2 新鲜 + 1 过期（装填 3/1，又开了一枪新鲜）；弹掉过期之后
+	# 盒里就不该再有实弹。以前 eject_round 只弹最靠镜头那颗再改色 → 随机留一颗红的。
+	_check(_live_shown(ammo) == 0,
+		"red_cross：弹掉的是**同色**那一颗（盒里剩下的实弹 1 → %d）" % _live_shown(ammo))
 	_check((probe.get("rc_color", Color(0, 0, 0)) as Color).is_equal_approx(expired_c),
 		"red_cross：揭晓那一刻亮的那颗是**真色**（过期 = 规则层公开的那一发）")
 	_check(int(probe.get("rc_state", -1)) == HouseScoreboard.Lamp.EXPIRED,
@@ -1324,6 +1329,18 @@ func _rounds_shown(ammo) -> int:
 	for r in rounds:
 		var mi := r as MeshInstance3D
 		if mi != null and mi.visible:
+			n += 1
+	return n
+
+
+## 盒子里此刻**露着**的实弹（红）发数 —— 验「大红叉弹掉的是同色那一颗」。
+func _live_shown(ammo) -> int:
+	var rounds: Array = ammo.get("_rounds")
+	var live = ammo.get("_live_mat")
+	var n := 0
+	for r in rounds:
+		var mi := r as MeshInstance3D
+		if mi != null and mi.visible and mi.material_override == live:
 			n += 1
 	return n
 
