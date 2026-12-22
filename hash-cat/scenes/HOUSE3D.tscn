@@ -309,3 +309,4 @@ flinch_time = 2.0
 
 [node name="Game" type="Node" parent="." unique_id=8952436]
 script = ExtResource("12_game")
+eye_open = 1.2
