@@ -112,6 +112,7 @@ const Settings = preload("res://scripts/settings.gd")
 const GameSession = preload("res://scripts/game_session.gd")
 const RunStats = preload("res://scripts/run_stats.gd")
 var _cat: Node3D = null               ## 对面椅子上那只猫（Idle / Hiss，见 cat_actor.gd）
+var _intro_handled := false           ## 猫的入场已经叫过了（intro_started 只认一次，兜底也不许重叫）
 var _contract = null                  ## HouseContract（走 preload：class_name 缓存没刷新时也不会编不过）
 var _contract_done := false           ## 签过了（一次性：「再来一场」不再要）
 ## 本场统计（一场 = 一次 start_match；结算终端用它画那一屏）。
@@ -198,6 +199,7 @@ func request_home() -> void:
 
 func _ready() -> void:
 	_entry = get_node_or_null(entry)
+	_hook_intro_started()          # 见 _hook_intro_started：必须在任何 await 之前
 	_pres = get_node_or_null(presenter) as HousePresenter
 	_cards = get_node_or_null(cards)
 	_hud = get_node_or_null(hud) as HouseHud
@@ -355,10 +357,11 @@ func _await_entry() -> void:
 		if _hud != null:
 			_hud.set_blackout(0.0, eye_open)
 	if _entry_will_play():
-		# **先挂钩再开播**：--auto3d 的 play_intro() 是同步开跑的，接晚了就错过 intro_started。
-		if _entry.has_signal("intro_started") \
-				and not _entry.is_connected("intro_started", _on_entry_intro_started):
-			_entry.connect("intro_started", _on_entry_intro_started)
+		_hook_intro_started()          # 已在 _ready 挂过：这里只是幂等兜底
+		# 兜底：进场要是在我们挂上之前就开播了（别的入口抢跑），补一次猫的入场 ——
+		# 晚一点总比一直站在柜子边强。
+		if not _intro_handled and bool(_entry.call("is_done")):
+			_on_entry_intro_started()
 		if _auto and _entry.has_method("play_intro"):
 			_entry.call("play_intro")      # 冒烟不等点击
 		await _entry.entered
@@ -1445,11 +1448,28 @@ func _entry_will_play() -> bool:
 	return on == null or bool(on)
 
 
+## 猫的入场靠 `Entry.intro_started`（`HouseEntry._run_intro()` 发的，只发一次）。
+##
+## **必须在 `_ready()` 里就挂上，不能等 `_await_entry` 头顶那句 `await process_frame` 之后**：
+## 一帧里输入先分发、idle 后跑 —— 玩家「点着点着穿过场景切换」（经典模式要先一路点完
+## 2D 教程，手停不下来）那一下，正好会在这段空档里落进 `HouseEntry._input()` 把进场开播掉。
+## 那时 signal 发给空气：镜头照飞、流程照走，可 `play_entrance()` 永远不被调，
+## 猫就一直站在 `prepare_entrance()` 摆的东墙柜子边（2026-12-18 实机反馈，见 test_house_entry.gd）。
+func _hook_intro_started() -> void:
+	if _entry == null or not _entry.has_signal("intro_started"):
+		return
+	if not _entry.is_connected("intro_started", _on_entry_intro_started):
+		_entry.connect("intro_started", _on_entry_intro_started)
+
+
 ## 玩家入场开播的那一刻（Entry.intro_started）：算好延时，让猫在**镜头落定那一帧**正好坐稳。
 ## 整段入场 = cam_blend（门外机位追上运镜）+ 运镜长度；减掉猫自己的「升 + 落定」就是它该等的。
 func _on_entry_intro_started() -> void:
+	if _intro_handled:
+		return
 	if _cat == null or not _cat.has_method("play_entrance"):
 		return
+	_intro_handled = true
 	var total := 0.0
 	if _pres != null and _pres.has_method("intro_total_time"):
 		total = float(_pres.call("intro_total_time"))

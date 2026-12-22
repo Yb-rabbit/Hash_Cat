@@ -72,7 +72,10 @@ func _ready() -> void:
 		set_process(false)
 	awaiting_click.emit()
 	if auto_entry or _has_arg("--auto-entry"):
-		play_intro()
+		# **延迟**到这一帧末尾再开播：Entry 在场景里排在 Game 前面，同步开播会让
+		# intro_started 在 HouseGame._ready() 挂上钩子之前就发出去 → 猫的入场没人接
+		#（同上一条注释那件事）。
+		play_intro.call_deferred()
 
 
 ## 呼吸：只在这一台的基准位姿上叠一点点，别处（CamPlayer / CAM_Player）一概不碰。
